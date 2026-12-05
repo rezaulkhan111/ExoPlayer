@@ -13,343 +13,301 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source;
+package com.google.android.exoplayer2.source
 
-import static com.google.android.exoplayer2.util.Assertions.checkNotNull;
-import static java.lang.Math.min;
-import static java.lang.annotation.ElementType.TYPE_USE;
-
-import androidx.annotation.IntDef;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.MediaItem;
-import com.google.android.exoplayer2.Timeline;
-import com.google.android.exoplayer2.upstream.Allocator;
-import com.google.android.exoplayer2.upstream.TransferListener;
-import com.google.common.collect.Multimap;
-import com.google.common.collect.MultimapBuilder;
-import java.io.IOException;
-import java.lang.annotation.Documented;
-import java.lang.annotation.Retention;
-import java.lang.annotation.RetentionPolicy;
-import java.lang.annotation.Target;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.Map;
+import androidx.annotation.IntDef
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.MediaItem
+import com.google.android.exoplayer2.Timeline
+import com.google.android.exoplayer2.upstream.Allocator
+import com.google.android.exoplayer2.upstream.TransferListener
+import com.google.android.exoplayer2.util.Assertions.checkNotNull
+import com.google.common.collect.Multimap
+import com.google.common.collect.MultimapBuilder
+import java.io.IOException
+import java.util.ArrayList
+import java.util.Arrays
+import java.util.Collections
+import java.util.HashMap
+import kotlin.math.min
 
 /**
- * Merges multiple {@link MediaSource}s.
+ * Merges multiple [MediaSource]s.
  *
- * <p>The {@link Timeline}s of the sources being merged must have the same number of periods.
+ * The [Timeline]s of the sources being merged must have the same number of periods.
  */
-public final class MergingMediaSource extends CompositeMediaSource<Integer> {
+class MergingMediaSource @JvmOverloads constructor(
+    private val adjustPeriodTimeOffsets: Boolean = false,
+    private val clipDurations: Boolean = false,
+    private val compositeSequenceableLoaderFactory: CompositeSequenceableLoaderFactory =
+        DefaultCompositeSequenceableLoaderFactory(),
+    vararg mediaSources: MediaSource,
+) : CompositeMediaSource<Int?>() {
 
-  /** Thrown when a {@link MergingMediaSource} cannot merge its sources. */
-  public static final class IllegalMergeException extends IOException {
+    /** Thrown when a [MergingMediaSource] cannot merge its sources. */
+    class IllegalMergeException(
+        /** The reason the merge failed. */
+        @param:Reason @field:Reason @JvmField val reason: Int,
+    ) : IOException() {
 
-    /** The reason the merge failed. One of {@link #REASON_PERIOD_COUNT_MISMATCH}. */
-    @Documented
-    @Retention(RetentionPolicy.SOURCE)
-    @Target(TYPE_USE)
-    @IntDef({REASON_PERIOD_COUNT_MISMATCH})
-    public @interface Reason {}
-    /** The sources have different period counts. */
-    public static final int REASON_PERIOD_COUNT_MISMATCH = 0;
+        /** The reason the merge failed. One of [REASON_PERIOD_COUNT_MISMATCH]. */
+        @MustBeDocumented
+        @Retention(AnnotationRetention.SOURCE)
+        @Target(
+            AnnotationTarget.FIELD,
+            AnnotationTarget.FUNCTION,
+            AnnotationTarget.PROPERTY_GETTER,
+            AnnotationTarget.PROPERTY_SETTER,
+            AnnotationTarget.VALUE_PARAMETER,
+            AnnotationTarget.LOCAL_VARIABLE,
+            AnnotationTarget.TYPE,
+        )
+        @IntDef(REASON_PERIOD_COUNT_MISMATCH)
+        annotation class Reason
 
-    /** The reason the merge failed. */
-    public final @Reason int reason;
-
-    /**
-     * @param reason The reason the merge failed.
-     */
-    public IllegalMergeException(@Reason int reason) {
-      this.reason = reason;
+        companion object {
+            /** The sources have different period counts. */
+            const val REASON_PERIOD_COUNT_MISMATCH = 0
+        }
     }
-  }
 
-  private static final int PERIOD_COUNT_UNSET = -1;
-  private static final MediaItem EMPTY_MEDIA_ITEM =
-      new MediaItem.Builder().setMediaId("MergingMediaSource").build();
+    private val mediaSources: Array<out MediaSource> = mediaSources
+    private val timelines: Array<Timeline?> = arrayOfNulls(mediaSources.size)
+    private val pendingTimelineSources: ArrayList<MediaSource> = ArrayList(mediaSources.toList())
+    private val clippedDurationsUs: HashMap<Any, Long> = HashMap()
+    private val clippedMediaPeriods: Multimap<Any, ClippingMediaPeriod> =
+        MultimapBuilder.hashKeys().arrayListValues().build()
 
-  private final boolean adjustPeriodTimeOffsets;
-  private final boolean clipDurations;
-  private final MediaSource[] mediaSources;
-  private final Timeline[] timelines;
-  private final ArrayList<MediaSource> pendingTimelineSources;
-  private final CompositeSequenceableLoaderFactory compositeSequenceableLoaderFactory;
-  private final Map<Object, Long> clippedDurationsUs;
-  private final Multimap<Object, ClippingMediaPeriod> clippedMediaPeriods;
+    private var periodCount: Int = PERIOD_COUNT_UNSET
+    private var periodTimeOffsetsUs: Array<LongArray> = emptyArray()
 
-  private int periodCount;
-  private long[][] periodTimeOffsetsUs;
+    private var mergeError: IllegalMergeException? = null
 
-  @Nullable private IllegalMergeException mergeError;
+    constructor(
+        vararg mediaSources: MediaSource,
+    ) : this(
+        /* adjustPeriodTimeOffsets= */ false,
+        /* clipDurations= */ false,
+        DefaultCompositeSequenceableLoaderFactory(),
+        *mediaSources,
+    )
 
-  /**
-   * Creates a merging media source.
-   *
-   * <p>Neither offsets between the timestamps in the media sources nor the durations of the media
-   * sources will be adjusted.
-   *
-   * @param mediaSources The {@link MediaSource MediaSources} to merge.
-   */
-  public MergingMediaSource(MediaSource... mediaSources) {
-    this(/* adjustPeriodTimeOffsets= */ false, mediaSources);
-  }
-
-  /**
-   * Creates a merging media source.
-   *
-   * <p>Durations of the media sources will not be adjusted.
-   *
-   * @param adjustPeriodTimeOffsets Whether to adjust timestamps of the merged media sources to all
-   *     start at the same time.
-   * @param mediaSources The {@link MediaSource MediaSources} to merge.
-   */
-  public MergingMediaSource(boolean adjustPeriodTimeOffsets, MediaSource... mediaSources) {
-    this(adjustPeriodTimeOffsets, /* clipDurations= */ false, mediaSources);
-  }
-
-  /**
-   * Creates a merging media source.
-   *
-   * @param adjustPeriodTimeOffsets Whether to adjust timestamps of the merged media sources to all
-   *     start at the same time.
-   * @param clipDurations Whether to clip the durations of the media sources to match the shortest
-   *     duration.
-   * @param mediaSources The {@link MediaSource MediaSources} to merge.
-   */
-  public MergingMediaSource(
-      boolean adjustPeriodTimeOffsets, boolean clipDurations, MediaSource... mediaSources) {
-    this(
+    constructor(
+        adjustPeriodTimeOffsets: Boolean,
+        vararg mediaSources: MediaSource,
+    ) : this(
         adjustPeriodTimeOffsets,
-        clipDurations,
-        new DefaultCompositeSequenceableLoaderFactory(),
-        mediaSources);
-  }
+        /* clipDurations= */ false,
+        DefaultCompositeSequenceableLoaderFactory(),
+        *mediaSources,
+    )
 
-  /**
-   * Creates a merging media source.
-   *
-   * @param adjustPeriodTimeOffsets Whether to adjust timestamps of the merged media sources to all
-   *     start at the same time.
-   * @param clipDurations Whether to clip the durations of the media sources to match the shortest
-   *     duration.
-   * @param compositeSequenceableLoaderFactory A factory to create composite {@link
-   *     SequenceableLoader}s for when this media source loads data from multiple streams (video,
-   *     audio etc...).
-   * @param mediaSources The {@link MediaSource MediaSources} to merge.
-   */
-  public MergingMediaSource(
-      boolean adjustPeriodTimeOffsets,
-      boolean clipDurations,
-      CompositeSequenceableLoaderFactory compositeSequenceableLoaderFactory,
-      MediaSource... mediaSources) {
-    this.adjustPeriodTimeOffsets = adjustPeriodTimeOffsets;
-    this.clipDurations = clipDurations;
-    this.mediaSources = mediaSources;
-    this.compositeSequenceableLoaderFactory = compositeSequenceableLoaderFactory;
-    pendingTimelineSources = new ArrayList<>(Arrays.asList(mediaSources));
-    periodCount = PERIOD_COUNT_UNSET;
-    timelines = new Timeline[mediaSources.length];
-    periodTimeOffsetsUs = new long[0][];
-    clippedDurationsUs = new HashMap<>();
-    clippedMediaPeriods = MultimapBuilder.hashKeys().arrayListValues().build();
-  }
-
-  @Override
-  public MediaItem getMediaItem() {
-    return mediaSources.length > 0 ? mediaSources[0].getMediaItem() : EMPTY_MEDIA_ITEM;
-  }
-
-  @Override
-  protected void prepareSourceInternal(@Nullable TransferListener mediaTransferListener) {
-    super.prepareSourceInternal(mediaTransferListener);
-    for (int i = 0; i < mediaSources.length; i++) {
-      prepareChildSource(i, mediaSources[i]);
+    override fun getMediaItem(): MediaItem {
+        return if (mediaSources.isNotEmpty()) mediaSources[0].getMediaItem()!! else EMPTY_MEDIA_ITEM
     }
-  }
 
-  @Override
-  public void maybeThrowSourceInfoRefreshError() throws IOException {
-    if (mergeError != null) {
-      throw mergeError;
-    }
-    super.maybeThrowSourceInfoRefreshError();
-  }
-
-  @Override
-  public MediaPeriod createPeriod(MediaPeriodId id, Allocator allocator, long startPositionUs) {
-    MediaPeriod[] periods = new MediaPeriod[mediaSources.length];
-    int periodIndex = timelines[0].getIndexOfPeriod(id.periodUid);
-    for (int i = 0; i < periods.length; i++) {
-      MediaPeriodId childMediaPeriodId =
-          id.copyWithPeriodUid(timelines[i].getUidOfPeriod(periodIndex));
-      periods[i] =
-          mediaSources[i].createPeriod(
-              childMediaPeriodId, allocator, startPositionUs - periodTimeOffsetsUs[periodIndex][i]);
-    }
-    MediaPeriod mediaPeriod =
-        new MergingMediaPeriod(
-            compositeSequenceableLoaderFactory, periodTimeOffsetsUs[periodIndex], periods);
-    if (clipDurations) {
-      mediaPeriod =
-          new ClippingMediaPeriod(
-              mediaPeriod,
-              /* enableInitialDiscontinuity= */ true,
-              /* startUs= */ 0,
-              /* endUs= */ checkNotNull(clippedDurationsUs.get(id.periodUid)));
-      clippedMediaPeriods.put(id.periodUid, (ClippingMediaPeriod) mediaPeriod);
-    }
-    return mediaPeriod;
-  }
-
-  @Override
-  public void releasePeriod(MediaPeriod mediaPeriod) {
-    if (clipDurations) {
-      ClippingMediaPeriod clippingMediaPeriod = (ClippingMediaPeriod) mediaPeriod;
-      for (Map.Entry<Object, ClippingMediaPeriod> entry : clippedMediaPeriods.entries()) {
-        if (entry.getValue().equals(clippingMediaPeriod)) {
-          clippedMediaPeriods.remove(entry.getKey(), entry.getValue());
-          break;
+    override fun prepareSourceInternal(mediaTransferListener: TransferListener?) {
+        super.prepareSourceInternal(mediaTransferListener)
+        for (i in mediaSources.indices) {
+            prepareChildSource(i, mediaSources[i])
         }
-      }
-      mediaPeriod = clippingMediaPeriod.mediaPeriod;
     }
-    MergingMediaPeriod mergingPeriod = (MergingMediaPeriod) mediaPeriod;
-    for (int i = 0; i < mediaSources.length; i++) {
-      mediaSources[i].releasePeriod(mergingPeriod.getChildPeriod(i));
-    }
-  }
 
-  @Override
-  protected void releaseSourceInternal() {
-    super.releaseSourceInternal();
-    Arrays.fill(timelines, null);
-    periodCount = PERIOD_COUNT_UNSET;
-    mergeError = null;
-    pendingTimelineSources.clear();
-    Collections.addAll(pendingTimelineSources, mediaSources);
-  }
-
-  @Override
-  protected void onChildSourceInfoRefreshed(
-      Integer childSourceId, MediaSource mediaSource, Timeline newTimeline) {
-    if (mergeError != null) {
-      return;
-    }
-    if (periodCount == PERIOD_COUNT_UNSET) {
-      periodCount = newTimeline.getPeriodCount();
-    } else if (newTimeline.getPeriodCount() != periodCount) {
-      mergeError = new IllegalMergeException(IllegalMergeException.REASON_PERIOD_COUNT_MISMATCH);
-      return;
-    }
-    if (periodTimeOffsetsUs.length == 0) {
-      periodTimeOffsetsUs = new long[periodCount][timelines.length];
-    }
-    pendingTimelineSources.remove(mediaSource);
-    timelines[childSourceId] = newTimeline;
-    if (pendingTimelineSources.isEmpty()) {
-      if (adjustPeriodTimeOffsets) {
-        computePeriodTimeOffsets();
-      }
-      Timeline mergedTimeline = timelines[0];
-      if (clipDurations) {
-        updateClippedDuration();
-        mergedTimeline = new ClippedTimeline(mergedTimeline, clippedDurationsUs);
-      }
-      refreshSourceInfo(mergedTimeline);
-    }
-  }
-
-  @Override
-  @Nullable
-  protected MediaPeriodId getMediaPeriodIdForChildMediaPeriodId(
-      Integer childSourceId, MediaPeriodId mediaPeriodId) {
-    return childSourceId == 0 ? mediaPeriodId : null;
-  }
-
-  private void computePeriodTimeOffsets() {
-    Timeline.Period period = new Timeline.Period();
-    for (int periodIndex = 0; periodIndex < periodCount; periodIndex++) {
-      long primaryWindowOffsetUs =
-          -timelines[0].getPeriod(periodIndex, period).getPositionInWindowUs();
-      for (int timelineIndex = 1; timelineIndex < timelines.length; timelineIndex++) {
-        long secondaryWindowOffsetUs =
-            -timelines[timelineIndex].getPeriod(periodIndex, period).getPositionInWindowUs();
-        periodTimeOffsetsUs[periodIndex][timelineIndex] =
-            primaryWindowOffsetUs - secondaryWindowOffsetUs;
-      }
-    }
-  }
-
-  private void updateClippedDuration() {
-    Timeline.Period period = new Timeline.Period();
-    for (int periodIndex = 0; periodIndex < periodCount; periodIndex++) {
-      long minDurationUs = C.TIME_END_OF_SOURCE;
-      for (int timelineIndex = 0; timelineIndex < timelines.length; timelineIndex++) {
-        long durationUs = timelines[timelineIndex].getPeriod(periodIndex, period).getDurationUs();
-        if (durationUs == C.TIME_UNSET) {
-          continue;
+    @Throws(IOException::class)
+    override fun maybeThrowSourceInfoRefreshError() {
+        if (mergeError != null) {
+            throw mergeError!!
         }
-        long adjustedDurationUs = durationUs + periodTimeOffsetsUs[periodIndex][timelineIndex];
-        if (minDurationUs == C.TIME_END_OF_SOURCE || adjustedDurationUs < minDurationUs) {
-          minDurationUs = adjustedDurationUs;
+        super.maybeThrowSourceInfoRefreshError()
+    }
+
+    override fun createPeriod(
+        id: MediaSource.MediaPeriodId?,
+        allocator: Allocator?,
+        startPositionUs: Long,
+    ): MediaPeriod {
+        val validId = checkNotNull(id)!!
+        val periods = arrayOfNulls<MediaPeriod>(mediaSources.size)
+        val periodIndex = timelines[0]!!.getIndexOfPeriod(validId.periodUid)
+        for (i in periods.indices) {
+            val childMediaPeriodId =
+                validId.copyWithPeriodUid(checkNotNull(timelines[i]!!.getUidOfPeriod(periodIndex))!!)
+            periods[i] =
+                mediaSources[i].createPeriod(
+                    childMediaPeriodId, allocator, startPositionUs - periodTimeOffsetsUs[periodIndex][i],
+                )
         }
-      }
-      Object periodUid = timelines[0].getUidOfPeriod(periodIndex);
-      clippedDurationsUs.put(periodUid, minDurationUs);
-      for (ClippingMediaPeriod clippingMediaPeriod : clippedMediaPeriods.get(periodUid)) {
-        clippingMediaPeriod.updateClipping(/* startUs= */ 0, /* endUs= */ minDurationUs);
-      }
-    }
-  }
-
-  private static final class ClippedTimeline extends ForwardingTimeline {
-
-    private final long[] periodDurationsUs;
-    private final long[] windowDurationsUs;
-
-    public ClippedTimeline(Timeline timeline, Map<Object, Long> clippedDurationsUs) {
-      super(timeline);
-      int windowCount = timeline.getWindowCount();
-      windowDurationsUs = new long[timeline.getWindowCount()];
-      Window window = new Window();
-      for (int i = 0; i < windowCount; i++) {
-        windowDurationsUs[i] = timeline.getWindow(i, window).durationUs;
-      }
-      int periodCount = timeline.getPeriodCount();
-      periodDurationsUs = new long[periodCount];
-      Period period = new Period();
-      for (int i = 0; i < periodCount; i++) {
-        timeline.getPeriod(i, period, /* setIds= */ true);
-        long clippedDurationUs = checkNotNull(clippedDurationsUs.get(period.uid));
-        periodDurationsUs[i] =
-            clippedDurationUs != C.TIME_END_OF_SOURCE ? clippedDurationUs : period.durationUs;
-        if (period.durationUs != C.TIME_UNSET) {
-          windowDurationsUs[period.windowIndex] -= period.durationUs - periodDurationsUs[i];
+        @Suppress("UNCHECKED_CAST")
+        var mediaPeriod: MediaPeriod =
+            MergingMediaPeriod(
+                compositeSequenceableLoaderFactory, periodTimeOffsetsUs[periodIndex], *(periods as Array<MediaPeriod>),
+            )
+        if (clipDurations) {
+            mediaPeriod =
+                ClippingMediaPeriod(
+                    mediaPeriod,
+                    /* enableInitialDiscontinuity= */ true,
+                    /* startUs= */ 0,
+                    /* endUs= */ checkNotNull(clippedDurationsUs[validId.periodUid])!!,
+                )
+            clippedMediaPeriods.put(validId.periodUid, mediaPeriod)
         }
-      }
+        return mediaPeriod
     }
 
-    @Override
-    public Window getWindow(int windowIndex, Window window, long defaultPositionProjectionUs) {
-      super.getWindow(windowIndex, window, defaultPositionProjectionUs);
-      window.durationUs = windowDurationsUs[windowIndex];
-      window.defaultPositionUs =
-          window.durationUs == C.TIME_UNSET || window.defaultPositionUs == C.TIME_UNSET
-              ? window.defaultPositionUs
-              : min(window.defaultPositionUs, window.durationUs);
-      return window;
+    override fun releasePeriod(mediaPeriod: MediaPeriod?) {
+        var validPeriod = checkNotNull(mediaPeriod)!!
+        if (clipDurations) {
+            val clippingMediaPeriod = validPeriod as ClippingMediaPeriod
+            for (entry in clippedMediaPeriods.entries()) {
+                if (entry.value == clippingMediaPeriod) {
+                    clippedMediaPeriods.remove(entry.key, entry.value)
+                    break
+                }
+            }
+            validPeriod = clippingMediaPeriod.mediaPeriod
+        }
+        val mergingPeriod = validPeriod as MergingMediaPeriod
+        for (i in mediaSources.indices) {
+            mediaSources[i].releasePeriod(mergingPeriod.getChildPeriod(i))
+        }
     }
 
-    @Override
-    public Period getPeriod(int periodIndex, Period period, boolean setIds) {
-      super.getPeriod(periodIndex, period, setIds);
-      period.durationUs = periodDurationsUs[periodIndex];
-      return period;
+    override fun releaseSourceInternal() {
+        super.releaseSourceInternal()
+        Arrays.fill(timelines, null)
+        periodCount = PERIOD_COUNT_UNSET
+        mergeError = null
+        pendingTimelineSources.clear()
+        Collections.addAll(pendingTimelineSources, *mediaSources)
     }
-  }
+
+    override fun onChildSourceInfoRefreshed(
+        childSourceId: Int?,
+        mediaSource: MediaSource,
+        newTimeline: Timeline,
+    ) {
+        if (mergeError != null) {
+            return
+        }
+        if (periodCount == PERIOD_COUNT_UNSET) {
+            periodCount = newTimeline.periodCount
+        } else if (newTimeline.periodCount != periodCount) {
+            mergeError = IllegalMergeException(IllegalMergeException.REASON_PERIOD_COUNT_MISMATCH)
+            return
+        }
+        if (periodTimeOffsetsUs.isEmpty()) {
+            periodTimeOffsetsUs = Array(periodCount) { LongArray(timelines.size) }
+        }
+        pendingTimelineSources.remove(mediaSource)
+        timelines[checkNotNull(childSourceId)!!] = newTimeline
+        if (pendingTimelineSources.isEmpty()) {
+            if (adjustPeriodTimeOffsets) {
+                computePeriodTimeOffsets()
+            }
+            var mergedTimeline = checkNotNull(timelines[0])!!
+            if (clipDurations) {
+                updateClippedDuration()
+                mergedTimeline = ClippedTimeline(mergedTimeline, clippedDurationsUs)
+            }
+            refreshSourceInfo(mergedTimeline)
+        }
+    }
+
+    override fun getMediaPeriodIdForChildMediaPeriodId(
+        childSourceId: Int?,
+        mediaPeriodId: MediaSource.MediaPeriodId,
+    ): MediaSource.MediaPeriodId? {
+        return if (childSourceId == 0) mediaPeriodId else null
+    }
+
+    private fun computePeriodTimeOffsets() {
+        val period = Timeline.Period()
+        for (periodIndex in 0 until periodCount) {
+            val primaryWindowOffsetUs =
+                -timelines[0]!!.getPeriod(periodIndex, period).positionInWindowUs
+            for (timelineIndex in 1 until timelines.size) {
+                val secondaryWindowOffsetUs =
+                    -timelines[timelineIndex]!!.getPeriod(periodIndex, period).positionInWindowUs
+                periodTimeOffsetsUs[periodIndex][timelineIndex] =
+                    primaryWindowOffsetUs - secondaryWindowOffsetUs
+            }
+        }
+    }
+
+    private fun updateClippedDuration() {
+        val period = Timeline.Period()
+        for (periodIndex in 0 until periodCount) {
+            var minDurationUs = C.TIME_END_OF_SOURCE
+            for (timelineIndex in timelines.indices) {
+                val durationUs = timelines[timelineIndex]!!.getPeriod(periodIndex, period).durationUs
+                if (durationUs == C.TIME_UNSET) {
+                    continue
+                }
+                val adjustedDurationUs = durationUs + periodTimeOffsetsUs[periodIndex][timelineIndex]
+                if ((minDurationUs == C.TIME_END_OF_SOURCE) || (adjustedDurationUs < minDurationUs)) {
+                    minDurationUs = adjustedDurationUs
+                }
+            }
+            val periodUid = checkNotNull(timelines[0]!!.getUidOfPeriod(periodIndex))!!
+            clippedDurationsUs[periodUid] = minDurationUs
+            for (clippingMediaPeriod in clippedMediaPeriods.get(periodUid)) {
+                clippingMediaPeriod.updateClipping(/* startUs= */ 0, /* endUs= */ minDurationUs)
+            }
+        }
+    }
+
+    private class ClippedTimeline(
+        timeline: Timeline,
+        clippedDurationsUs: Map<Any, Long>,
+    ) : ForwardingTimeline(timeline) {
+
+        private val periodDurationsUs: LongArray
+        private val windowDurationsUs: LongArray
+
+        init {
+            val windowCount = timeline.windowCount
+            windowDurationsUs = LongArray(timeline.windowCount)
+            val window = Window()
+            for (i in 0 until windowCount) {
+                windowDurationsUs[i] = timeline.getWindow(i, window).durationUs
+            }
+            val periodCount = timeline.periodCount
+            periodDurationsUs = LongArray(periodCount)
+            val period = Period()
+            for (i in 0 until periodCount) {
+                timeline.getPeriod(i, period, /* setIds= */ true)
+                val clippedDurationUs = checkNotNull(clippedDurationsUs[period.uid])!!
+                periodDurationsUs[i] =
+                    if (clippedDurationUs != C.TIME_END_OF_SOURCE) clippedDurationUs else period.durationUs
+                if (period.durationUs != C.TIME_UNSET) {
+                    windowDurationsUs[period.windowIndex] -= period.durationUs - periodDurationsUs[i]
+                }
+            }
+        }
+
+        override fun getWindow(windowIndex: Int, window: Window, defaultPositionProjectionUs: Long): Window {
+            super.getWindow(windowIndex, window, defaultPositionProjectionUs)
+            window.durationUs = windowDurationsUs[windowIndex]
+            window.defaultPositionUs =
+                if ((window.durationUs == C.TIME_UNSET) || (window.defaultPositionUs == C.TIME_UNSET)) {
+                    window.defaultPositionUs
+                } else {
+                    min(window.defaultPositionUs, window.durationUs)
+                }
+            return window
+        }
+
+        override fun getPeriod(periodIndex: Int, period: Period, setIds: Boolean): Period {
+            super.getPeriod(periodIndex, period, setIds)
+            period.durationUs = periodDurationsUs[periodIndex]
+            return period
+        }
+    }
+
+    companion object {
+        private const val PERIOD_COUNT_UNSET = -1
+        private val EMPTY_MEDIA_ITEM =
+            MediaItem.Builder().setMediaId("MergingMediaSource").build()
+    }
 }

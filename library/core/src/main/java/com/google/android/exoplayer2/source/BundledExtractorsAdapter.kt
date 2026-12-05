@@ -13,117 +13,102 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source;
+package com.google.android.exoplayer2.source
 
-import android.net.Uri;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.extractor.DefaultExtractorInput;
-import com.google.android.exoplayer2.extractor.Extractor;
-import com.google.android.exoplayer2.extractor.ExtractorInput;
-import com.google.android.exoplayer2.extractor.ExtractorOutput;
-import com.google.android.exoplayer2.extractor.ExtractorsFactory;
-import com.google.android.exoplayer2.extractor.PositionHolder;
-import com.google.android.exoplayer2.extractor.mp3.Mp3Extractor;
-import com.google.android.exoplayer2.upstream.DataReader;
-import com.google.android.exoplayer2.util.Assertions;
-import com.google.android.exoplayer2.util.Util;
-import java.io.EOFException;
-import java.io.IOException;
-import java.util.List;
-import java.util.Map;
+import android.net.Uri
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.extractor.DefaultExtractorInput
+import com.google.android.exoplayer2.extractor.Extractor
+import com.google.android.exoplayer2.extractor.ExtractorInput
+import com.google.android.exoplayer2.extractor.ExtractorOutput
+import com.google.android.exoplayer2.extractor.ExtractorsFactory
+import com.google.android.exoplayer2.extractor.PositionHolder
+import com.google.android.exoplayer2.extractor.mp3.Mp3Extractor
+import com.google.android.exoplayer2.upstream.DataReader
+import com.google.android.exoplayer2.util.Assertions
+import com.google.android.exoplayer2.util.Assertions.checkNotNull
+import com.google.android.exoplayer2.util.Util
+import java.io.EOFException
+import java.io.IOException
 
 /**
- * {@link ProgressiveMediaExtractor} built on top of {@link Extractor} instances, whose
+ * [ProgressiveMediaExtractor] built on top of [Extractor] instances, whose
  * implementation classes are bundled in the app.
  */
-public final class BundledExtractorsAdapter implements ProgressiveMediaExtractor {
+class BundledExtractorsAdapter(
+    private val extractorsFactory: ExtractorsFactory,
+) : ProgressiveMediaExtractor {
 
-  private final ExtractorsFactory extractorsFactory;
+    private var extractor: Extractor? = null
+    private var extractorInput: ExtractorInput? = null
 
-  @Nullable private Extractor extractor;
-  @Nullable private ExtractorInput extractorInput;
-
-  /**
-   * Creates a holder that will select an extractor and initialize it using the specified output.
-   *
-   * @param extractorsFactory The {@link ExtractorsFactory} providing the extractors to choose from.
-   */
-  public BundledExtractorsAdapter(ExtractorsFactory extractorsFactory) {
-    this.extractorsFactory = extractorsFactory;
-  }
-
-  @Override
-  public void init(
-      DataReader dataReader,
-      Uri uri,
-      Map<String, List<String>> responseHeaders,
-      long position,
-      long length,
-      ExtractorOutput output)
-      throws IOException {
-    ExtractorInput extractorInput = new DefaultExtractorInput(dataReader, position, length);
-    this.extractorInput = extractorInput;
-    if (extractor != null) {
-      return;
-    }
-    Extractor[] extractors = extractorsFactory.createExtractors(uri, responseHeaders);
-    if (extractors.length == 1) {
-      this.extractor = extractors[0];
-    } else {
-      for (Extractor extractor : extractors) {
-        try {
-          if (extractor.sniff(extractorInput)) {
-            this.extractor = extractor;
-            break;
-          }
-        } catch (EOFException e) {
-          // Do nothing.
-        } finally {
-          Assertions.checkState(this.extractor != null || extractorInput.getPosition() == position);
-          extractorInput.resetPeekPosition();
+    @Throws(IOException::class)
+    override fun init(
+        dataReader: DataReader?,
+        uri: Uri?,
+        responseHeaders: Map<String?, List<String?>?>?,
+        position: Long,
+        length: Long,
+        output: ExtractorOutput?,
+    ) {
+        val extractorInput = DefaultExtractorInput(checkNotNull(dataReader)!!, position, length)
+        this.extractorInput = extractorInput
+        if (extractor != null) {
+            return
         }
-      }
-      if (extractor == null) {
-        throw new UnrecognizedInputFormatException(
-            "None of the available extractors ("
-                + Util.getCommaDelimitedSimpleClassNames(extractors)
-                + ") could read the stream.",
-            Assertions.checkNotNull(uri));
-      }
+        val extractors = checkNotNull(extractorsFactory.createExtractors(checkNotNull(uri)!!, responseHeaders))!!
+        if (extractors.size == 1) {
+            this.extractor = extractors[0]
+        } else {
+            for (extractor in extractors) {
+                try {
+                    if (checkNotNull(extractor)!!.sniff(extractorInput)) {
+                        this.extractor = extractor
+                        break
+                    }
+                } catch (_: EOFException) {
+                    // Do nothing.
+                } finally {
+                    Assertions.checkState((this.extractor != null) || (extractorInput.position == position))
+                    extractorInput.resetPeekPosition()
+                }
+            }
+            if (extractor == null) {
+                @Suppress("UNCHECKED_CAST")
+                throw UnrecognizedInputFormatException(
+                    "None of the available extractors (" +
+                        Util.getCommaDelimitedSimpleClassNames(extractors as Array<Any>) +
+                        ") could read the stream.",
+                    checkNotNull(uri)!!,
+                )
+            }
+        }
+        extractor!!.init(checkNotNull(output)!!)
     }
-    extractor.init(output);
-  }
 
-  @Override
-  public void release() {
-    if (extractor != null) {
-      extractor.release();
-      extractor = null;
+    override fun release() {
+        if (extractor != null) {
+            extractor!!.release()
+            extractor = null
+        }
+        extractorInput = null
     }
-    extractorInput = null;
-  }
 
-  @Override
-  public void disableSeekingOnMp3Streams() {
-    if (extractor instanceof Mp3Extractor) {
-      ((Mp3Extractor) extractor).disableSeeking();
+    override fun disableSeekingOnMp3Streams() {
+        (extractor as? Mp3Extractor)?.disableSeeking()
     }
-  }
 
-  @Override
-  public long getCurrentInputPosition() {
-    return extractorInput != null ? extractorInput.getPosition() : C.POSITION_UNSET;
-  }
+    override fun getCurrentInputPosition(): Long {
+        return extractorInput?.position ?: C.POSITION_UNSET.toLong()
+    }
 
-  @Override
-  public void seek(long position, long seekTimeUs) {
-    Assertions.checkNotNull(extractor).seek(position, seekTimeUs);
-  }
+    override fun seek(position: Long, seekTimeUs: Long) {
+        checkNotNull(extractor)!!.seek(position, seekTimeUs)
+    }
 
-  @Override
-  public int read(PositionHolder positionHolder) throws IOException {
-    return Assertions.checkNotNull(extractor)
-        .read(Assertions.checkNotNull(extractorInput), positionHolder);
-  }
+    @Throws(IOException::class)
+    override fun read(positionHolder: PositionHolder?): Int {
+        return checkNotNull(extractor)!!
+            .read(checkNotNull(extractorInput)!!, checkNotNull(positionHolder)!!)
+    }
 }

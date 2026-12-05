@@ -13,75 +13,70 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.mediaparser;
+package com.google.android.exoplayer2.source.mediaparser
 
-import android.annotation.SuppressLint;
-import android.media.MediaParser;
-import androidx.annotation.Nullable;
-import androidx.annotation.RequiresApi;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.upstream.DataReader;
-import com.google.android.exoplayer2.util.Util;
-import java.io.IOException;
+import android.annotation.SuppressLint
+import android.media.MediaParser
+import androidx.annotation.RequiresApi
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.upstream.DataReader
+import java.io.IOException
 
-/** {@link MediaParser.SeekableInputReader} implementation wrapping a {@link DataReader}. */
+/** [MediaParser.SeekableInputReader] implementation wrapping a [DataReader]. */
 @RequiresApi(30)
 @SuppressLint("Override") // TODO: Remove once the SDK becomes stable.
-public final class InputReaderAdapterV30 implements MediaParser.SeekableInputReader {
+class InputReaderAdapterV30 : MediaParser.SeekableInputReader {
 
-  @Nullable private DataReader dataReader;
-  private long resourceLength;
-  private long currentPosition;
-  private long lastSeekPosition;
+    private var dataReader: DataReader? = null
+    private var resourceLength: Long = 0
+    private var currentPosition: Long = 0
+    private var lastSeekPosition: Long = 0
 
-  /**
-   * Sets the wrapped {@link DataReader}.
-   *
-   * @param dataReader The {@link DataReader} to wrap.
-   * @param length The length of the resource from which {@code dataReader} reads.
-   */
-  public void setDataReader(DataReader dataReader, long length) {
-    this.dataReader = dataReader;
-    resourceLength = length;
-    lastSeekPosition = C.POSITION_UNSET;
-  }
+    /**
+     * Sets the wrapped [DataReader].
+     *
+     * @param dataReader The [DataReader] to wrap.
+     * @param length The length of the resource from which `dataReader` reads.
+     */
+    fun setDataReader(dataReader: DataReader, length: Long) {
+        this.dataReader = dataReader
+        resourceLength = length
+        lastSeekPosition = C.POSITION_UNSET.toLong()
+    }
 
-  /** Sets the absolute position in the resource from which the wrapped {@link DataReader} reads. */
-  public void setCurrentPosition(long position) {
-    currentPosition = position;
-  }
+    /** Sets the absolute position in the resource from which the wrapped [DataReader] reads. */
+    fun setCurrentPosition(position: Long) {
+        currentPosition = position
+    }
 
-  /**
-   * Returns the last value passed to {@link #seekToPosition(long)} and sets the stored value to
-   * {@link C#POSITION_UNSET}.
-   */
-  public long getAndResetSeekPosition() {
-    long lastSeekPosition = this.lastSeekPosition;
-    this.lastSeekPosition = C.POSITION_UNSET;
-    return lastSeekPosition;
-  }
+    /**
+     * Returns the last value passed to [seekToPosition] and sets the stored value to
+     * [C.POSITION_UNSET].
+     */
+    fun getAndResetSeekPosition(): Long {
+        val lastSeekPosition = this.lastSeekPosition
+        this.lastSeekPosition = C.POSITION_UNSET.toLong()
+        return lastSeekPosition
+    }
 
-  // SeekableInputReader implementation.
+    // SeekableInputReader implementation.
 
-  @Override
-  public void seekToPosition(long position) {
-    lastSeekPosition = position;
-  }
+    override fun seekToPosition(position: Long) {
+        lastSeekPosition = position
+    }
 
-  @Override
-  public int read(byte[] bytes, int offset, int readLength) throws IOException {
-    int bytesRead = Util.castNonNull(dataReader).read(bytes, offset, readLength);
-    currentPosition += bytesRead;
-    return bytesRead;
-  }
+    @Throws(IOException::class)
+    override fun read(bytes: ByteArray, offset: Int, readLength: Int): Int {
+        val bytesRead = dataReader!!.read(bytes, offset, readLength)
+        currentPosition += bytesRead
+        return bytesRead
+    }
 
-  @Override
-  public long getPosition() {
-    return currentPosition;
-  }
+    override fun getPosition(): Long {
+        return currentPosition
+    }
 
-  @Override
-  public long getLength() {
-    return resourceLength;
-  }
+    override fun getLength(): Long {
+        return resourceLength
+    }
 }

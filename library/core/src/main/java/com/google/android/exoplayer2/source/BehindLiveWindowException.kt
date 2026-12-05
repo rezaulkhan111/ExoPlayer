@@ -13,14 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source;
+package com.google.android.exoplayer2.source
 
-import java.io.IOException;
+import java.io.IOException
 
 /** Thrown when a live playback falls behind the available media window. */
-public final class BehindLiveWindowException extends IOException {
-
-  public BehindLiveWindowException() {
-    super();
-  }
-}
+class BehindLiveWindowException : IOException()

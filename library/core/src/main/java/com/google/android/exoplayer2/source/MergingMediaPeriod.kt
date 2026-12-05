@@ -13,619 +13,538 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source;
+package com.google.android.exoplayer2.source
 
-import static com.google.android.exoplayer2.util.Assertions.checkNotNull;
-import static java.lang.Math.max;
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.Format
+import com.google.android.exoplayer2.FormatHolder
+import com.google.android.exoplayer2.SeekParameters
+import com.google.android.exoplayer2.decoder.DecoderInputBuffer
+import com.google.android.exoplayer2.offline.StreamKey
+import com.google.android.exoplayer2.source.chunk.Chunk
+import com.google.android.exoplayer2.source.chunk.MediaChunk
+import com.google.android.exoplayer2.source.chunk.MediaChunkIterator
+import com.google.android.exoplayer2.trackselection.ExoTrackSelection
+import com.google.android.exoplayer2.util.Assertions.checkNotNull
+import java.io.IOException
+import java.util.ArrayList
+import java.util.Collections
+import java.util.HashMap
+import java.util.IdentityHashMap
+import kotlin.math.max
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.FormatHolder;
-import com.google.android.exoplayer2.SeekParameters;
-import com.google.android.exoplayer2.decoder.DecoderInputBuffer;
-import com.google.android.exoplayer2.offline.StreamKey;
-import com.google.android.exoplayer2.source.chunk.Chunk;
-import com.google.android.exoplayer2.source.chunk.MediaChunk;
-import com.google.android.exoplayer2.source.chunk.MediaChunkIterator;
-import com.google.android.exoplayer2.trackselection.ExoTrackSelection;
-import com.google.android.exoplayer2.util.Assertions;
-import java.io.IOException;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.IdentityHashMap;
-import java.util.List;
-import org.checkerframework.checker.nullness.compatqual.NullableType;
-import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+/** Merges multiple [MediaPeriod]s. */
+internal class MergingMediaPeriod(
+    private val compositeSequenceableLoaderFactory: CompositeSequenceableLoaderFactory,
+    periodTimeOffsetsUs: LongArray,
+    vararg periods: MediaPeriod,
+) : MediaPeriod, MediaPeriod.Callback {
 
-/** Merges multiple {@link MediaPeriod}s. */
-/* package */ final class MergingMediaPeriod implements MediaPeriod, MediaPeriod.Callback {
+    private val periods: Array<MediaPeriod> = arrayOf(*periods)
+    private val streamPeriodIndices: IdentityHashMap<SampleStream, Int> = IdentityHashMap()
+    private val childrenPendingPreparation: ArrayList<MediaPeriod> = ArrayList()
+    private val childTrackGroupByMergedTrackGroup: HashMap<TrackGroup, TrackGroup> = HashMap()
 
-  private final MediaPeriod[] periods;
-  private final IdentityHashMap<SampleStream, Integer> streamPeriodIndices;
-  private final CompositeSequenceableLoaderFactory compositeSequenceableLoaderFactory;
-  private final ArrayList<MediaPeriod> childrenPendingPreparation;
-  private final HashMap<TrackGroup, TrackGroup> childTrackGroupByMergedTrackGroup;
+    private var callback: MediaPeriod.Callback? = null
+    private var trackGroups: TrackGroupArray? = null
+    private var enabledPeriods: Array<MediaPeriod> = emptyArray()
+    private var compositeSequenceableLoader: SequenceableLoader
 
-  @Nullable private Callback callback;
-  @Nullable private TrackGroupArray trackGroups;
-  private MediaPeriod[] enabledPeriods;
-  private SequenceableLoader compositeSequenceableLoader;
-
-  public MergingMediaPeriod(
-      CompositeSequenceableLoaderFactory compositeSequenceableLoaderFactory,
-      long[] periodTimeOffsetsUs,
-      MediaPeriod... periods) {
-    this.compositeSequenceableLoaderFactory = compositeSequenceableLoaderFactory;
-    this.periods = periods;
-    childrenPendingPreparation = new ArrayList<>();
-    childTrackGroupByMergedTrackGroup = new HashMap<>();
-    compositeSequenceableLoader =
-        compositeSequenceableLoaderFactory.createCompositeSequenceableLoader();
-    streamPeriodIndices = new IdentityHashMap<>();
-    enabledPeriods = new MediaPeriod[0];
-    for (int i = 0; i < periods.length; i++) {
-      if (periodTimeOffsetsUs[i] != 0) {
-        this.periods[i] = new TimeOffsetMediaPeriod(periods[i], periodTimeOffsetsUs[i]);
-      }
-    }
-  }
-
-  /**
-   * Returns the child period passed to {@link
-   * #MergingMediaPeriod(CompositeSequenceableLoaderFactory, long[], MediaPeriod...)} at the
-   * specified index.
-   */
-  public MediaPeriod getChildPeriod(int index) {
-    return periods[index] instanceof TimeOffsetMediaPeriod
-        ? ((TimeOffsetMediaPeriod) periods[index]).mediaPeriod
-        : periods[index];
-  }
-
-  @Override
-  public void prepare(Callback callback, long positionUs) {
-    this.callback = callback;
-    Collections.addAll(childrenPendingPreparation, periods);
-    for (MediaPeriod period : periods) {
-      period.prepare(this, positionUs);
-    }
-  }
-
-  @Override
-  public void maybeThrowPrepareError() throws IOException {
-    for (MediaPeriod period : periods) {
-      period.maybeThrowPrepareError();
-    }
-  }
-
-  @Override
-  public TrackGroupArray getTrackGroups() {
-    return Assertions.checkNotNull(trackGroups);
-  }
-
-  @Override
-  public long selectTracks(
-      @NullableType ExoTrackSelection[] selections,
-      boolean[] mayRetainStreamFlags,
-      @NullableType SampleStream[] streams,
-      boolean[] streamResetFlags,
-      long positionUs) {
-    // Map each selection and stream onto a child period index.
-    int[] streamChildIndices = new int[selections.length];
-    int[] selectionChildIndices = new int[selections.length];
-    for (int i = 0; i < selections.length; i++) {
-      Integer streamChildIndex = streams[i] == null ? null : streamPeriodIndices.get(streams[i]);
-      streamChildIndices[i] = streamChildIndex == null ? C.INDEX_UNSET : streamChildIndex;
-      selectionChildIndices[i] = C.INDEX_UNSET;
-      if (selections[i] != null) {
-        TrackGroup mergedTrackGroup = selections[i].getTrackGroup();
-        TrackGroup childTrackGroup =
-            checkNotNull(childTrackGroupByMergedTrackGroup.get(mergedTrackGroup));
-        for (int j = 0; j < periods.length; j++) {
-          if (periods[j].getTrackGroups().indexOf(childTrackGroup) != C.INDEX_UNSET) {
-            selectionChildIndices[i] = j;
-            break;
-          }
+    init {
+        compositeSequenceableLoader =
+            compositeSequenceableLoaderFactory.createCompositeSequenceableLoader()!!
+        for (i in this.periods.indices) {
+            if (periodTimeOffsetsUs[i] != 0L) {
+                this.periods[i] = TimeOffsetMediaPeriod(this.periods[i], periodTimeOffsetsUs[i])
+            }
         }
-      }
     }
-    streamPeriodIndices.clear();
-    // Select tracks for each child, copying the resulting streams back into a new streams array.
-    @NullableType SampleStream[] newStreams = new SampleStream[selections.length];
-    @NullableType SampleStream[] childStreams = new SampleStream[selections.length];
-    @NullableType ExoTrackSelection[] childSelections = new ExoTrackSelection[selections.length];
-    ArrayList<MediaPeriod> enabledPeriodsList = new ArrayList<>(periods.length);
-    for (int i = 0; i < periods.length; i++) {
-      for (int j = 0; j < selections.length; j++) {
-        childStreams[j] = streamChildIndices[j] == i ? streams[j] : null;
-        if (selectionChildIndices[j] == i) {
-          ExoTrackSelection mergedTrackSelection = checkNotNull(selections[j]);
-          TrackGroup mergedTrackGroup = mergedTrackSelection.getTrackGroup();
-          TrackGroup childTrackGroup =
-              checkNotNull(childTrackGroupByMergedTrackGroup.get(mergedTrackGroup));
-          childSelections[j] = new ForwardingTrackSelection(mergedTrackSelection, childTrackGroup);
+
+    /**
+     * Returns the child period passed to the constructor at the specified index.
+     */
+    fun getChildPeriod(index: Int): MediaPeriod {
+        val period = periods[index]
+        return if (period is TimeOffsetMediaPeriod) period.mediaPeriod else period
+    }
+
+    override fun prepare(callback: MediaPeriod.Callback?, positionUs: Long) {
+        this.callback = callback
+        Collections.addAll(childrenPendingPreparation, *periods)
+        for (period in periods) {
+            period.prepare(this, positionUs)
+        }
+    }
+
+    @Throws(IOException::class)
+    override fun maybeThrowPrepareError() {
+        for (period in periods) {
+            period.maybeThrowPrepareError()
+        }
+    }
+
+    override fun getTrackGroups(): TrackGroupArray {
+        return checkNotNull(trackGroups)!!
+    }
+
+    override fun selectTracks(
+        selections: Array<ExoTrackSelection?>?,
+        mayRetainStreamFlags: BooleanArray?,
+        streams: Array<SampleStream?>?,
+        streamResetFlags: BooleanArray?,
+        positionUs: Long,
+    ): Long {
+        val validSelections = checkNotNull(selections)!!
+        val validStreams = checkNotNull(streams)!!
+        val validRetain = checkNotNull(mayRetainStreamFlags)!!
+        val validReset = checkNotNull(streamResetFlags)!!
+
+        val streamChildIndices = IntArray(validSelections.size)
+        val selectionChildIndices = IntArray(validSelections.size)
+        for (i in validSelections.indices) {
+            val streamChildIndex = if (validStreams[i] == null) null else streamPeriodIndices[validStreams[i]]
+            streamChildIndices[i] = streamChildIndex ?: C.INDEX_UNSET
+            selectionChildIndices[i] = C.INDEX_UNSET
+            if (validSelections[i] != null) {
+                val mergedTrackGroup = validSelections[i]!!.trackGroup
+                val childTrackGroup = checkNotNull(childTrackGroupByMergedTrackGroup[mergedTrackGroup])!!
+                for (j in periods.indices) {
+                    if (checkNotNull(periods[j].getTrackGroups()).indexOf(childTrackGroup) != C.INDEX_UNSET) {
+                        selectionChildIndices[i] = j
+                        break
+                    }
+                }
+            }
+        }
+        streamPeriodIndices.clear()
+
+        val newStreams = arrayOfNulls<SampleStream>(validSelections.size)
+        val childStreams = arrayOfNulls<SampleStream>(validSelections.size)
+        val childSelections = arrayOfNulls<ExoTrackSelection>(validSelections.size)
+        val enabledPeriodsList = ArrayList<MediaPeriod>(periods.size)
+        var targetPositionUs = positionUs
+
+        for (i in periods.indices) {
+            for (j in validSelections.indices) {
+                childStreams[j] = if (streamChildIndices[j] == i) validStreams[j] else null
+                if (selectionChildIndices[j] == i) {
+                    val mergedTrackSelection = checkNotNull(validSelections[j])!!
+                    val mergedTrackGroup = mergedTrackSelection.trackGroup
+                    val childTrackGroup = checkNotNull(childTrackGroupByMergedTrackGroup[mergedTrackGroup])!!
+                    childSelections[j] = ForwardingTrackSelection(mergedTrackSelection, childTrackGroup)
+                } else {
+                    childSelections[j] = null
+                }
+            }
+            val selectPositionUs =
+                periods[i].selectTracks(
+                    childSelections, validRetain, childStreams, validReset, targetPositionUs,
+                )
+            if (i == 0) {
+                targetPositionUs = selectPositionUs
+            } else if (selectPositionUs != targetPositionUs) {
+                throw IllegalStateException("Children enabled at different positions.")
+            }
+            var periodEnabled = false
+            for (j in validSelections.indices) {
+                if (selectionChildIndices[j] == i) {
+                    val childStream = checkNotNull(childStreams[j])!!
+                    newStreams[j] = childStream
+                    periodEnabled = true
+                    streamPeriodIndices[childStream] = i
+                } else if (streamChildIndices[j] == i) {
+                    com.google.android.exoplayer2.util.Assertions.checkState(childStreams[j] == null)
+                }
+            }
+            if (periodEnabled) {
+                enabledPeriodsList.add(periods[i])
+            }
+        }
+
+        System.arraycopy(newStreams, 0, validStreams, 0, newStreams.size)
+        enabledPeriods = enabledPeriodsList.toTypedArray()
+        compositeSequenceableLoader =
+            compositeSequenceableLoaderFactory.createCompositeSequenceableLoader(*enabledPeriods)!!
+        return targetPositionUs
+    }
+
+    override fun discardBuffer(positionUs: Long, toKeyframe: Boolean) {
+        for (period in enabledPeriods) {
+            period.discardBuffer(positionUs, toKeyframe)
+        }
+    }
+
+    override fun reevaluateBuffer(positionUs: Long) {
+        compositeSequenceableLoader.reevaluateBuffer(positionUs)
+    }
+
+    override fun continueLoading(positionUs: Long): Boolean {
+        return if (childrenPendingPreparation.isNotEmpty()) {
+            val childrenPendingPreparationSize = childrenPendingPreparation.size
+            for (i in 0 until childrenPendingPreparationSize) {
+                childrenPendingPreparation[i].continueLoading(positionUs)
+            }
+            false
         } else {
-          childSelections[j] = null;
+            compositeSequenceableLoader.continueLoading(positionUs)
         }
-      }
-      long selectPositionUs =
-          periods[i].selectTracks(
-              childSelections, mayRetainStreamFlags, childStreams, streamResetFlags, positionUs);
-      if (i == 0) {
-        positionUs = selectPositionUs;
-      } else if (selectPositionUs != positionUs) {
-        throw new IllegalStateException("Children enabled at different positions.");
-      }
-      boolean periodEnabled = false;
-      for (int j = 0; j < selections.length; j++) {
-        if (selectionChildIndices[j] == i) {
-          // Assert that the child provided a stream for the selection.
-          SampleStream childStream = Assertions.checkNotNull(childStreams[j]);
-          newStreams[j] = childStreams[j];
-          periodEnabled = true;
-          streamPeriodIndices.put(childStream, i);
-        } else if (streamChildIndices[j] == i) {
-          // Assert that the child cleared any previous stream.
-          Assertions.checkState(childStreams[j] == null);
-        }
-      }
-      if (periodEnabled) {
-        enabledPeriodsList.add(periods[i]);
-      }
     }
-    // Copy the new streams back into the streams array.
-    System.arraycopy(newStreams, 0, streams, 0, newStreams.length);
-    // Update the local state.
-    enabledPeriods = enabledPeriodsList.toArray(new MediaPeriod[0]);
-    compositeSequenceableLoader =
-        compositeSequenceableLoaderFactory.createCompositeSequenceableLoader(enabledPeriods);
-    return positionUs;
-  }
 
-  @Override
-  public void discardBuffer(long positionUs, boolean toKeyframe) {
-    for (MediaPeriod period : enabledPeriods) {
-      period.discardBuffer(positionUs, toKeyframe);
+    override fun isLoading(): Boolean {
+        return compositeSequenceableLoader.isLoading()
     }
-  }
 
-  @Override
-  public void reevaluateBuffer(long positionUs) {
-    compositeSequenceableLoader.reevaluateBuffer(positionUs);
-  }
-
-  @Override
-  public boolean continueLoading(long positionUs) {
-    if (!childrenPendingPreparation.isEmpty()) {
-      // Preparation is still going on.
-      int childrenPendingPreparationSize = childrenPendingPreparation.size();
-      for (int i = 0; i < childrenPendingPreparationSize; i++) {
-        childrenPendingPreparation.get(i).continueLoading(positionUs);
-      }
-      return false;
-    } else {
-      return compositeSequenceableLoader.continueLoading(positionUs);
+    override fun getNextLoadPositionUs(): Long {
+        return compositeSequenceableLoader.getNextLoadPositionUs()
     }
-  }
 
-  @Override
-  public boolean isLoading() {
-    return compositeSequenceableLoader.isLoading();
-  }
-
-  @Override
-  public long getNextLoadPositionUs() {
-    return compositeSequenceableLoader.getNextLoadPositionUs();
-  }
-
-  @Override
-  public long readDiscontinuity() {
-    long discontinuityUs = C.TIME_UNSET;
-    for (MediaPeriod period : enabledPeriods) {
-      long otherDiscontinuityUs = period.readDiscontinuity();
-      if (otherDiscontinuityUs != C.TIME_UNSET) {
-        if (discontinuityUs == C.TIME_UNSET) {
-          discontinuityUs = otherDiscontinuityUs;
-          // First reported discontinuity. Seek all previous periods to the new position.
-          for (MediaPeriod previousPeriod : enabledPeriods) {
-            if (previousPeriod == period) {
-              break;
+    override fun readDiscontinuity(): Long {
+        var discontinuityUs = C.TIME_UNSET
+        for (period in enabledPeriods) {
+            val otherDiscontinuityUs = period.readDiscontinuity()
+            if (otherDiscontinuityUs != C.TIME_UNSET) {
+                if (discontinuityUs == C.TIME_UNSET) {
+                    discontinuityUs = otherDiscontinuityUs
+                    for (previousPeriod in enabledPeriods) {
+                        if (previousPeriod === period) {
+                            break
+                        }
+                        if (previousPeriod.seekToUs(discontinuityUs) != discontinuityUs) {
+                            throw IllegalStateException("Unexpected child seekToUs result.")
+                        }
+                    }
+                } else if (otherDiscontinuityUs != discontinuityUs) {
+                    throw IllegalStateException("Conflicting discontinuities.")
+                }
+            } else if (discontinuityUs != C.TIME_UNSET) {
+                if (period.seekToUs(discontinuityUs) != discontinuityUs) {
+                    throw IllegalStateException("Unexpected child seekToUs result.")
+                }
             }
-            if (previousPeriod.seekToUs(discontinuityUs) != discontinuityUs) {
-              throw new IllegalStateException("Unexpected child seekToUs result.");
+        }
+        return discontinuityUs
+    }
+
+    override fun getBufferedPositionUs(): Long {
+        return compositeSequenceableLoader.getBufferedPositionUs()
+    }
+
+    override fun seekToUs(positionUs: Long): Long {
+        val targetPositionUs = enabledPeriods[0].seekToUs(positionUs)
+        for (i in 1 until enabledPeriods.size) {
+            if (enabledPeriods[i].seekToUs(targetPositionUs) != targetPositionUs) {
+                throw IllegalStateException("Unexpected child seekToUs result.")
             }
-          }
-        } else if (otherDiscontinuityUs != discontinuityUs) {
-          throw new IllegalStateException("Conflicting discontinuities.");
         }
-      } else if (discontinuityUs != C.TIME_UNSET) {
-        // We already have a discontinuity, seek this period to the new position.
-        if (period.seekToUs(discontinuityUs) != discontinuityUs) {
-          throw new IllegalStateException("Unexpected child seekToUs result.");
+        return targetPositionUs
+    }
+
+    override fun getAdjustedSeekPositionUs(positionUs: Long, seekParameters: SeekParameters?): Long {
+        val queryPeriod = if (enabledPeriods.isNotEmpty()) enabledPeriods[0] else periods[0]
+        return queryPeriod.getAdjustedSeekPositionUs(positionUs, seekParameters)
+    }
+
+    override fun onPrepared(mediaPeriod: MediaPeriod?) {
+        childrenPendingPreparation.remove(mediaPeriod)
+        if (childrenPendingPreparation.isNotEmpty()) {
+            return
         }
-      }
-    }
-    return discontinuityUs;
-  }
-
-  @Override
-  public long getBufferedPositionUs() {
-    return compositeSequenceableLoader.getBufferedPositionUs();
-  }
-
-  @Override
-  public long seekToUs(long positionUs) {
-    positionUs = enabledPeriods[0].seekToUs(positionUs);
-    // Additional periods must seek to the same position.
-    for (int i = 1; i < enabledPeriods.length; i++) {
-      if (enabledPeriods[i].seekToUs(positionUs) != positionUs) {
-        throw new IllegalStateException("Unexpected child seekToUs result.");
-      }
-    }
-    return positionUs;
-  }
-
-  @Override
-  public long getAdjustedSeekPositionUs(long positionUs, SeekParameters seekParameters) {
-    MediaPeriod queryPeriod = enabledPeriods.length > 0 ? enabledPeriods[0] : periods[0];
-    return queryPeriod.getAdjustedSeekPositionUs(positionUs, seekParameters);
-  }
-
-  // MediaPeriod.Callback implementation
-
-  @Override
-  public void onPrepared(MediaPeriod preparedPeriod) {
-    childrenPendingPreparation.remove(preparedPeriod);
-    if (!childrenPendingPreparation.isEmpty()) {
-      return;
-    }
-    int totalTrackGroupCount = 0;
-    for (MediaPeriod period : periods) {
-      totalTrackGroupCount += period.getTrackGroups().length;
-    }
-    TrackGroup[] trackGroupArray = new TrackGroup[totalTrackGroupCount];
-    int trackGroupIndex = 0;
-    for (int i = 0; i < periods.length; i++) {
-      TrackGroupArray periodTrackGroups = periods[i].getTrackGroups();
-      int periodTrackGroupCount = periodTrackGroups.length;
-      for (int j = 0; j < periodTrackGroupCount; j++) {
-        TrackGroup childTrackGroup = periodTrackGroups.get(j);
-        TrackGroup mergedTrackGroup = childTrackGroup.copyWithId(i + ":" + childTrackGroup.id);
-        childTrackGroupByMergedTrackGroup.put(mergedTrackGroup, childTrackGroup);
-        trackGroupArray[trackGroupIndex++] = mergedTrackGroup;
-      }
-    }
-    trackGroups = new TrackGroupArray(trackGroupArray);
-    Assertions.checkNotNull(callback).onPrepared(this);
-  }
-
-  @Override
-  public void onContinueLoadingRequested(MediaPeriod ignored) {
-    Assertions.checkNotNull(callback).onContinueLoadingRequested(this);
-  }
-
-  private static final class TimeOffsetMediaPeriod implements MediaPeriod, MediaPeriod.Callback {
-
-    private final MediaPeriod mediaPeriod;
-    private final long timeOffsetUs;
-
-    private @MonotonicNonNull Callback callback;
-
-    public TimeOffsetMediaPeriod(MediaPeriod mediaPeriod, long timeOffsetUs) {
-      this.mediaPeriod = mediaPeriod;
-      this.timeOffsetUs = timeOffsetUs;
-    }
-
-    @Override
-    public void prepare(Callback callback, long positionUs) {
-      this.callback = callback;
-      mediaPeriod.prepare(/* callback= */ this, positionUs - timeOffsetUs);
-    }
-
-    @Override
-    public void maybeThrowPrepareError() throws IOException {
-      mediaPeriod.maybeThrowPrepareError();
-    }
-
-    @Override
-    public TrackGroupArray getTrackGroups() {
-      return mediaPeriod.getTrackGroups();
-    }
-
-    @Override
-    public List<StreamKey> getStreamKeys(List<ExoTrackSelection> trackSelections) {
-      return mediaPeriod.getStreamKeys(trackSelections);
-    }
-
-    @Override
-    public long selectTracks(
-        @NullableType ExoTrackSelection[] selections,
-        boolean[] mayRetainStreamFlags,
-        @NullableType SampleStream[] streams,
-        boolean[] streamResetFlags,
-        long positionUs) {
-      @NullableType SampleStream[] childStreams = new SampleStream[streams.length];
-      for (int i = 0; i < streams.length; i++) {
-        TimeOffsetSampleStream sampleStream = (TimeOffsetSampleStream) streams[i];
-        childStreams[i] = sampleStream != null ? sampleStream.getChildStream() : null;
-      }
-      long startPositionUs =
-          mediaPeriod.selectTracks(
-              selections,
-              mayRetainStreamFlags,
-              childStreams,
-              streamResetFlags,
-              positionUs - timeOffsetUs);
-      for (int i = 0; i < streams.length; i++) {
-        @Nullable SampleStream childStream = childStreams[i];
-        if (childStream == null) {
-          streams[i] = null;
-        } else if (streams[i] == null
-            || ((TimeOffsetSampleStream) streams[i]).getChildStream() != childStream) {
-          streams[i] = new TimeOffsetSampleStream(childStream, timeOffsetUs);
+        var totalTrackGroupCount = 0
+        for (period in periods) {
+            totalTrackGroupCount += checkNotNull(period.getTrackGroups()).length
         }
-      }
-      return startPositionUs + timeOffsetUs;
+        val trackGroupArray = arrayOfNulls<TrackGroup>(totalTrackGroupCount)
+        var trackGroupIndex = 0
+        for (i in periods.indices) {
+            val periodTrackGroups = checkNotNull(periods[i].getTrackGroups())!!
+            val periodTrackGroupCount = periodTrackGroups.length
+            for (j in 0 until periodTrackGroupCount) {
+                val childTrackGroup = periodTrackGroups[j]
+                val mergedTrackGroup = childTrackGroup.copyWithId(i.toString() + ":" + childTrackGroup.id)
+                childTrackGroupByMergedTrackGroup[mergedTrackGroup] = childTrackGroup
+                trackGroupArray[trackGroupIndex++] = mergedTrackGroup
+            }
+        }
+        @Suppress("UNCHECKED_CAST")
+        trackGroups = TrackGroupArray(*(trackGroupArray as Array<TrackGroup>))
+        checkNotNull(callback)!!.onPrepared(this)
     }
 
-    @Override
-    public void discardBuffer(long positionUs, boolean toKeyframe) {
-      mediaPeriod.discardBuffer(positionUs - timeOffsetUs, toKeyframe);
+    override fun onContinueLoadingRequested(source: MediaPeriod?) {
+        checkNotNull(callback)!!.onContinueLoadingRequested(this)
     }
 
-    @Override
-    public long readDiscontinuity() {
-      long discontinuityPositionUs = mediaPeriod.readDiscontinuity();
-      return discontinuityPositionUs == C.TIME_UNSET
-          ? C.TIME_UNSET
-          : discontinuityPositionUs + timeOffsetUs;
+    private class TimeOffsetMediaPeriod(
+        @JvmField val mediaPeriod: MediaPeriod,
+        private val timeOffsetUs: Long,
+    ) : MediaPeriod, MediaPeriod.Callback {
+
+        private var callback: MediaPeriod.Callback? = null
+
+        override fun prepare(callback: MediaPeriod.Callback?, positionUs: Long) {
+            this.callback = callback
+            mediaPeriod.prepare(this, positionUs - timeOffsetUs)
+        }
+
+        @Throws(IOException::class)
+        override fun maybeThrowPrepareError() {
+            mediaPeriod.maybeThrowPrepareError()
+        }
+
+        override fun getTrackGroups(): TrackGroupArray? {
+            return mediaPeriod.getTrackGroups()
+        }
+
+        override fun getStreamKeys(trackSelections: List<ExoTrackSelection?>?): List<StreamKey?>? {
+            return mediaPeriod.getStreamKeys(trackSelections)
+        }
+
+        override fun selectTracks(
+            selections: Array<ExoTrackSelection?>?,
+            mayRetainStreamFlags: BooleanArray?,
+            streams: Array<SampleStream?>?,
+            streamResetFlags: BooleanArray?,
+            positionUs: Long,
+        ): Long {
+            val validStreams = checkNotNull(streams)!!
+            val childStreams = arrayOfNulls<SampleStream>(validStreams.size)
+            for (i in validStreams.indices) {
+                val sampleStream = validStreams[i] as TimeOffsetSampleStream?
+                childStreams[i] = sampleStream?.getChildStream()
+            }
+            val startPositionUs =
+                mediaPeriod.selectTracks(
+                    selections,
+                    mayRetainStreamFlags,
+                    childStreams,
+                    streamResetFlags,
+                    positionUs - timeOffsetUs,
+                )
+            for (i in validStreams.indices) {
+                val childStream = childStreams[i]
+                if (childStream == null) {
+                    validStreams[i] = null
+                } else if (validStreams[i] == null || (validStreams[i] as TimeOffsetSampleStream).getChildStream() !== childStream) {
+                    validStreams[i] = TimeOffsetSampleStream(childStream, timeOffsetUs)
+                }
+            }
+            return startPositionUs + timeOffsetUs
+        }
+
+        override fun discardBuffer(positionUs: Long, toKeyframe: Boolean) {
+            mediaPeriod.discardBuffer(positionUs - timeOffsetUs, toKeyframe)
+        }
+
+        override fun readDiscontinuity(): Long {
+            val discontinuityPositionUs = mediaPeriod.readDiscontinuity()
+            return if (discontinuityPositionUs == C.TIME_UNSET) C.TIME_UNSET else discontinuityPositionUs + timeOffsetUs
+        }
+
+        override fun seekToUs(positionUs: Long): Long {
+            return mediaPeriod.seekToUs(positionUs - timeOffsetUs) + timeOffsetUs
+        }
+
+        override fun getAdjustedSeekPositionUs(positionUs: Long, seekParameters: SeekParameters?): Long {
+            return mediaPeriod.getAdjustedSeekPositionUs(positionUs - timeOffsetUs, seekParameters) + timeOffsetUs
+        }
+
+        override fun getBufferedPositionUs(): Long {
+            val bufferedPositionUs = mediaPeriod.getBufferedPositionUs()
+            return if (bufferedPositionUs == C.TIME_END_OF_SOURCE) C.TIME_END_OF_SOURCE else bufferedPositionUs + timeOffsetUs
+        }
+
+        override fun getNextLoadPositionUs(): Long {
+            val nextLoadPositionUs = mediaPeriod.getNextLoadPositionUs()
+            return if (nextLoadPositionUs == C.TIME_END_OF_SOURCE) C.TIME_END_OF_SOURCE else nextLoadPositionUs + timeOffsetUs
+        }
+
+        override fun continueLoading(positionUs: Long): Boolean {
+            return mediaPeriod.continueLoading(positionUs - timeOffsetUs)
+        }
+
+        override fun isLoading(): Boolean {
+            return mediaPeriod.isLoading()
+        }
+
+        override fun reevaluateBuffer(positionUs: Long) {
+            mediaPeriod.reevaluateBuffer(positionUs - timeOffsetUs)
+        }
+
+        override fun onPrepared(mediaPeriod: MediaPeriod?) {
+            checkNotNull(callback)!!.onPrepared(this)
+        }
+
+        override fun onContinueLoadingRequested(source: MediaPeriod?) {
+            checkNotNull(callback)!!.onContinueLoadingRequested(this)
+        }
     }
 
-    @Override
-    public long seekToUs(long positionUs) {
-      return mediaPeriod.seekToUs(positionUs - timeOffsetUs) + timeOffsetUs;
+    private class TimeOffsetSampleStream(
+        private val sampleStream: SampleStream,
+        private val timeOffsetUs: Long,
+    ) : SampleStream {
+
+        fun getChildStream(): SampleStream {
+            return sampleStream
+        }
+
+        override fun isReady(): Boolean {
+            return sampleStream.isReady()
+        }
+
+        @Throws(IOException::class)
+        override fun maybeThrowError() {
+            sampleStream.maybeThrowError()
+        }
+
+        override fun readData(
+            formatHolder: FormatHolder?,
+            buffer: DecoderInputBuffer?,
+            readFlags: Int,
+        ): Int {
+            val readResult = sampleStream.readData(formatHolder, buffer, readFlags)
+            if (readResult == C.RESULT_BUFFER_READ) {
+                checkNotNull(buffer)!!.timeUs = max(0L, checkNotNull(buffer).timeUs + timeOffsetUs)
+            }
+            return readResult
+        }
+
+        override fun skipData(positionUs: Long): Int {
+            return sampleStream.skipData(positionUs - timeOffsetUs)
+        }
     }
 
-    @Override
-    public long getAdjustedSeekPositionUs(long positionUs, SeekParameters seekParameters) {
-      return mediaPeriod.getAdjustedSeekPositionUs(positionUs - timeOffsetUs, seekParameters)
-          + timeOffsetUs;
+    private class ForwardingTrackSelection(
+        private val trackSelection: ExoTrackSelection,
+        private val trackGroup: TrackGroup,
+    ) : ExoTrackSelection {
+
+        override fun getType(): Int {
+            return trackSelection.type
+        }
+
+        override fun getTrackGroup(): TrackGroup {
+            return trackGroup
+        }
+
+        override fun length(): Int {
+            return trackSelection.length()
+        }
+
+        override fun getFormat(index: Int): Format? {
+            return trackSelection.getFormat(index)
+        }
+
+        override fun getIndexInTrackGroup(index: Int): Int {
+            return trackSelection.getIndexInTrackGroup(index)
+        }
+
+        override fun indexOf(format: Format?): Int {
+            return trackSelection.indexOf(format)
+        }
+
+        override fun indexOf(indexInTrackGroup: Int): Int {
+            return trackSelection.indexOf(indexInTrackGroup)
+        }
+
+        override fun enable() {
+            trackSelection.enable()
+        }
+
+        override fun disable() {
+            trackSelection.disable()
+        }
+
+        override fun getSelectedFormat(): Format? {
+            return trackSelection.selectedFormat
+        }
+
+        override fun getSelectedIndexInTrackGroup(): Int {
+            return trackSelection.selectedIndexInTrackGroup
+        }
+
+        override fun getSelectedIndex(): Int {
+            return trackSelection.selectedIndex
+        }
+
+        override fun getSelectionReason(): Int {
+            return trackSelection.selectionReason
+        }
+
+        override fun getSelectionData(): Any? {
+            return trackSelection.selectionData
+        }
+
+        override fun onPlaybackSpeed(playbackSpeed: Float) {
+            trackSelection.onPlaybackSpeed(playbackSpeed)
+        }
+
+        override fun onDiscontinuity() {
+            trackSelection.onDiscontinuity()
+        }
+
+        override fun onRebuffer() {
+            trackSelection.onRebuffer()
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean) {
+            trackSelection.onPlayWhenReadyChanged(playWhenReady)
+        }
+
+        override fun updateSelectedTrack(
+            playbackPositionUs: Long,
+            bufferedDurationUs: Long,
+            availableDurationUs: Long,
+            queue: List<MediaChunk?>?,
+            mediaChunkIterators: Array<MediaChunkIterator?>?,
+        ) {
+            @Suppress("UNCHECKED_CAST")
+            trackSelection.updateSelectedTrack(
+                playbackPositionUs,
+                bufferedDurationUs,
+                availableDurationUs,
+                queue as MutableList<out MediaChunk>?,
+                mediaChunkIterators as Array<out MediaChunkIterator>?,
+            )
+        }
+
+        override fun evaluateQueueSize(playbackPositionUs: Long, queue: List<MediaChunk?>?): Int {
+            @Suppress("UNCHECKED_CAST")
+            return trackSelection.evaluateQueueSize(playbackPositionUs, queue as MutableList<out MediaChunk>?)
+        }
+
+        override fun shouldCancelChunkLoad(
+            playbackPositionUs: Long,
+            loadingChunk: Chunk?,
+            queue: List<MediaChunk?>?,
+        ): Boolean {
+            @Suppress("UNCHECKED_CAST")
+            return trackSelection.shouldCancelChunkLoad(playbackPositionUs, loadingChunk, queue as MutableList<out MediaChunk>?)
+        }
+
+        override fun blacklist(index: Int, exclusionDurationMs: Long): Boolean {
+            return trackSelection.blacklist(index, exclusionDurationMs)
+        }
+
+        override fun isBlacklisted(index: Int, nowMs: Long): Boolean {
+            return trackSelection.isBlacklisted(index, nowMs)
+        }
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) {
+                return true
+            }
+            if (other !is ForwardingTrackSelection) {
+                return false
+            }
+            return trackSelection == other.trackSelection && trackGroup == other.trackGroup
+        }
+
+        override fun hashCode(): Int {
+            var result = 17
+            result = 31 * result + trackGroup.hashCode()
+            result = 31 * result + trackSelection.hashCode()
+            return result
+        }
     }
-
-    @Override
-    public long getBufferedPositionUs() {
-      long bufferedPositionUs = mediaPeriod.getBufferedPositionUs();
-      return bufferedPositionUs == C.TIME_END_OF_SOURCE
-          ? C.TIME_END_OF_SOURCE
-          : bufferedPositionUs + timeOffsetUs;
-    }
-
-    @Override
-    public long getNextLoadPositionUs() {
-      long nextLoadPositionUs = mediaPeriod.getNextLoadPositionUs();
-      return nextLoadPositionUs == C.TIME_END_OF_SOURCE
-          ? C.TIME_END_OF_SOURCE
-          : nextLoadPositionUs + timeOffsetUs;
-    }
-
-    @Override
-    public boolean continueLoading(long positionUs) {
-      return mediaPeriod.continueLoading(positionUs - timeOffsetUs);
-    }
-
-    @Override
-    public boolean isLoading() {
-      return mediaPeriod.isLoading();
-    }
-
-    @Override
-    public void reevaluateBuffer(long positionUs) {
-      mediaPeriod.reevaluateBuffer(positionUs - timeOffsetUs);
-    }
-
-    @Override
-    public void onPrepared(MediaPeriod mediaPeriod) {
-      Assertions.checkNotNull(callback).onPrepared(/* mediaPeriod= */ this);
-    }
-
-    @Override
-    public void onContinueLoadingRequested(MediaPeriod source) {
-      Assertions.checkNotNull(callback).onContinueLoadingRequested(/* source= */ this);
-    }
-  }
-
-  private static final class TimeOffsetSampleStream implements SampleStream {
-
-    private final SampleStream sampleStream;
-    private final long timeOffsetUs;
-
-    public TimeOffsetSampleStream(SampleStream sampleStream, long timeOffsetUs) {
-      this.sampleStream = sampleStream;
-      this.timeOffsetUs = timeOffsetUs;
-    }
-
-    public SampleStream getChildStream() {
-      return sampleStream;
-    }
-
-    @Override
-    public boolean isReady() {
-      return sampleStream.isReady();
-    }
-
-    @Override
-    public void maybeThrowError() throws IOException {
-      sampleStream.maybeThrowError();
-    }
-
-    @Override
-    public int readData(
-        FormatHolder formatHolder, DecoderInputBuffer buffer, @ReadFlags int readFlags) {
-      int readResult = sampleStream.readData(formatHolder, buffer, readFlags);
-      if (readResult == C.RESULT_BUFFER_READ) {
-        buffer.timeUs = max(0, buffer.timeUs + timeOffsetUs);
-      }
-      return readResult;
-    }
-
-    @Override
-    public int skipData(long positionUs) {
-      return sampleStream.skipData(positionUs - timeOffsetUs);
-    }
-  }
-
-  private static final class ForwardingTrackSelection implements ExoTrackSelection {
-
-    private final ExoTrackSelection trackSelection;
-    private final TrackGroup trackGroup;
-
-    public ForwardingTrackSelection(ExoTrackSelection trackSelection, TrackGroup trackGroup) {
-      this.trackSelection = trackSelection;
-      this.trackGroup = trackGroup;
-    }
-
-    @Override
-    public @Type int getType() {
-      return trackSelection.getType();
-    }
-
-    @Override
-    public TrackGroup getTrackGroup() {
-      return trackGroup;
-    }
-
-    @Override
-    public int length() {
-      return trackSelection.length();
-    }
-
-    @Override
-    public Format getFormat(int index) {
-      return trackSelection.getFormat(index);
-    }
-
-    @Override
-    public int getIndexInTrackGroup(int index) {
-      return trackSelection.getIndexInTrackGroup(index);
-    }
-
-    @Override
-    public int indexOf(Format format) {
-      return trackSelection.indexOf(format);
-    }
-
-    @Override
-    public int indexOf(int indexInTrackGroup) {
-      return trackSelection.indexOf(indexInTrackGroup);
-    }
-
-    @Override
-    public void enable() {
-      trackSelection.enable();
-    }
-
-    @Override
-    public void disable() {
-      trackSelection.disable();
-    }
-
-    @Override
-    public Format getSelectedFormat() {
-      return trackSelection.getSelectedFormat();
-    }
-
-    @Override
-    public int getSelectedIndexInTrackGroup() {
-      return trackSelection.getSelectedIndexInTrackGroup();
-    }
-
-    @Override
-    public int getSelectedIndex() {
-      return trackSelection.getSelectedIndex();
-    }
-
-    @Override
-    public @C.SelectionReason int getSelectionReason() {
-      return trackSelection.getSelectionReason();
-    }
-
-    @Nullable
-    @Override
-    public Object getSelectionData() {
-      return trackSelection.getSelectionData();
-    }
-
-    @Override
-    public void onPlaybackSpeed(float playbackSpeed) {
-      trackSelection.onPlaybackSpeed(playbackSpeed);
-    }
-
-    @Override
-    public void onDiscontinuity() {
-      trackSelection.onDiscontinuity();
-    }
-
-    @Override
-    public void onRebuffer() {
-      trackSelection.onRebuffer();
-    }
-
-    @Override
-    public void onPlayWhenReadyChanged(boolean playWhenReady) {
-      trackSelection.onPlayWhenReadyChanged(playWhenReady);
-    }
-
-    @Override
-    public void updateSelectedTrack(
-        long playbackPositionUs,
-        long bufferedDurationUs,
-        long availableDurationUs,
-        List<? extends MediaChunk> queue,
-        MediaChunkIterator[] mediaChunkIterators) {
-      trackSelection.updateSelectedTrack(
-          playbackPositionUs, bufferedDurationUs, availableDurationUs, queue, mediaChunkIterators);
-    }
-
-    @Override
-    public int evaluateQueueSize(long playbackPositionUs, List<? extends MediaChunk> queue) {
-      return trackSelection.evaluateQueueSize(playbackPositionUs, queue);
-    }
-
-    @Override
-    public boolean shouldCancelChunkLoad(
-        long playbackPositionUs, Chunk loadingChunk, List<? extends MediaChunk> queue) {
-      return trackSelection.shouldCancelChunkLoad(playbackPositionUs, loadingChunk, queue);
-    }
-
-    @Override
-    public boolean blacklist(int index, long exclusionDurationMs) {
-      return trackSelection.blacklist(index, exclusionDurationMs);
-    }
-
-    @Override
-    public boolean isBlacklisted(int index, long nowMs) {
-      return trackSelection.isBlacklisted(index, nowMs);
-    }
-
-    @Override
-    public boolean equals(@Nullable Object o) {
-      if (this == o) {
-        return true;
-      }
-      if (!(o instanceof ForwardingTrackSelection)) {
-        return false;
-      }
-      ForwardingTrackSelection that = (ForwardingTrackSelection) o;
-      return trackSelection.equals(that.trackSelection) && trackGroup.equals(that.trackGroup);
-    }
-
-    @Override
-    public int hashCode() {
-      int result = 17;
-      result = 31 * result + trackGroup.hashCode();
-      result = 31 * result + trackSelection.hashCode();
-      return result;
-    }
-  }
 }

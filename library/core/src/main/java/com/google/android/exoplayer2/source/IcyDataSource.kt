@@ -13,140 +13,111 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source;
+package com.google.android.exoplayer2.source
 
-import static java.lang.Math.min;
-
-import android.net.Uri;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.upstream.DataSource;
-import com.google.android.exoplayer2.upstream.DataSpec;
-import com.google.android.exoplayer2.upstream.TransferListener;
-import com.google.android.exoplayer2.util.Assertions;
-import com.google.android.exoplayer2.util.ParsableByteArray;
-import java.io.IOException;
-import java.util.List;
-import java.util.Map;
+import android.net.Uri
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.upstream.DataSource
+import com.google.android.exoplayer2.upstream.DataSpec
+import com.google.android.exoplayer2.upstream.TransferListener
+import com.google.android.exoplayer2.util.Assertions
+import com.google.android.exoplayer2.util.ParsableByteArray
+import java.io.IOException
+import kotlin.math.min
 
 /**
  * Splits ICY stream metadata out from a stream.
  *
- * <p>Note: {@link #open(DataSpec)} and {@link #close()} are not supported. This implementation is
- * intended to wrap upstream {@link DataSource} instances that are opened and closed directly.
+ * Note: [open] and [close] are not supported. This implementation is
+ * intended to wrap upstream [DataSource] instances that are opened and closed directly.
  */
-/* package */ final class IcyDataSource implements DataSource {
+internal class IcyDataSource(
+    private val upstream: DataSource,
+    private val metadataIntervalBytes: Int,
+    private val listener: Listener,
+) : DataSource {
 
-  public interface Listener {
-
-    /**
-     * Called when ICY stream metadata has been split from the stream.
-     *
-     * @param metadata The stream metadata in binary form.
-     */
-    void onIcyMetadata(ParsableByteArray metadata);
-  }
-
-  private final DataSource upstream;
-  private final int metadataIntervalBytes;
-  private final Listener listener;
-  private final byte[] metadataLengthByteHolder;
-  private int bytesUntilMetadata;
-
-  /**
-   * @param upstream The upstream {@link DataSource}.
-   * @param metadataIntervalBytes The interval between ICY stream metadata, in bytes.
-   * @param listener A listener to which stream metadata is delivered.
-   */
-  public IcyDataSource(DataSource upstream, int metadataIntervalBytes, Listener listener) {
-    Assertions.checkArgument(metadataIntervalBytes > 0);
-    this.upstream = upstream;
-    this.metadataIntervalBytes = metadataIntervalBytes;
-    this.listener = listener;
-    metadataLengthByteHolder = new byte[1];
-    bytesUntilMetadata = metadataIntervalBytes;
-  }
-
-  @Override
-  public void addTransferListener(TransferListener transferListener) {
-    Assertions.checkNotNull(transferListener);
-    upstream.addTransferListener(transferListener);
-  }
-
-  @Override
-  public long open(DataSpec dataSpec) {
-    throw new UnsupportedOperationException();
-  }
-
-  @Override
-  public int read(byte[] buffer, int offset, int length) throws IOException {
-    if (bytesUntilMetadata == 0) {
-      if (readMetadata()) {
-        bytesUntilMetadata = metadataIntervalBytes;
-      } else {
-        return C.RESULT_END_OF_INPUT;
-      }
-    }
-    int bytesRead = upstream.read(buffer, offset, min(bytesUntilMetadata, length));
-    if (bytesRead != C.RESULT_END_OF_INPUT) {
-      bytesUntilMetadata -= bytesRead;
-    }
-    return bytesRead;
-  }
-
-  @Override
-  @Nullable
-  public Uri getUri() {
-    return upstream.getUri();
-  }
-
-  @Override
-  public Map<String, List<String>> getResponseHeaders() {
-    return upstream.getResponseHeaders();
-  }
-
-  @Override
-  public void close() {
-    throw new UnsupportedOperationException();
-  }
-
-  /**
-   * Reads an ICY stream metadata block, passing it to {@link #listener} unless the block is empty.
-   *
-   * @return True if the block was extracted, including if its length byte indicated a length of
-   *     zero. False if the end of the stream was reached.
-   * @throws IOException If an error occurs reading from the wrapped {@link DataSource}.
-   */
-  private boolean readMetadata() throws IOException {
-    int bytesRead = upstream.read(metadataLengthByteHolder, 0, 1);
-    if (bytesRead == C.RESULT_END_OF_INPUT) {
-      return false;
-    }
-    int metadataLength = (metadataLengthByteHolder[0] & 0xFF) << 4;
-    if (metadataLength == 0) {
-      return true;
+    fun interface Listener {
+        /** Called when ICY stream metadata has been split from the stream. */
+        fun onIcyMetadata(metadata: ParsableByteArray)
     }
 
-    int offset = 0;
-    int lengthRemaining = metadataLength;
-    byte[] metadata = new byte[metadataLength];
-    while (lengthRemaining > 0) {
-      bytesRead = upstream.read(metadata, offset, lengthRemaining);
-      if (bytesRead == C.RESULT_END_OF_INPUT) {
-        return false;
-      }
-      offset += bytesRead;
-      lengthRemaining -= bytesRead;
+    private val metadataLengthByteHolder = ByteArray(1)
+    private var bytesUntilMetadata: Int
+
+    init {
+        Assertions.checkArgument(metadataIntervalBytes > 0)
+        bytesUntilMetadata = metadataIntervalBytes
     }
 
-    // Discard trailing zero bytes.
-    while (metadataLength > 0 && metadata[metadataLength - 1] == 0) {
-      metadataLength--;
+    override fun addTransferListener(transferListener: TransferListener?) {
+        Assertions.checkNotNull(transferListener)
+        upstream.addTransferListener(transferListener!!)
     }
 
-    if (metadataLength > 0) {
-      listener.onIcyMetadata(new ParsableByteArray(metadata, metadataLength));
+    override fun open(dataSpec: DataSpec?): Long {
+        throw UnsupportedOperationException()
     }
-    return true;
-  }
+
+    @Throws(IOException::class)
+    override fun read(buffer: ByteArray?, offset: Int, length: Int): Int {
+        if (bytesUntilMetadata == 0) {
+            bytesUntilMetadata = if (readMetadata()) {
+                metadataIntervalBytes
+            } else {
+                return C.RESULT_END_OF_INPUT
+            }
+        }
+        val bytesRead = upstream.read(buffer!!, offset, min(bytesUntilMetadata, length))
+        if (bytesRead != C.RESULT_END_OF_INPUT) {
+            bytesUntilMetadata -= bytesRead
+        }
+        return bytesRead
+    }
+
+    override fun getUri(): Uri? {
+        return upstream.getUri()
+    }
+
+    override fun getResponseHeaders(): Map<String?, List<String?>?> {
+        return upstream.getResponseHeaders() ?: emptyMap()
+    }
+
+    override fun close() {
+        throw UnsupportedOperationException()
+    }
+
+    @Throws(IOException::class)
+    private fun readMetadata(): Boolean {
+        var bytesRead = upstream.read(metadataLengthByteHolder, 0, 1)
+        if (bytesRead == C.RESULT_END_OF_INPUT) {
+            return false
+        }
+        var metadataLength = (metadataLengthByteHolder[0].toInt() and 0xFF) shl 4
+        if (metadataLength == 0) {
+            return true
+        }
+
+        var offset = 0
+        var lengthRemaining = metadataLength
+        val metadata = ByteArray(metadataLength)
+        while (lengthRemaining > 0) {
+            bytesRead = upstream.read(metadata, offset, lengthRemaining)
+            if (bytesRead == C.RESULT_END_OF_INPUT) {
+                return false
+            }
+            offset += bytesRead
+            lengthRemaining -= bytesRead
+        }
+
+        // Discard trailing zero bytes.
+        while ((metadataLength > 0) && (metadata[metadataLength - 1] == 0.toByte())) {
+            metadataLength--
+        }
+
+        if (metadataLength > 0) {
+            listener.onIcyMetadata(ParsableByteArray(metadata, metadataLength))
+        }
+        return true
+    }
 }

@@ -13,34 +13,33 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source;
+package com.google.android.exoplayer2.source
 
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.FormatHolder;
-import com.google.android.exoplayer2.decoder.DecoderInputBuffer;
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.FormatHolder
+import com.google.android.exoplayer2.decoder.DecoderInputBuffer
 
-/** An empty {@link SampleStream}. */
-public final class EmptySampleStream implements SampleStream {
+/** An empty [SampleStream]. */
+class EmptySampleStream : SampleStream {
 
-  @Override
-  public boolean isReady() {
-    return true;
-  }
+    override fun isReady(): Boolean {
+        return true
+    }
 
-  @Override
-  public void maybeThrowError() {
-    // Do nothing.
-  }
+    override fun maybeThrowError() {
+        // Do nothing.
+    }
 
-  @Override
-  public int readData(
-      FormatHolder formatHolder, DecoderInputBuffer buffer, @ReadFlags int readFlags) {
-    buffer.setFlags(C.BUFFER_FLAG_END_OF_STREAM);
-    return C.RESULT_BUFFER_READ;
-  }
+    override fun readData(
+        formatHolder: FormatHolder?,
+        buffer: DecoderInputBuffer?,
+        readFlags: Int,
+    ): Int {
+        buffer?.setFlags(C.BUFFER_FLAG_END_OF_STREAM)
+        return C.RESULT_BUFFER_READ
+    }
 
-  @Override
-  public int skipData(long positionUs) {
-    return 0;
-  }
+    override fun skipData(positionUs: Long): Int {
+        return 0
+    }
 }

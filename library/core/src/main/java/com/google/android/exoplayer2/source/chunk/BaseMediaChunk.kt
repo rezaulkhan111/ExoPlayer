@@ -13,92 +13,69 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.chunk;
+package com.google.android.exoplayer2.source.chunk
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.upstream.DataSource;
-import com.google.android.exoplayer2.upstream.DataSpec;
-import com.google.android.exoplayer2.util.Assertions;
-import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.Format
+import com.google.android.exoplayer2.upstream.DataSource
+import com.google.android.exoplayer2.upstream.DataSpec
+import com.google.android.exoplayer2.util.Assertions.checkStateNotNull
 
-/** A base implementation of {@link MediaChunk} that outputs to a {@link BaseMediaChunkOutput}. */
-public abstract class BaseMediaChunk extends MediaChunk {
+/** A base implementation of [MediaChunk] that outputs to a [BaseMediaChunkOutput]. */
+abstract class BaseMediaChunk(
+    dataSource: DataSource,
+    dataSpec: DataSpec,
+    trackFormat: Format,
+    trackSelectionReason: Int,
+    trackSelectionData: Any?,
+    startTimeUs: Long,
+    endTimeUs: Long,
+    /**
+     * The time from which output will begin, or [C.TIME_UNSET] if output will begin from the
+     * start of the chunk.
+     */
+    @JvmField val clippedStartTimeUs: Long,
+    /**
+     * The time from which output will end, or [C.TIME_UNSET] if output will end at the end of
+     * the chunk.
+     */
+    @JvmField val clippedEndTimeUs: Long,
+    chunkIndex: Long,
+) : MediaChunk(
+    dataSource,
+    dataSpec,
+    trackFormat,
+    trackSelectionReason,
+    trackSelectionData,
+    startTimeUs,
+    endTimeUs,
+    chunkIndex,
+) {
 
-  /**
-   * The time from which output will begin, or {@link C#TIME_UNSET} if output will begin from the
-   * start of the chunk.
-   */
-  public final long clippedStartTimeUs;
-  /**
-   * The time from which output will end, or {@link C#TIME_UNSET} if output will end at the end of
-   * the chunk.
-   */
-  public final long clippedEndTimeUs;
+    private var output: BaseMediaChunkOutput? = null
+    private var firstSampleIndices: IntArray? = null
 
-  private @MonotonicNonNull BaseMediaChunkOutput output;
-  private int @MonotonicNonNull [] firstSampleIndices;
+    /**
+     * Initializes the chunk for loading, setting the [BaseMediaChunkOutput] that will receive
+     * samples as they are loaded.
+     *
+     * @param output The output that will receive the loaded media samples.
+     */
+    open fun init(output: BaseMediaChunkOutput) {
+        this.output = output
+        firstSampleIndices = output.getWriteIndices()
+    }
 
-  /**
-   * @param dataSource The source from which the data should be loaded.
-   * @param dataSpec Defines the data to be loaded.
-   * @param trackFormat See {@link #trackFormat}.
-   * @param trackSelectionReason See {@link #trackSelectionReason}.
-   * @param trackSelectionData See {@link #trackSelectionData}.
-   * @param startTimeUs The start time of the media contained by the chunk, in microseconds.
-   * @param endTimeUs The end time of the media contained by the chunk, in microseconds.
-   * @param clippedStartTimeUs The time in the chunk from which output will begin, or {@link
-   *     C#TIME_UNSET} to output from the start of the chunk.
-   * @param clippedEndTimeUs The time in the chunk from which output will end, or {@link
-   *     C#TIME_UNSET} to output to the end of the chunk.
-   * @param chunkIndex The index of the chunk, or {@link C#INDEX_UNSET} if it is not known.
-   */
-  public BaseMediaChunk(
-      DataSource dataSource,
-      DataSpec dataSpec,
-      Format trackFormat,
-      @C.SelectionReason int trackSelectionReason,
-      @Nullable Object trackSelectionData,
-      long startTimeUs,
-      long endTimeUs,
-      long clippedStartTimeUs,
-      long clippedEndTimeUs,
-      long chunkIndex) {
-    super(
-        dataSource,
-        dataSpec,
-        trackFormat,
-        trackSelectionReason,
-        trackSelectionData,
-        startTimeUs,
-        endTimeUs,
-        chunkIndex);
-    this.clippedStartTimeUs = clippedStartTimeUs;
-    this.clippedEndTimeUs = clippedEndTimeUs;
-  }
+    /**
+     * Returns the index of the first sample in the specified track of the output that will originate
+     * from this chunk.
+     */
+    fun getFirstSampleIndex(trackIndex: Int): Int {
+        return checkStateNotNull(firstSampleIndices)!![trackIndex]
+    }
 
-  /**
-   * Initializes the chunk for loading, setting the {@link BaseMediaChunkOutput} that will receive
-   * samples as they are loaded.
-   *
-   * @param output The output that will receive the loaded media samples.
-   */
-  public void init(BaseMediaChunkOutput output) {
-    this.output = output;
-    firstSampleIndices = output.getWriteIndices();
-  }
-
-  /**
-   * Returns the index of the first sample in the specified track of the output that will originate
-   * from this chunk.
-   */
-  public final int getFirstSampleIndex(int trackIndex) {
-    return Assertions.checkStateNotNull(firstSampleIndices)[trackIndex];
-  }
-
-  /** Returns the output most recently passed to {@link #init(BaseMediaChunkOutput)}. */
-  protected final BaseMediaChunkOutput getOutput() {
-    return Assertions.checkStateNotNull(output);
-  }
+    /** Returns the output most recently passed to [init]. */
+    protected fun getOutput(): BaseMediaChunkOutput {
+        return checkStateNotNull(output)!!
+    }
 }

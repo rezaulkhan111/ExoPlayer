@@ -13,217 +13,150 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source;
+package com.google.android.exoplayer2.source
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.MediaItem;
-import com.google.android.exoplayer2.Timeline;
-import com.google.android.exoplayer2.analytics.PlayerId;
-import com.google.android.exoplayer2.upstream.Allocator;
-import com.google.android.exoplayer2.upstream.TransferListener;
+import com.google.android.exoplayer2.MediaItem
+import com.google.android.exoplayer2.Timeline
+import com.google.android.exoplayer2.upstream.Allocator
+import com.google.android.exoplayer2.upstream.TransferListener
 
 /**
- * An abstract {@link MediaSource} wrapping a single child {@link MediaSource}.
- *
- * <p>The implementation may want to override the following methods as needed:
- *
- * <ul>
- *   <li>{@link #getMediaItem()}: Amend the {@link MediaItem} for this media source. This is only
- *       used before the child source is prepared.
- *   <li>{@link #onChildSourceInfoRefreshed(Timeline)}: Called whenever the child source's {@link
- *       Timeline} changed. This {@link Timeline} can be amended if needed, for example using {@link
- *       ForwardingTimeline}. The {@link Timeline} for the wrapping source needs to be published
- *       with {@link #refreshSourceInfo(Timeline)}.
- *   <li>{@link #createPeriod}/{@link #releasePeriod}: These methods create and release {@link
- *       MediaPeriod} instances. They typically forward to the wrapped media source and optionally
- *       wrap the returned {@link MediaPeriod}.
- * </ul>
- *
- * <p>Other methods like {@link #prepareSourceInternal}, {@link #enableInternal}, {@link
- * #disableInternal} or {@link #releaseSourceInternal} only need to be overwritten if required for
- * resource management.
+ * An abstract [MediaSource] wrapping a single child [MediaSource].
  */
-public abstract class WrappingMediaSource extends CompositeMediaSource<Void> {
+abstract class WrappingMediaSource(
+    /** The wrapped child [MediaSource]. */
+    @JvmField protected val mediaSource: MediaSource,
+) : CompositeMediaSource<Void?>() {
 
-  private static final Void CHILD_SOURCE_ID = null;
+    override fun prepareSourceInternal(mediaTransferListener: TransferListener?) {
+        super.prepareSourceInternal(mediaTransferListener)
+        prepareSourceInternal()
+    }
 
-  /** The wrapped child {@link MediaSource}. */
-  protected final MediaSource mediaSource;
+    /**
+     * Starts source preparation and enables the source, see [prepareSource].
+     * This method is called at most once until the next call to [releaseSourceInternal].
+     */
+    protected open fun prepareSourceInternal() {
+        prepareChildSource()
+    }
 
-  /**
-   * Creates the wrapping {@link MediaSource}.
-   *
-   * @param mediaSource The wrapped child {@link MediaSource}.
-   */
-  protected WrappingMediaSource(MediaSource mediaSource) {
-    this.mediaSource = mediaSource;
-  }
+    override fun getInitialTimeline(): Timeline? {
+        return mediaSource.getInitialTimeline()
+    }
 
-  @Override
-  protected final void prepareSourceInternal(@Nullable TransferListener mediaTransferListener) {
-    super.prepareSourceInternal(mediaTransferListener);
-    prepareSourceInternal();
-  }
+    override fun isSingleWindow(): Boolean {
+        return mediaSource.isSingleWindow()
+    }
 
-  /**
-   * Starts source preparation and enables the source, see {@link #prepareSource(MediaSourceCaller,
-   * TransferListener, PlayerId)}. This method is called at most once until the next call to {@link
-   * #releaseSourceInternal()}.
-   */
-  protected void prepareSourceInternal() {
-    prepareChildSource();
-  }
+    override fun getMediaItem(): MediaItem? {
+        return mediaSource.getMediaItem()
+    }
 
-  @Nullable
-  @Override
-  public Timeline getInitialTimeline() {
-    return mediaSource.getInitialTimeline();
-  }
+    override fun createPeriod(
+        id: MediaSource.MediaPeriodId?,
+        allocator: Allocator?,
+        startPositionUs: Long,
+    ): MediaPeriod? {
+        return mediaSource.createPeriod(id, allocator, startPositionUs)
+    }
 
-  @Override
-  public boolean isSingleWindow() {
-    return mediaSource.isSingleWindow();
-  }
+    override fun releasePeriod(mediaPeriod: MediaPeriod?) {
+        mediaSource.releasePeriod(mediaPeriod)
+    }
 
-  /**
-   * Returns the {@link MediaItem} for this media source.
-   *
-   * <p>This method can be overridden to amend the {@link MediaItem} of the child source. It is only
-   * used before the child source is prepared.
-   *
-   * @see MediaSource#getMediaItem()
-   */
-  @Override
-  public MediaItem getMediaItem() {
-    return mediaSource.getMediaItem();
-  }
+    override fun onChildSourceInfoRefreshed(
+        childSourceId: Void?,
+        mediaSource: MediaSource,
+        newTimeline: Timeline,
+    ) {
+        onChildSourceInfoRefreshed(newTimeline)
+    }
 
-  /**
-   * Creates the requested {@link MediaPeriod}.
-   *
-   * <p>This method typically forwards to the wrapped media source and optionally wraps the returned
-   * {@link MediaPeriod}.
-   *
-   * @see MediaSource#createPeriod(MediaPeriodId, Allocator, long)
-   */
-  @Override
-  public MediaPeriod createPeriod(MediaPeriodId id, Allocator allocator, long startPositionUs) {
-    return mediaSource.createPeriod(id, allocator, startPositionUs);
-  }
+    /**
+     * Called when the child source info has been refreshed.
+     *
+     * @param newTimeline The timeline of the child source.
+     */
+    protected open fun onChildSourceInfoRefreshed(newTimeline: Timeline) {
+        refreshSourceInfo(newTimeline)
+    }
 
-  /**
-   * Releases a {@link MediaPeriod}.
-   *
-   * <p>This method typically forwards to the wrapped media source and optionally unwraps the
-   * provided {@link MediaPeriod}.
-   *
-   * @see MediaSource#releasePeriod(MediaPeriod)
-   */
-  @Override
-  public void releasePeriod(MediaPeriod mediaPeriod) {
-    mediaSource.releasePeriod(mediaPeriod);
-  }
+    override fun getWindowIndexForChildWindowIndex(childSourceId: Void?, windowIndex: Int): Int {
+        return getWindowIndexForChildWindowIndex(windowIndex)
+    }
 
-  @Override
-  protected final void onChildSourceInfoRefreshed(
-      Void childSourceId, MediaSource mediaSource, Timeline newTimeline) {
-    onChildSourceInfoRefreshed(newTimeline);
-  }
+    /**
+     * Returns the window index in the wrapping source corresponding to the specified window index in
+     * a child source. The default implementation does not change the window index.
+     *
+     * @param windowIndex A window index of the child source.
+     * @return The corresponding window index in the wrapping source.
+     */
+    protected open fun getWindowIndexForChildWindowIndex(windowIndex: Int): Int {
+        return windowIndex
+    }
 
-  /**
-   * Called when the child source info has been refreshed.
-   *
-   * <p>This {@link Timeline} can be amended if needed, for example using {@link
-   * ForwardingTimeline}. The {@link Timeline} for the wrapping source needs to be published with
-   * {@link #refreshSourceInfo(Timeline)}.
-   *
-   * @param newTimeline The timeline of the child source.
-   */
-  protected void onChildSourceInfoRefreshed(Timeline newTimeline) {
-    refreshSourceInfo(newTimeline);
-  }
+    override fun getMediaPeriodIdForChildMediaPeriodId(
+        childSourceId: Void?,
+        mediaPeriodId: MediaSource.MediaPeriodId,
+    ): MediaSource.MediaPeriodId? {
+        return getMediaPeriodIdForChildMediaPeriodId(mediaPeriodId)
+    }
 
-  @Override
-  protected final int getWindowIndexForChildWindowIndex(Void childSourceId, int windowIndex) {
-    return getWindowIndexForChildWindowIndex(windowIndex);
-  }
+    /**
+     * Returns the [MediaSource.MediaPeriodId] in the wrapping source corresponding to the specified [MediaSource.MediaPeriodId] in a child source. The default implementation does not change the media period id.
+     *
+     * @param mediaPeriodId A [MediaSource.MediaPeriodId] of the child source.
+     * @return The corresponding [MediaSource.MediaPeriodId] in the wrapping source. Null if no corresponding media period id can be determined.
+     */
+    protected open fun getMediaPeriodIdForChildMediaPeriodId(mediaPeriodId: MediaSource.MediaPeriodId): MediaSource.MediaPeriodId? {
+        return mediaPeriodId
+    }
 
-  /**
-   * Returns the window index in the wrapping source corresponding to the specified window index in
-   * a child source. The default implementation does not change the window index.
-   *
-   * @param windowIndex A window index of the child source.
-   * @return The corresponding window index in the wrapping source.
-   */
-  protected int getWindowIndexForChildWindowIndex(int windowIndex) {
-    return windowIndex;
-  }
+    override fun getMediaTimeForChildMediaTime(childSourceId: Void?, mediaTimeMs: Long): Long {
+        return getMediaTimeForChildMediaTime(mediaTimeMs)
+    }
 
-  @Nullable
-  @Override
-  protected final MediaPeriodId getMediaPeriodIdForChildMediaPeriodId(
-      Void childSourceId, MediaPeriodId mediaPeriodId) {
-    return getMediaPeriodIdForChildMediaPeriodId(mediaPeriodId);
-  }
+    /**
+     * Returns the media time in the [MediaPeriod] of the wrapping source corresponding to the
+     * specified media time in the [MediaPeriod] of the child source. The default implementation
+     * does not change the media time.
+     *
+     * @param mediaTimeMs A media time in the [MediaPeriod] of the child source, in milliseconds.
+     * @return The corresponding media time in the [MediaPeriod] of the wrapping source, in milliseconds.
+     */
+    protected open fun getMediaTimeForChildMediaTime(mediaTimeMs: Long): Long {
+        return mediaTimeMs
+    }
 
-  /**
-   * Returns the {@link MediaPeriodId} in the wrapping source corresponding to the specified {@link
-   * MediaPeriodId} in a child source. The default implementation does not change the media period
-   * id.
-   *
-   * @param mediaPeriodId A {@link MediaPeriodId} of the child source.
-   * @return The corresponding {@link MediaPeriodId} in the wrapping source. Null if no
-   *     corresponding media period id can be determined.
-   */
-  @Nullable
-  protected MediaPeriodId getMediaPeriodIdForChildMediaPeriodId(MediaPeriodId mediaPeriodId) {
-    return mediaPeriodId;
-  }
+    /**
+     * Prepares the wrapped child source.
+     *
+     * [onChildSourceInfoRefreshed] will be called when the child source updates its timeline.
+     *
+     * If sources aren't explicitly released with [releaseChildSource] they will be released in [releaseSourceInternal].
+     */
+    protected fun prepareChildSource() {
+        prepareChildSource(CHILD_SOURCE_ID, mediaSource)
+    }
 
-  @Override
-  protected final long getMediaTimeForChildMediaTime(Void childSourceId, long mediaTimeMs) {
-    return getMediaTimeForChildMediaTime(mediaTimeMs);
-  }
+    /** Enables the child source. */
+    protected fun enableChildSource() {
+        enableChildSource(CHILD_SOURCE_ID)
+    }
 
-  /**
-   * Returns the media time in the {@link MediaPeriod} of the wrapping source corresponding to the
-   * specified media time in the {@link MediaPeriod} of the child source. The default implementation
-   * does not change the media time.
-   *
-   * @param mediaTimeMs A media time in the {@link MediaPeriod} of the child source, in
-   *     milliseconds.
-   * @return The corresponding media time in the {@link MediaPeriod} of the wrapping source, in
-   *     milliseconds.
-   */
-  protected long getMediaTimeForChildMediaTime(long mediaTimeMs) {
-    return mediaTimeMs;
-  }
+    /** Disables the child source. */
+    protected fun disableChildSource() {
+        disableChildSource(CHILD_SOURCE_ID)
+    }
 
-  /**
-   * Prepares the wrapped child source.
-   *
-   * <p>{@link #onChildSourceInfoRefreshed(Timeline)} will be called when the child source updates
-   * its timeline.
-   *
-   * <p>If sources aren't explicitly released with {@link #releaseChildSource()} they will be
-   * released in {@link #releaseSourceInternal()}.
-   */
-  protected final void prepareChildSource() {
-    prepareChildSource(CHILD_SOURCE_ID, mediaSource);
-  }
+    /** Releases the child source. */
+    protected fun releaseChildSource() {
+        releaseChildSource(CHILD_SOURCE_ID)
+    }
 
-  /** Enables the child source. */
-  protected final void enableChildSource() {
-    enableChildSource(CHILD_SOURCE_ID);
-  }
-
-  /** Disables the child source. */
-  protected final void disableChildSource() {
-    disableChildSource(CHILD_SOURCE_ID);
-  }
-
-  /** Releases the child source. */
-  protected final void releaseChildSource() {
-    releaseChildSource(CHILD_SOURCE_ID);
-  }
+    companion object {
+        private val CHILD_SOURCE_ID: Void? = null
+    }
 }

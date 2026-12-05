@@ -13,47 +13,39 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.ads;
+package com.google.android.exoplayer2.source.ads
 
-import androidx.annotation.VisibleForTesting;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.Timeline;
-import com.google.android.exoplayer2.source.ForwardingTimeline;
-import com.google.android.exoplayer2.util.Assertions;
+import androidx.annotation.VisibleForTesting
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.Timeline
+import com.google.android.exoplayer2.source.ForwardingTimeline
+import com.google.android.exoplayer2.util.Assertions.checkState
 
-/** A {@link Timeline} for sources that have ads. */
+/** A [Timeline] for sources that have ads. */
 @VisibleForTesting(otherwise = VisibleForTesting.PACKAGE_PRIVATE)
-public final class SinglePeriodAdTimeline extends ForwardingTimeline {
+class SinglePeriodAdTimeline(
+    contentTimeline: Timeline,
+    private val adPlaybackState: AdPlaybackState,
+) : ForwardingTimeline(contentTimeline) {
 
-  private final AdPlaybackState adPlaybackState;
+    init {
+        checkState(contentTimeline.periodCount == 1)
+        checkState(contentTimeline.windowCount == 1)
+    }
 
-  /**
-   * Creates a new timeline with a single period containing ads.
-   *
-   * @param contentTimeline The timeline of the content alongside which ads will be played. It must
-   *     have one window and one period.
-   * @param adPlaybackState The state of the period's ads.
-   */
-  public SinglePeriodAdTimeline(Timeline contentTimeline, AdPlaybackState adPlaybackState) {
-    super(contentTimeline);
-    Assertions.checkState(contentTimeline.getPeriodCount() == 1);
-    Assertions.checkState(contentTimeline.getWindowCount() == 1);
-    this.adPlaybackState = adPlaybackState;
-  }
-
-  @Override
-  public Period getPeriod(int periodIndex, Period period, boolean setIds) {
-    timeline.getPeriod(periodIndex, period, setIds);
-    long durationUs =
-        period.durationUs == C.TIME_UNSET ? adPlaybackState.contentDurationUs : period.durationUs;
-    period.set(
-        period.id,
-        period.uid,
-        period.windowIndex,
-        durationUs,
-        period.getPositionInWindowUs(),
-        adPlaybackState,
-        period.isPlaceholder);
-    return period;
-  }
+    override fun getPeriod(periodIndex: Int, period: Period, setIds: Boolean): Period {
+        timeline.getPeriod(periodIndex, period, setIds)
+        val durationUs =
+            if (period.durationUs == C.TIME_UNSET) adPlaybackState.contentDurationUs else period.durationUs
+        period.set(
+            period.id,
+            period.uid,
+            period.windowIndex,
+            durationUs,
+            period.positionInWindowUs,
+            adPlaybackState,
+            period.isPlaceholder,
+        )
+        return period
+    }
 }

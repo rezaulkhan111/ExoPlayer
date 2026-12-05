@@ -13,155 +13,153 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source;
+package com.google.android.exoplayer2.source
 
-import static java.lang.annotation.ElementType.TYPE_USE;
-
-import android.os.Bundle;
-import androidx.annotation.IntDef;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.Bundleable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.util.BundleableUtil;
-import com.google.android.exoplayer2.util.Log;
-import com.google.common.collect.ImmutableList;
-import java.lang.annotation.Documented;
-import java.lang.annotation.Retention;
-import java.lang.annotation.RetentionPolicy;
-import java.lang.annotation.Target;
-import java.util.List;
+import android.os.Bundle
+import androidx.annotation.IntDef
+import com.google.android.exoplayer2.Bundleable
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.util.BundleableUtil
+import com.google.android.exoplayer2.util.Log
+import com.google.common.collect.ImmutableList
 
 /**
- * An immutable array of {@link TrackGroup}s.
+ * An immutable array of [TrackGroup]s.
  *
- * <p>This class is typically used to represent all of the tracks available in a piece of media.
+ * This class is typically used to represent all of the tracks available in a piece of media.
  * Tracks that are known to present the same content are grouped together (e.g., the same video feed
  * provided at different resolutions in an adaptive stream). Tracks that are known to present
  * different content are in separate track groups (e.g., an audio track will not be in the same
  * group as a video track, and an audio track in one language will be in a different group to an
  * audio track in another language).
  */
-public final class TrackGroupArray implements Bundleable {
+class TrackGroupArray(vararg trackGroups: TrackGroup) : Bundleable {
 
-  private static final String TAG = "TrackGroupArray";
+    private val trackGroups: ImmutableList<TrackGroup> = ImmutableList.copyOf(trackGroups)
 
-  /** The empty array. */
-  public static final TrackGroupArray EMPTY = new TrackGroupArray();
+    /** The number of groups in the array. Greater than or equal to zero. */
+    @JvmField val length: Int = this.trackGroups.size
 
-  /** The number of groups in the array. Greater than or equal to zero. */
-  public final int length;
+    // Lazily initialized hashcode.
+    private var hashCode = 0
 
-  private final ImmutableList<TrackGroup> trackGroups;
-
-  // Lazily initialized hashcode.
-  private int hashCode;
-
-  /**
-   * Construct a {@code TrackGroupArray} from an array of {@link TrackGroup TrackGroups}.
-   *
-   * <p>The groups must not contain duplicates.
-   */
-  public TrackGroupArray(TrackGroup... trackGroups) {
-    this.trackGroups = ImmutableList.copyOf(trackGroups);
-    this.length = trackGroups.length;
-    verifyCorrectness();
-  }
-
-  /**
-   * Returns the group at a given index.
-   *
-   * @param index The index of the group.
-   * @return The group.
-   */
-  public TrackGroup get(int index) {
-    return trackGroups.get(index);
-  }
-
-  /**
-   * Returns the index of a group within the array.
-   *
-   * @param group The group.
-   * @return The index of the group, or {@link C#INDEX_UNSET} if no such group exists.
-   */
-  public int indexOf(TrackGroup group) {
-    int index = trackGroups.indexOf(group);
-    return index >= 0 ? index : C.INDEX_UNSET;
-  }
-
-  /** Returns whether this track group array is empty. */
-  public boolean isEmpty() {
-    return length == 0;
-  }
-
-  @Override
-  public int hashCode() {
-    if (hashCode == 0) {
-      hashCode = trackGroups.hashCode();
+    init {
+        verifyCorrectness()
     }
-    return hashCode;
-  }
 
-  @Override
-  public boolean equals(@Nullable Object obj) {
-    if (this == obj) {
-      return true;
+    /**
+     * Returns the group at a given index.
+     *
+     * @param index The index of the group.
+     * @return The group.
+     */
+    operator fun get(index: Int): TrackGroup {
+        return trackGroups[index]
     }
-    if (obj == null || getClass() != obj.getClass()) {
-      return false;
+
+    /**
+     * Returns the index of a group within the array.
+     *
+     * @param group The group.
+     * @return The index of the group, or [C.INDEX_UNSET] if no such group exists.
+     */
+    fun indexOf(group: TrackGroup?): Int {
+        val index = trackGroups.indexOf(group)
+        return if (index >= 0) index else C.INDEX_UNSET
     }
-    TrackGroupArray other = (TrackGroupArray) obj;
-    return length == other.length && trackGroups.equals(other.trackGroups);
-  }
 
-  // Bundleable implementation.
+    /** Returns whether this track group array is empty. */
+    fun isEmpty(): Boolean {
+        return length == 0
+    }
 
-  @Documented
-  @Retention(RetentionPolicy.SOURCE)
-  @Target(TYPE_USE)
-  @IntDef({
-    FIELD_TRACK_GROUPS,
-  })
-  private @interface FieldNumber {}
-
-  private static final int FIELD_TRACK_GROUPS = 0;
-
-  @Override
-  public Bundle toBundle() {
-    Bundle bundle = new Bundle();
-    bundle.putParcelableArrayList(
-        keyForField(FIELD_TRACK_GROUPS), BundleableUtil.toBundleArrayList(trackGroups));
-    return bundle;
-  }
-
-  /** Object that can restores a TrackGroupArray from a {@link Bundle}. */
-  public static final Creator<TrackGroupArray> CREATOR =
-      bundle -> {
-        @Nullable
-        List<Bundle> trackGroupBundles =
-            bundle.getParcelableArrayList(keyForField(FIELD_TRACK_GROUPS));
-        if (trackGroupBundles == null) {
-          return new TrackGroupArray();
+    override fun hashCode(): Int {
+        if (hashCode == 0) {
+            hashCode = trackGroups.hashCode()
         }
-        return new TrackGroupArray(
-            BundleableUtil.fromBundleList(TrackGroup.CREATOR, trackGroupBundles)
-                .toArray(new TrackGroup[0]));
-      };
-
-  private void verifyCorrectness() {
-    for (int i = 0; i < trackGroups.size(); i++) {
-      for (int j = i + 1; j < trackGroups.size(); j++) {
-        if (trackGroups.get(i).equals(trackGroups.get(j))) {
-          Log.e(
-              TAG,
-              "",
-              new IllegalArgumentException(
-                  "Multiple identical TrackGroups added to one TrackGroupArray."));
-        }
-      }
+        return hashCode
     }
-  }
 
-  private static String keyForField(@FieldNumber int field) {
-    return Integer.toString(field, Character.MAX_RADIX);
-  }
+    override fun equals(other: Any?): Boolean {
+        if (this === other) {
+            return true
+        }
+        if ((other == null) || (javaClass != other.javaClass)) {
+            return false
+        }
+        val obj = other as TrackGroupArray
+        return (length == obj.length) && (trackGroups == obj.trackGroups)
+    }
+
+    // Bundleable implementation.
+
+    @MustBeDocumented
+    @Retention(AnnotationRetention.SOURCE)
+    @Target(
+        AnnotationTarget.FIELD,
+        AnnotationTarget.FUNCTION,
+        AnnotationTarget.PROPERTY_GETTER,
+        AnnotationTarget.PROPERTY_SETTER,
+        AnnotationTarget.VALUE_PARAMETER,
+        AnnotationTarget.LOCAL_VARIABLE,
+        AnnotationTarget.TYPE,
+    )
+    @IntDef(FIELD_TRACK_GROUPS)
+    private annotation class FieldNumber
+
+    override fun toBundle(): Bundle {
+        val bundle = Bundle()
+        bundle.putParcelableArrayList(
+            keyForField(FIELD_TRACK_GROUPS), BundleableUtil.toBundleArrayList(trackGroups),
+        )
+        return bundle
+    }
+
+    private fun verifyCorrectness() {
+        for (i in 0 until trackGroups.size) {
+            for (j in (i + 1) until trackGroups.size) {
+                if (trackGroups[i] == trackGroups[j]) {
+                    Log.e(
+                        TAG,
+                        "",
+                        IllegalArgumentException("Multiple identical TrackGroups added to one TrackGroupArray."),
+                    )
+                }
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "TrackGroupArray"
+
+        /** The empty array. */
+        @JvmField val EMPTY: TrackGroupArray = TrackGroupArray()
+
+        private const val FIELD_TRACK_GROUPS = 0
+
+        /** Object that can restores a TrackGroupArray from a [Bundle]. */
+        @JvmField
+        val CREATOR: Bundleable.Creator<TrackGroupArray> =
+            object : Bundleable.Creator<TrackGroupArray> {
+                override fun fromBundle(bundle: Bundle?): TrackGroupArray {
+                    if (bundle == null) {
+                        return TrackGroupArray()
+                    }
+                    @Suppress("DEPRECATION")
+                    val trackGroupBundles: ArrayList<Bundle>? =
+                        bundle.getParcelableArrayList(keyForField(FIELD_TRACK_GROUPS))
+                    return if (trackGroupBundles == null) {
+                        TrackGroupArray()
+                    } else {
+                        val list = BundleableUtil.fromBundleList(TrackGroup.CREATOR, trackGroupBundles)
+                        @Suppress("UNCHECKED_CAST")
+                        TrackGroupArray(*(list.toTypedArray() as Array<TrackGroup>))
+                    }
+                }
+            }
+
+        private fun keyForField(@FieldNumber field: Int): String {
+            return field.toString(Character.MAX_RADIX)
+        }
+    }
 }

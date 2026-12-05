@@ -13,210 +13,178 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source;
+package com.google.android.exoplayer2.source
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.AbstractConcatenatedTimeline;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.ExoPlayer;
-import com.google.android.exoplayer2.Player;
-import com.google.android.exoplayer2.Timeline;
-import com.google.android.exoplayer2.source.ShuffleOrder.UnshuffledShuffleOrder;
-import com.google.android.exoplayer2.upstream.Allocator;
-import com.google.android.exoplayer2.util.Assertions;
-import java.util.HashMap;
-import java.util.Map;
+import com.google.android.exoplayer2.AbstractConcatenatedTimeline
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.Player
+import com.google.android.exoplayer2.Timeline
+import com.google.android.exoplayer2.source.ShuffleOrder.UnshuffledShuffleOrder
+import com.google.android.exoplayer2.upstream.Allocator
+import com.google.android.exoplayer2.util.Assertions.checkArgument
+import com.google.android.exoplayer2.util.Assertions.checkState
+import java.util.HashMap
 
 /**
- * Loops a {@link MediaSource} a specified number of times.
+ * Loops a [MediaSource] a specified number of times.
  *
- * @deprecated To loop a {@link MediaSource} indefinitely, use {@link Player#setRepeatMode(int)}
- *     instead of this class. To add a {@link MediaSource} a specific number of times to the
- *     playlist, use {@link ExoPlayer#addMediaSource} in a loop with the same {@link MediaSource}.
- *     To combine repeated {@link MediaSource} instances into one {@link MediaSource}, for example
- *     to further wrap it in another {@link MediaSource}, use {@link ConcatenatingMediaSource} with
- *     the same {@link MediaSource} {@link ConcatenatingMediaSource#addMediaSource added} multiple
- *     times.
+ * @deprecated To loop a [MediaSource] indefinitely, use [Player.setRepeatMode]
+ *     instead of this class.
  */
-@Deprecated
-public final class LoopingMediaSource extends WrappingMediaSource {
+@Deprecated("To loop a MediaSource indefinitely, use Player.setRepeatMode instead.")
+class LoopingMediaSource @JvmOverloads constructor(
+    childSource: MediaSource,
+    private val loopCount: Int = Int.MAX_VALUE,
+) : WrappingMediaSource(MaskingMediaSource(childSource, /* useLazyPreparation= */ false)) {
 
-  private final int loopCount;
-  private final Map<MediaPeriodId, MediaPeriodId> childMediaPeriodIdToMediaPeriodId;
-  private final Map<MediaPeriod, MediaPeriodId> mediaPeriodToChildMediaPeriodId;
+    private val childMediaPeriodIdToMediaPeriodId: HashMap<MediaSource.MediaPeriodId, MediaSource.MediaPeriodId>
+    private val mediaPeriodToChildMediaPeriodId: HashMap<MediaPeriod, MediaSource.MediaPeriodId>
 
-  /**
-   * Loops the provided source indefinitely. Note that it is usually better to use {@link
-   * ExoPlayer#setRepeatMode(int)}.
-   *
-   * @param childSource The {@link MediaSource} to loop.
-   */
-  public LoopingMediaSource(MediaSource childSource) {
-    this(childSource, Integer.MAX_VALUE);
-  }
-
-  /**
-   * Loops the provided source a specified number of times.
-   *
-   * @param childSource The {@link MediaSource} to loop.
-   * @param loopCount The desired number of loops. Must be strictly positive.
-   */
-  public LoopingMediaSource(MediaSource childSource, int loopCount) {
-    super(new MaskingMediaSource(childSource, /* useLazyPreparation= */ false));
-    Assertions.checkArgument(loopCount > 0);
-    this.loopCount = loopCount;
-    childMediaPeriodIdToMediaPeriodId = new HashMap<>();
-    mediaPeriodToChildMediaPeriodId = new HashMap<>();
-  }
-
-  @Override
-  @Nullable
-  public Timeline getInitialTimeline() {
-    MaskingMediaSource maskingMediaSource = (MaskingMediaSource) mediaSource;
-    return loopCount != Integer.MAX_VALUE
-        ? new LoopingTimeline(maskingMediaSource.getTimeline(), loopCount)
-        : new InfinitelyLoopingTimeline(maskingMediaSource.getTimeline());
-  }
-
-  @Override
-  public boolean isSingleWindow() {
-    return false;
-  }
-
-  @Override
-  public MediaPeriod createPeriod(MediaPeriodId id, Allocator allocator, long startPositionUs) {
-    if (loopCount == Integer.MAX_VALUE) {
-      return mediaSource.createPeriod(id, allocator, startPositionUs);
-    }
-    Object childPeriodUid = LoopingTimeline.getChildPeriodUidFromConcatenatedUid(id.periodUid);
-    MediaPeriodId childMediaPeriodId = id.copyWithPeriodUid(childPeriodUid);
-    childMediaPeriodIdToMediaPeriodId.put(childMediaPeriodId, id);
-    MediaPeriod mediaPeriod =
-        mediaSource.createPeriod(childMediaPeriodId, allocator, startPositionUs);
-    mediaPeriodToChildMediaPeriodId.put(mediaPeriod, childMediaPeriodId);
-    return mediaPeriod;
-  }
-
-  @Override
-  public void releasePeriod(MediaPeriod mediaPeriod) {
-    mediaSource.releasePeriod(mediaPeriod);
-    @Nullable
-    MediaPeriodId childMediaPeriodId = mediaPeriodToChildMediaPeriodId.remove(mediaPeriod);
-    if (childMediaPeriodId != null) {
-      childMediaPeriodIdToMediaPeriodId.remove(childMediaPeriodId);
-    }
-  }
-
-  @Override
-  protected void onChildSourceInfoRefreshed(Timeline newTimeline) {
-    Timeline loopingTimeline =
-        loopCount != Integer.MAX_VALUE
-            ? new LoopingTimeline(newTimeline, loopCount)
-            : new InfinitelyLoopingTimeline(newTimeline);
-    refreshSourceInfo(loopingTimeline);
-  }
-
-  @Override
-  @Nullable
-  protected MediaPeriodId getMediaPeriodIdForChildMediaPeriodId(MediaPeriodId mediaPeriodId) {
-    return loopCount != Integer.MAX_VALUE
-        ? childMediaPeriodIdToMediaPeriodId.get(mediaPeriodId)
-        : mediaPeriodId;
-  }
-
-  private static final class LoopingTimeline extends AbstractConcatenatedTimeline {
-
-    private final Timeline childTimeline;
-    private final int childPeriodCount;
-    private final int childWindowCount;
-    private final int loopCount;
-
-    public LoopingTimeline(Timeline childTimeline, int loopCount) {
-      super(/* isAtomic= */ false, new UnshuffledShuffleOrder(loopCount));
-      this.childTimeline = childTimeline;
-      childPeriodCount = childTimeline.getPeriodCount();
-      childWindowCount = childTimeline.getWindowCount();
-      this.loopCount = loopCount;
-      if (childPeriodCount > 0) {
-        Assertions.checkState(
-            loopCount <= Integer.MAX_VALUE / childPeriodCount,
-            "LoopingMediaSource contains too many periods");
-      }
+    init {
+        checkArgument(loopCount > 0)
+        childMediaPeriodIdToMediaPeriodId = HashMap()
+        mediaPeriodToChildMediaPeriodId = HashMap()
     }
 
-    @Override
-    public int getWindowCount() {
-      return childWindowCount * loopCount;
+    override fun getInitialTimeline(): Timeline? {
+        val maskingMediaSource = mediaSource as MaskingMediaSource
+        return if (loopCount != Int.MAX_VALUE) {
+            LoopingTimeline(maskingMediaSource.timeline, loopCount)
+        } else {
+            InfinitelyLoopingTimeline(maskingMediaSource.timeline)
+        }
     }
 
-    @Override
-    public int getPeriodCount() {
-      return childPeriodCount * loopCount;
+    override fun isSingleWindow(): Boolean {
+        return false
     }
 
-    @Override
-    protected int getChildIndexByPeriodIndex(int periodIndex) {
-      return periodIndex / childPeriodCount;
+    override fun createPeriod(
+        id: MediaSource.MediaPeriodId?,
+        allocator: Allocator?,
+        startPositionUs: Long,
+    ): MediaPeriod? {
+        if (id == null) return null
+        if (loopCount == Int.MAX_VALUE) {
+            return mediaSource.createPeriod(id, allocator, startPositionUs)
+        }
+        val childPeriodUid = AbstractConcatenatedTimeline.getChildPeriodUidFromConcatenatedUid(id.periodUid)
+        val childMediaPeriodId = id.copyWithPeriodUid(childPeriodUid)
+        childMediaPeriodIdToMediaPeriodId[childMediaPeriodId] = id
+        val mediaPeriod = mediaSource.createPeriod(childMediaPeriodId, allocator, startPositionUs)!!
+        mediaPeriodToChildMediaPeriodId[mediaPeriod] = childMediaPeriodId
+        return mediaPeriod
     }
 
-    @Override
-    protected int getChildIndexByWindowIndex(int windowIndex) {
-      return windowIndex / childWindowCount;
+    override fun releasePeriod(mediaPeriod: MediaPeriod?) {
+        mediaSource.releasePeriod(mediaPeriod)
+        val childMediaPeriodId = mediaPeriodToChildMediaPeriodId.remove(mediaPeriod)
+        if (childMediaPeriodId != null) {
+            childMediaPeriodIdToMediaPeriodId.remove(childMediaPeriodId)
+        }
     }
 
-    @Override
-    protected int getChildIndexByChildUid(Object childUid) {
-      if (!(childUid instanceof Integer)) {
-        return C.INDEX_UNSET;
-      }
-      return (Integer) childUid;
+    override fun onChildSourceInfoRefreshed(newTimeline: Timeline) {
+        val loopingTimeline =
+            if (loopCount != Int.MAX_VALUE) {
+                LoopingTimeline(newTimeline, loopCount)
+            } else {
+                InfinitelyLoopingTimeline(newTimeline)
+            }
+        refreshSourceInfo(loopingTimeline)
     }
 
-    @Override
-    protected Timeline getTimelineByChildIndex(int childIndex) {
-      return childTimeline;
+    override fun getMediaPeriodIdForChildMediaPeriodId(mediaPeriodId: MediaSource.MediaPeriodId): MediaSource.MediaPeriodId? {
+        return if (loopCount != Int.MAX_VALUE) {
+            childMediaPeriodIdToMediaPeriodId[mediaPeriodId]
+        } else {
+            mediaPeriodId
+        }
     }
 
-    @Override
-    protected int getFirstPeriodIndexByChildIndex(int childIndex) {
-      return childIndex * childPeriodCount;
+    private class LoopingTimeline(
+        private val childTimeline: Timeline,
+        private val loopCount: Int,
+    ) : AbstractConcatenatedTimeline(/* isAtomic= */ false, UnshuffledShuffleOrder(loopCount)) {
+
+        private val childPeriodCount: Int = childTimeline.periodCount
+        private val childWindowCount: Int = childTimeline.windowCount
+
+        init {
+            if (childPeriodCount > 0) {
+                checkState(
+                    loopCount <= (Int.MAX_VALUE / childPeriodCount),
+                    "LoopingMediaSource contains too many periods",
+                )
+            }
+        }
+
+        override val windowCount: Int
+            get() = childWindowCount * loopCount
+
+        override val periodCount: Int
+            get() = childPeriodCount * loopCount
+
+        override fun getChildIndexByPeriodIndex(periodIndex: Int): Int {
+            return periodIndex / childPeriodCount
+        }
+
+        override fun getChildIndexByWindowIndex(windowIndex: Int): Int {
+            return windowIndex / childWindowCount
+        }
+
+        override fun getChildIndexByChildUid(childUid: Any?): Int {
+            if (childUid !is Int) {
+                return C.INDEX_UNSET
+            }
+            return childUid
+        }
+
+        override fun getTimelineByChildIndex(childIndex: Int): Timeline {
+            return childTimeline
+        }
+
+        override fun getFirstPeriodIndexByChildIndex(childIndex: Int): Int {
+            return childIndex * childPeriodCount
+        }
+
+        override fun getFirstWindowIndexByChildIndex(childIndex: Int): Int {
+            return childIndex * childWindowCount
+        }
+
+        override fun getChildUidByChildIndex(childIndex: Int): Any {
+            return childIndex
+        }
     }
 
-    @Override
-    protected int getFirstWindowIndexByChildIndex(int childIndex) {
-      return childIndex * childWindowCount;
-    }
+    private class InfinitelyLoopingTimeline(timeline: Timeline) : ForwardingTimeline(timeline) {
 
-    @Override
-    protected Object getChildUidByChildIndex(int childIndex) {
-      return childIndex;
-    }
-  }
+        override fun getNextWindowIndex(
+            windowIndex: Int,
+            @Player.RepeatMode repeatMode: Int,
+            shuffleModeEnabled: Boolean,
+        ): Int {
+            val childNextWindowIndex =
+                timeline.getNextWindowIndex(windowIndex, repeatMode, shuffleModeEnabled)
+            return if (childNextWindowIndex == C.INDEX_UNSET) {
+                getFirstWindowIndex(shuffleModeEnabled)
+            } else {
+                childNextWindowIndex
+            }
+        }
 
-  private static final class InfinitelyLoopingTimeline extends ForwardingTimeline {
-
-    public InfinitelyLoopingTimeline(Timeline timeline) {
-      super(timeline);
+        override fun getPreviousWindowIndex(
+            windowIndex: Int,
+            @Player.RepeatMode repeatMode: Int,
+            shuffleModeEnabled: Boolean,
+        ): Int {
+            val childPreviousWindowIndex =
+                timeline.getPreviousWindowIndex(windowIndex, repeatMode, shuffleModeEnabled)
+            return if (childPreviousWindowIndex == C.INDEX_UNSET) {
+                getLastWindowIndex(shuffleModeEnabled)
+            } else {
+                childPreviousWindowIndex
+            }
+        }
     }
-
-    @Override
-    public int getNextWindowIndex(
-        int windowIndex, @Player.RepeatMode int repeatMode, boolean shuffleModeEnabled) {
-      int childNextWindowIndex =
-          timeline.getNextWindowIndex(windowIndex, repeatMode, shuffleModeEnabled);
-      return childNextWindowIndex == C.INDEX_UNSET
-          ? getFirstWindowIndex(shuffleModeEnabled)
-          : childNextWindowIndex;
-    }
-
-    @Override
-    public int getPreviousWindowIndex(
-        int windowIndex, @Player.RepeatMode int repeatMode, boolean shuffleModeEnabled) {
-      int childPreviousWindowIndex =
-          timeline.getPreviousWindowIndex(windowIndex, repeatMode, shuffleModeEnabled);
-      return childPreviousWindowIndex == C.INDEX_UNSET
-          ? getLastWindowIndex(shuffleModeEnabled)
-          : childPreviousWindowIndex;
-    }
-  }
 }

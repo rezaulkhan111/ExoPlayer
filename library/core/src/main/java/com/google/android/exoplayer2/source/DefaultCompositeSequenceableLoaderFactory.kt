@@ -13,14 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source;
+package com.google.android.exoplayer2.source
 
-/** Default implementation of {@link CompositeSequenceableLoaderFactory}. */
-public final class DefaultCompositeSequenceableLoaderFactory
-    implements CompositeSequenceableLoaderFactory {
+/** Default implementation of [CompositeSequenceableLoaderFactory]. */
+class DefaultCompositeSequenceableLoaderFactory : CompositeSequenceableLoaderFactory {
 
-  @Override
-  public SequenceableLoader createCompositeSequenceableLoader(SequenceableLoader... loaders) {
-    return new CompositeSequenceableLoader(loaders);
-  }
+    override fun createCompositeSequenceableLoader(vararg loaders: SequenceableLoader?): SequenceableLoader {
+        return CompositeSequenceableLoader(loaders)
+    }
 }

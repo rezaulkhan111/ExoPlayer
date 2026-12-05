@@ -13,63 +13,54 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.chunk;
+package com.google.android.exoplayer2.source.chunk
 
-import java.util.NoSuchElementException;
+import java.util.NoSuchElementException
 
 /**
- * Base class for {@link MediaChunkIterator}s. Handles {@link #next()} and {@link #isEnded()}, and
+ * Base class for [MediaChunkIterator]s. Handles [next] and [isEnded], and
  * provides a bounds check for child classes.
+ *
+ * @param fromIndex The first available index.
+ * @param toIndex The last available index.
  */
-public abstract class BaseMediaChunkIterator implements MediaChunkIterator {
+abstract class BaseMediaChunkIterator(
+    private val fromIndex: Long,
+    private val toIndex: Long,
+) : MediaChunkIterator {
 
-  private final long fromIndex;
-  private final long toIndex;
+    private var currentIndex: Long = 0
 
-  private long currentIndex;
-
-  /**
-   * Creates base iterator.
-   *
-   * @param fromIndex The first available index.
-   * @param toIndex The last available index.
-   */
-  @SuppressWarnings("nullness:method.invocation")
-  public BaseMediaChunkIterator(long fromIndex, long toIndex) {
-    this.fromIndex = fromIndex;
-    this.toIndex = toIndex;
-    reset();
-  }
-
-  @Override
-  public boolean isEnded() {
-    return currentIndex > toIndex;
-  }
-
-  @Override
-  public boolean next() {
-    currentIndex++;
-    return !isEnded();
-  }
-
-  @Override
-  public void reset() {
-    currentIndex = fromIndex - 1;
-  }
-
-  /**
-   * Verifies that the iterator points to a valid element.
-   *
-   * @throws NoSuchElementException If the iterator does not point to a valid element.
-   */
-  protected final void checkInBounds() {
-    if (currentIndex < fromIndex || currentIndex > toIndex) {
-      throw new NoSuchElementException();
+    init {
+        reset()
     }
-  }
 
-  /** Returns the current index this iterator is pointing to. */
-  protected final long getCurrentIndex() {
-    return currentIndex;
-  }
+    override fun isEnded(): Boolean {
+        return currentIndex > toIndex
+    }
+
+    override fun next(): Boolean {
+        currentIndex++
+        return !isEnded()
+    }
+
+    override fun reset() {
+        currentIndex = fromIndex - 1
+    }
+
+    /**
+     * Verifies that the iterator points to a valid element.
+     *
+     * @throws NoSuchElementException If the iterator does not point to a valid element.
+     */
+    protected fun checkInBounds() {
+        if (currentIndex < fromIndex || currentIndex > toIndex) {
+            throw NoSuchElementException()
+        }
+    }
+
+    /** Returns the current index this iterator is pointing to. */
+    protected fun getCurrentIndex(): Long {
+        return currentIndex
+    }
 }

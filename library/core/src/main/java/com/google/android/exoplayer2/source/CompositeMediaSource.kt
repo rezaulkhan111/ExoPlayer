@@ -13,373 +13,358 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source;
+package com.google.android.exoplayer2.source
 
-import android.os.Handler;
-import androidx.annotation.CallSuper;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.Timeline;
-import com.google.android.exoplayer2.drm.DrmSession;
-import com.google.android.exoplayer2.drm.DrmSessionEventListener;
-import com.google.android.exoplayer2.upstream.TransferListener;
-import com.google.android.exoplayer2.util.Assertions;
-import com.google.android.exoplayer2.util.UnknownNull;
-import com.google.android.exoplayer2.util.Util;
-import java.io.IOException;
-import java.util.HashMap;
+import android.os.Handler
+import androidx.annotation.CallSuper
+import com.google.android.exoplayer2.Timeline
+import com.google.android.exoplayer2.drm.DrmSession
+import com.google.android.exoplayer2.drm.DrmSessionEventListener
+import com.google.android.exoplayer2.upstream.TransferListener
+import com.google.android.exoplayer2.util.Assertions
+import com.google.android.exoplayer2.util.Assertions.checkNotNull
+import com.google.android.exoplayer2.util.UnknownNull
+import com.google.android.exoplayer2.util.Util
+import java.io.IOException
+import java.util.HashMap
 
 /**
- * Composite {@link MediaSource} consisting of multiple child sources.
+ * Composite [MediaSource] consisting of multiple child sources.
  *
  * @param <T> The type of the id used to identify prepared child sources.
  */
-public abstract class CompositeMediaSource<T> extends BaseMediaSource {
+abstract class CompositeMediaSource<T> : BaseMediaSource() {
 
-  private final HashMap<T, MediaSourceAndListener<T>> childSources;
+    private val childSources: HashMap<T, MediaSourceAndListener<T>> = HashMap()
 
-  @Nullable private Handler eventHandler;
-  @Nullable private TransferListener mediaTransferListener;
+    private var eventHandler: Handler? = null
+    private var mediaTransferListener: TransferListener? = null
 
-  /** Creates composite media source without child sources. */
-  protected CompositeMediaSource() {
-    childSources = new HashMap<>();
-  }
-
-  @Override
-  @CallSuper
-  protected void prepareSourceInternal(@Nullable TransferListener mediaTransferListener) {
-    this.mediaTransferListener = mediaTransferListener;
-    eventHandler = Util.createHandlerForCurrentLooper();
-  }
-
-  @Override
-  @CallSuper
-  public void maybeThrowSourceInfoRefreshError() throws IOException {
-    for (MediaSourceAndListener<T> childSource : childSources.values()) {
-      childSource.mediaSource.maybeThrowSourceInfoRefreshError();
-    }
-  }
-
-  @Override
-  @CallSuper
-  protected void enableInternal() {
-    for (MediaSourceAndListener<T> childSource : childSources.values()) {
-      childSource.mediaSource.enable(childSource.caller);
-    }
-  }
-
-  @Override
-  @CallSuper
-  protected void disableInternal() {
-    for (MediaSourceAndListener<T> childSource : childSources.values()) {
-      childSource.mediaSource.disable(childSource.caller);
-    }
-  }
-
-  @Override
-  @CallSuper
-  protected void releaseSourceInternal() {
-    for (MediaSourceAndListener<T> childSource : childSources.values()) {
-      childSource.mediaSource.releaseSource(childSource.caller);
-      childSource.mediaSource.removeEventListener(childSource.eventListener);
-      childSource.mediaSource.removeDrmEventListener(childSource.eventListener);
-    }
-    childSources.clear();
-  }
-
-  /**
-   * Called when the source info of a child source has been refreshed.
-   *
-   * @param childSourceId The unique id used to prepare the child source.
-   * @param mediaSource The child source whose source info has been refreshed.
-   * @param newTimeline The timeline of the child source.
-   */
-  protected abstract void onChildSourceInfoRefreshed(
-      @UnknownNull T childSourceId, MediaSource mediaSource, Timeline newTimeline);
-
-  /**
-   * Prepares a child source.
-   *
-   * <p>{@link #onChildSourceInfoRefreshed(Object, MediaSource, Timeline)} will be called when the
-   * child source updates its timeline with the same {@code id} passed to this method.
-   *
-   * <p>Any child sources that aren't explicitly released with {@link #releaseChildSource(Object)}
-   * will be released in {@link #releaseSourceInternal()}.
-   *
-   * @param id A unique id to identify the child source preparation. Null is allowed as an id.
-   * @param mediaSource The child {@link MediaSource}.
-   */
-  protected final void prepareChildSource(@UnknownNull T id, MediaSource mediaSource) {
-    Assertions.checkArgument(!childSources.containsKey(id));
-    MediaSourceCaller caller =
-        (source, timeline) -> onChildSourceInfoRefreshed(id, source, timeline);
-    ForwardingEventListener eventListener = new ForwardingEventListener(id);
-    childSources.put(id, new MediaSourceAndListener<>(mediaSource, caller, eventListener));
-    mediaSource.addEventListener(Assertions.checkNotNull(eventHandler), eventListener);
-    mediaSource.addDrmEventListener(Assertions.checkNotNull(eventHandler), eventListener);
-    mediaSource.prepareSource(caller, mediaTransferListener, getPlayerId());
-    if (!isEnabled()) {
-      mediaSource.disable(caller);
-    }
-  }
-
-  /**
-   * Enables a child source.
-   *
-   * @param id The unique id used to prepare the child source.
-   */
-  protected final void enableChildSource(@UnknownNull T id) {
-    MediaSourceAndListener<T> enabledChild = Assertions.checkNotNull(childSources.get(id));
-    enabledChild.mediaSource.enable(enabledChild.caller);
-  }
-
-  /**
-   * Disables a child source.
-   *
-   * @param id The unique id used to prepare the child source.
-   */
-  protected final void disableChildSource(@UnknownNull T id) {
-    MediaSourceAndListener<T> disabledChild = Assertions.checkNotNull(childSources.get(id));
-    disabledChild.mediaSource.disable(disabledChild.caller);
-  }
-
-  /**
-   * Releases a child source.
-   *
-   * @param id The unique id used to prepare the child source.
-   */
-  protected final void releaseChildSource(@UnknownNull T id) {
-    MediaSourceAndListener<T> removedChild = Assertions.checkNotNull(childSources.remove(id));
-    removedChild.mediaSource.releaseSource(removedChild.caller);
-    removedChild.mediaSource.removeEventListener(removedChild.eventListener);
-    removedChild.mediaSource.removeDrmEventListener(removedChild.eventListener);
-  }
-
-  /**
-   * Returns the window index in the composite source corresponding to the specified window index in
-   * a child source. The default implementation does not change the window index.
-   *
-   * @param childSourceId The unique id used to prepare the child source.
-   * @param windowIndex A window index of the child source.
-   * @return The corresponding window index in the composite source.
-   */
-  protected int getWindowIndexForChildWindowIndex(@UnknownNull T childSourceId, int windowIndex) {
-    return windowIndex;
-  }
-
-  /**
-   * Returns the {@link MediaPeriodId} in the composite source corresponding to the specified {@link
-   * MediaPeriodId} in a child source. The default implementation does not change the media period
-   * id.
-   *
-   * @param childSourceId The unique id used to prepare the child source.
-   * @param mediaPeriodId A {@link MediaPeriodId} of the child source.
-   * @return The corresponding {@link MediaPeriodId} in the composite source. Null if no
-   *     corresponding media period id can be determined.
-   */
-  @Nullable
-  protected MediaPeriodId getMediaPeriodIdForChildMediaPeriodId(
-      @UnknownNull T childSourceId, MediaPeriodId mediaPeriodId) {
-    return mediaPeriodId;
-  }
-
-  /**
-   * Returns the media time in the {@link MediaPeriod} of the composite source corresponding to the
-   * specified media time in the {@link MediaPeriod} of the child source. The default implementation
-   * does not change the media time.
-   *
-   * @param childSourceId The unique id used to prepare the child source.
-   * @param mediaTimeMs A media time in the {@link MediaPeriod} of the child source, in
-   *     milliseconds.
-   * @return The corresponding media time in the {@link MediaPeriod} of the composite source, in
-   *     milliseconds.
-   */
-  protected long getMediaTimeForChildMediaTime(@UnknownNull T childSourceId, long mediaTimeMs) {
-    return mediaTimeMs;
-  }
-
-  private static final class MediaSourceAndListener<T> {
-
-    public final MediaSource mediaSource;
-    public final MediaSourceCaller caller;
-    public final CompositeMediaSource<T>.ForwardingEventListener eventListener;
-
-    public MediaSourceAndListener(
-        MediaSource mediaSource,
-        MediaSourceCaller caller,
-        CompositeMediaSource<T>.ForwardingEventListener eventListener) {
-      this.mediaSource = mediaSource;
-      this.caller = caller;
-      this.eventListener = eventListener;
-    }
-  }
-
-  private final class ForwardingEventListener
-      implements MediaSourceEventListener, DrmSessionEventListener {
-
-    @UnknownNull private final T id;
-    private MediaSourceEventListener.EventDispatcher mediaSourceEventDispatcher;
-    private DrmSessionEventListener.EventDispatcher drmEventDispatcher;
-
-    public ForwardingEventListener(@UnknownNull T id) {
-      this.mediaSourceEventDispatcher = createEventDispatcher(/* mediaPeriodId= */ null);
-      this.drmEventDispatcher = createDrmEventDispatcher(/* mediaPeriodId= */ null);
-      this.id = id;
+    @CallSuper
+    override fun prepareSourceInternal(mediaTransferListener: TransferListener?) {
+        this.mediaTransferListener = mediaTransferListener
+        eventHandler = Util.createHandlerForCurrentLooper()
     }
 
-    // MediaSourceEventListener implementation
-
-    @Override
-    public void onLoadStarted(
-        int windowIndex,
-        @Nullable MediaPeriodId mediaPeriodId,
-        LoadEventInfo loadEventData,
-        MediaLoadData mediaLoadData) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        mediaSourceEventDispatcher.loadStarted(
-            loadEventData, maybeUpdateMediaLoadData(mediaLoadData));
-      }
-    }
-
-    @Override
-    public void onLoadCompleted(
-        int windowIndex,
-        @Nullable MediaPeriodId mediaPeriodId,
-        LoadEventInfo loadEventData,
-        MediaLoadData mediaLoadData) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        mediaSourceEventDispatcher.loadCompleted(
-            loadEventData, maybeUpdateMediaLoadData(mediaLoadData));
-      }
-    }
-
-    @Override
-    public void onLoadCanceled(
-        int windowIndex,
-        @Nullable MediaPeriodId mediaPeriodId,
-        LoadEventInfo loadEventData,
-        MediaLoadData mediaLoadData) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        mediaSourceEventDispatcher.loadCanceled(
-            loadEventData, maybeUpdateMediaLoadData(mediaLoadData));
-      }
-    }
-
-    @Override
-    public void onLoadError(
-        int windowIndex,
-        @Nullable MediaPeriodId mediaPeriodId,
-        LoadEventInfo loadEventData,
-        MediaLoadData mediaLoadData,
-        IOException error,
-        boolean wasCanceled) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        mediaSourceEventDispatcher.loadError(
-            loadEventData, maybeUpdateMediaLoadData(mediaLoadData), error, wasCanceled);
-      }
-    }
-
-    @Override
-    public void onUpstreamDiscarded(
-        int windowIndex, @Nullable MediaPeriodId mediaPeriodId, MediaLoadData mediaLoadData) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        mediaSourceEventDispatcher.upstreamDiscarded(maybeUpdateMediaLoadData(mediaLoadData));
-      }
-    }
-
-    @Override
-    public void onDownstreamFormatChanged(
-        int windowIndex, @Nullable MediaPeriodId mediaPeriodId, MediaLoadData mediaLoadData) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        mediaSourceEventDispatcher.downstreamFormatChanged(maybeUpdateMediaLoadData(mediaLoadData));
-      }
-    }
-
-    // DrmSessionEventListener implementation
-
-    @Override
-    public void onDrmSessionAcquired(
-        int windowIndex, @Nullable MediaPeriodId mediaPeriodId, @DrmSession.State int state) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        drmEventDispatcher.drmSessionAcquired(state);
-      }
-    }
-
-    @Override
-    public void onDrmKeysLoaded(int windowIndex, @Nullable MediaPeriodId mediaPeriodId) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        drmEventDispatcher.drmKeysLoaded();
-      }
-    }
-
-    @Override
-    public void onDrmSessionManagerError(
-        int windowIndex, @Nullable MediaPeriodId mediaPeriodId, Exception error) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        drmEventDispatcher.drmSessionManagerError(error);
-      }
-    }
-
-    @Override
-    public void onDrmKeysRestored(int windowIndex, @Nullable MediaPeriodId mediaPeriodId) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        drmEventDispatcher.drmKeysRestored();
-      }
-    }
-
-    @Override
-    public void onDrmKeysRemoved(int windowIndex, @Nullable MediaPeriodId mediaPeriodId) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        drmEventDispatcher.drmKeysRemoved();
-      }
-    }
-
-    @Override
-    public void onDrmSessionReleased(int windowIndex, @Nullable MediaPeriodId mediaPeriodId) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        drmEventDispatcher.drmSessionReleased();
-      }
-    }
-
-    /** Updates the event dispatcher and returns whether the event should be dispatched. */
-    private boolean maybeUpdateEventDispatcher(
-        int childWindowIndex, @Nullable MediaPeriodId childMediaPeriodId) {
-      @Nullable MediaPeriodId mediaPeriodId = null;
-      if (childMediaPeriodId != null) {
-        mediaPeriodId = getMediaPeriodIdForChildMediaPeriodId(id, childMediaPeriodId);
-        if (mediaPeriodId == null) {
-          // Media period not found. Ignore event.
-          return false;
+    @CallSuper
+    @Throws(IOException::class)
+    override fun maybeThrowSourceInfoRefreshError() {
+        for (childSource in childSources.values) {
+            childSource.mediaSource.maybeThrowSourceInfoRefreshError()
         }
-      }
-      int windowIndex = getWindowIndexForChildWindowIndex(id, childWindowIndex);
-      if (mediaSourceEventDispatcher.windowIndex != windowIndex
-          || !Util.areEqual(mediaSourceEventDispatcher.mediaPeriodId, mediaPeriodId)) {
-        mediaSourceEventDispatcher =
-            createEventDispatcher(windowIndex, mediaPeriodId, /* mediaTimeOffsetMs= */ 0);
-      }
-      if (drmEventDispatcher.windowIndex != windowIndex
-          || !Util.areEqual(drmEventDispatcher.mediaPeriodId, mediaPeriodId)) {
-        drmEventDispatcher = createDrmEventDispatcher(windowIndex, mediaPeriodId);
-      }
-      return true;
     }
 
-    private MediaLoadData maybeUpdateMediaLoadData(MediaLoadData mediaLoadData) {
-      long mediaStartTimeMs = getMediaTimeForChildMediaTime(id, mediaLoadData.mediaStartTimeMs);
-      long mediaEndTimeMs = getMediaTimeForChildMediaTime(id, mediaLoadData.mediaEndTimeMs);
-      if (mediaStartTimeMs == mediaLoadData.mediaStartTimeMs
-          && mediaEndTimeMs == mediaLoadData.mediaEndTimeMs) {
-        return mediaLoadData;
-      }
-      return new MediaLoadData(
-          mediaLoadData.dataType,
-          mediaLoadData.trackType,
-          mediaLoadData.trackFormat,
-          mediaLoadData.trackSelectionReason,
-          mediaLoadData.trackSelectionData,
-          mediaStartTimeMs,
-          mediaEndTimeMs);
+    @CallSuper
+    override fun enableInternal() {
+        for (childSource in childSources.values) {
+            childSource.mediaSource.enable(childSource.caller)
+        }
     }
-  }
+
+    @CallSuper
+    override fun disableInternal() {
+        for (childSource in childSources.values) {
+            childSource.mediaSource.disable(childSource.caller)
+        }
+    }
+
+    @CallSuper
+    override fun releaseSourceInternal() {
+        for (childSource in childSources.values) {
+            childSource.mediaSource.releaseSource(childSource.caller)
+            childSource.mediaSource.removeEventListener(childSource.eventListener)
+            childSource.mediaSource.removeDrmEventListener(childSource.eventListener)
+        }
+        childSources.clear()
+    }
+
+    /**
+     * Called when the source info of a child source has been refreshed.
+     *
+     * @param childSourceId The unique id used to prepare the child source.
+     * @param mediaSource The child source whose source info has been refreshed.
+     * @param newTimeline The timeline of the child source.
+     */
+    protected abstract fun onChildSourceInfoRefreshed(
+        @UnknownNull childSourceId: T,
+        mediaSource: MediaSource,
+        newTimeline: Timeline,
+    )
+
+    /**
+     * Prepares a child source.
+     *
+     * [onChildSourceInfoRefreshed] will be called when the child source updates its timeline with the same `id` passed to this method.
+     *
+     * Any child sources that aren't explicitly released with [releaseChildSource] will be released in [releaseSourceInternal].
+     *
+     * @param id A unique id to identify the child source preparation. Null is allowed as an id.
+     * @param mediaSource The child [MediaSource].
+     */
+    protected fun prepareChildSource(@UnknownNull id: T, mediaSource: MediaSource) {
+        Assertions.checkArgument(!childSources.containsKey(id))
+        val caller = MediaSource.MediaSourceCaller { source, timeline ->
+            onChildSourceInfoRefreshed(id, source!!, timeline!!)
+        }
+        val eventListener = ForwardingEventListener(id)
+        childSources[id] = MediaSourceAndListener(mediaSource, caller, eventListener)
+        mediaSource.addEventListener(checkNotNull(eventHandler)!!, eventListener)
+        mediaSource.addDrmEventListener(checkNotNull(eventHandler)!!, eventListener)
+        mediaSource.prepareSource(caller, mediaTransferListener, getPlayerId())
+        if (!isEnabled()) {
+            mediaSource.disable(caller)
+        }
+    }
+
+    /**
+     * Enables a child source.
+     *
+     * @param id The unique id used to prepare the child source.
+     */
+    protected fun enableChildSource(@UnknownNull id: T) {
+        val enabledChild = checkNotNull(childSources[id])!!
+        enabledChild.mediaSource.enable(enabledChild.caller)
+    }
+
+    /**
+     * Disables a child source.
+     *
+     * @param id The unique id used to prepare the child source.
+     */
+    protected fun disableChildSource(@UnknownNull id: T) {
+        val disabledChild = checkNotNull(childSources[id])!!
+        disabledChild.mediaSource.disable(disabledChild.caller)
+    }
+
+    /**
+     * Releases a child source.
+     *
+     * @param id The unique id used to prepare the child source.
+     */
+    protected fun releaseChildSource(@UnknownNull id: T) {
+        val removedChild = checkNotNull(childSources.remove(id))!!
+        removedChild.mediaSource.releaseSource(removedChild.caller)
+        removedChild.mediaSource.removeEventListener(removedChild.eventListener)
+        removedChild.mediaSource.removeDrmEventListener(removedChild.eventListener)
+    }
+
+    /**
+     * Returns the window index in the composite source corresponding to the specified window index in
+     * a child source. The default implementation does not change the window index.
+     *
+     * @param childSourceId The unique id used to prepare the child source.
+     * @param windowIndex A window index of the child source.
+     * @return The corresponding window index in the composite source.
+     */
+    protected open fun getWindowIndexForChildWindowIndex(@UnknownNull childSourceId: T, windowIndex: Int): Int {
+        return windowIndex
+    }
+
+    /**
+     * Returns the [MediaSource.MediaPeriodId] in the composite source corresponding to the specified [MediaSource.MediaPeriodId] in a child source. The default implementation does not change the media period id.
+     *
+     * @param childSourceId The unique id used to prepare the child source.
+     * @param mediaPeriodId A [MediaSource.MediaPeriodId] of the child source.
+     * @return The corresponding [MediaSource.MediaPeriodId] in the composite source. Null if no corresponding media period id can be determined.
+     */
+    protected open fun getMediaPeriodIdForChildMediaPeriodId(
+        @UnknownNull childSourceId: T,
+        mediaPeriodId: MediaSource.MediaPeriodId,
+    ): MediaSource.MediaPeriodId? {
+        return mediaPeriodId
+    }
+
+    /**
+     * Returns the media time in the [MediaPeriod] of the composite source corresponding to the
+     * specified media time in the [MediaPeriod] of the child source. The default implementation
+     * does not change the media time.
+     *
+     * @param childSourceId The unique id used to prepare the child source.
+     * @param mediaTimeMs A media time in the [MediaPeriod] of the child source, in
+     *     milliseconds.
+     * @return The corresponding media time in the [MediaPeriod] of the composite source, in
+     *     milliseconds.
+     */
+    protected open fun getMediaTimeForChildMediaTime(@UnknownNull childSourceId: T, mediaTimeMs: Long): Long {
+        return mediaTimeMs
+    }
+
+    private class MediaSourceAndListener<T>(
+        @JvmField val mediaSource: MediaSource,
+        @JvmField val caller: MediaSource.MediaSourceCaller,
+        @JvmField val eventListener: CompositeMediaSource<T>.ForwardingEventListener,
+    )
+
+    private inner class ForwardingEventListener(@UnknownNull private val id: T) :
+        MediaSourceEventListener,
+        DrmSessionEventListener {
+
+        private var mediaSourceEventDispatcher: MediaSourceEventListener.EventDispatcher =
+            createEventDispatcher(/* mediaPeriodId= */ null)
+        private var drmEventDispatcher: DrmSessionEventListener.EventDispatcher =
+            createDrmEventDispatcher(/* mediaPeriodId= */ null)
+
+        override fun onLoadStarted(
+            windowIndex: Int,
+            mediaPeriodId: MediaSource.MediaPeriodId?,
+            loadEventInfo: LoadEventInfo?,
+            mediaLoadData: MediaLoadData?,
+        ) {
+            if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
+                mediaSourceEventDispatcher.loadStarted(
+                    checkNotNull(loadEventInfo)!!, maybeUpdateMediaLoadData(checkNotNull(mediaLoadData)!!),
+                )
+            }
+        }
+
+        override fun onLoadCompleted(
+            windowIndex: Int,
+            mediaPeriodId: MediaSource.MediaPeriodId?,
+            loadEventInfo: LoadEventInfo?,
+            mediaLoadData: MediaLoadData?,
+        ) {
+            if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
+                mediaSourceEventDispatcher.loadCompleted(
+                    checkNotNull(loadEventInfo)!!, maybeUpdateMediaLoadData(checkNotNull(mediaLoadData)!!),
+                )
+            }
+        }
+
+        override fun onLoadCanceled(
+            windowIndex: Int,
+            mediaPeriodId: MediaSource.MediaPeriodId?,
+            loadEventInfo: LoadEventInfo?,
+            mediaLoadData: MediaLoadData?,
+        ) {
+            if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
+                mediaSourceEventDispatcher.loadCanceled(
+                    checkNotNull(loadEventInfo)!!, maybeUpdateMediaLoadData(checkNotNull(mediaLoadData)!!),
+                )
+            }
+        }
+
+        override fun onLoadError(
+            windowIndex: Int,
+            mediaPeriodId: MediaSource.MediaPeriodId?,
+            loadEventInfo: LoadEventInfo?,
+            mediaLoadData: MediaLoadData?,
+            error: IOException?,
+            wasCanceled: Boolean,
+        ) {
+            if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
+                mediaSourceEventDispatcher.loadError(
+                    checkNotNull(loadEventInfo)!!, maybeUpdateMediaLoadData(checkNotNull(mediaLoadData)!!), checkNotNull(error)!!, wasCanceled,
+                )
+            }
+        }
+
+        override fun onUpstreamDiscarded(
+            windowIndex: Int,
+            mediaPeriodId: MediaSource.MediaPeriodId?,
+            mediaLoadData: MediaLoadData?,
+        ) {
+            if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
+                mediaSourceEventDispatcher.upstreamDiscarded(maybeUpdateMediaLoadData(checkNotNull(mediaLoadData)!!))
+            }
+        }
+
+        override fun onDownstreamFormatChanged(
+            windowIndex: Int,
+            mediaPeriodId: MediaSource.MediaPeriodId?,
+            mediaLoadData: MediaLoadData?,
+        ) {
+            if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
+                mediaSourceEventDispatcher.downstreamFormatChanged(maybeUpdateMediaLoadData(checkNotNull(mediaLoadData)!!))
+            }
+        }
+
+        override fun onDrmSessionAcquired(
+            windowIndex: Int,
+            mediaPeriodId: MediaSource.MediaPeriodId?,
+            @DrmSession.State state: Int,
+        ) {
+            if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
+                drmEventDispatcher.drmSessionAcquired(state)
+            }
+        }
+
+        override fun onDrmKeysLoaded(windowIndex: Int, mediaPeriodId: MediaSource.MediaPeriodId?) {
+            if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
+                drmEventDispatcher.drmKeysLoaded()
+            }
+        }
+
+        override fun onDrmSessionManagerError(
+            windowIndex: Int,
+            mediaPeriodId: MediaSource.MediaPeriodId?,
+            error: Exception?,
+        ) {
+            if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
+                drmEventDispatcher.drmSessionManagerError(checkNotNull(error)!!)
+            }
+        }
+
+        override fun onDrmKeysRestored(windowIndex: Int, mediaPeriodId: MediaSource.MediaPeriodId?) {
+            if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
+                drmEventDispatcher.drmKeysRestored()
+            }
+        }
+
+        override fun onDrmKeysRemoved(windowIndex: Int, mediaPeriodId: MediaSource.MediaPeriodId?) {
+            if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
+                drmEventDispatcher.drmKeysRemoved()
+            }
+        }
+
+        override fun onDrmSessionReleased(windowIndex: Int, mediaPeriodId: MediaSource.MediaPeriodId?) {
+            if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
+                drmEventDispatcher.drmSessionReleased()
+            }
+        }
+
+        private fun maybeUpdateEventDispatcher(
+            childWindowIndex: Int,
+            childMediaPeriodId: MediaSource.MediaPeriodId?,
+        ): Boolean {
+            var mediaPeriodId: MediaSource.MediaPeriodId? = null
+            if (childMediaPeriodId != null) {
+                mediaPeriodId = getMediaPeriodIdForChildMediaPeriodId(id, childMediaPeriodId)
+                if (mediaPeriodId == null) {
+                    return false
+                }
+            }
+            val windowIndex = getWindowIndexForChildWindowIndex(id, childWindowIndex)
+            if (mediaSourceEventDispatcher.windowIndex != windowIndex ||
+                !Util.areEqual(mediaSourceEventDispatcher.mediaPeriodId, mediaPeriodId)
+            ) {
+                mediaSourceEventDispatcher =
+                    createEventDispatcher(windowIndex, mediaPeriodId, /* mediaTimeOffsetMs= */ 0)
+            }
+            if (drmEventDispatcher.windowIndex != windowIndex ||
+                !Util.areEqual(drmEventDispatcher.mediaPeriodId, mediaPeriodId)
+            ) {
+                drmEventDispatcher = createDrmEventDispatcher(windowIndex, mediaPeriodId)
+            }
+            return true
+        }
+
+        private fun maybeUpdateMediaLoadData(mediaLoadData: MediaLoadData): MediaLoadData {
+            val mediaStartTimeMs = getMediaTimeForChildMediaTime(id, mediaLoadData.mediaStartTimeMs)
+            val mediaEndTimeMs = getMediaTimeForChildMediaTime(id, mediaLoadData.mediaEndTimeMs)
+            if (mediaStartTimeMs == mediaLoadData.mediaStartTimeMs &&
+                mediaEndTimeMs == mediaLoadData.mediaEndTimeMs
+            ) {
+                return mediaLoadData
+            }
+            return MediaLoadData(
+                mediaLoadData.dataType,
+                mediaLoadData.trackType,
+                mediaLoadData.trackFormat,
+                mediaLoadData.trackSelectionReason,
+                mediaLoadData.trackSelectionData,
+                mediaStartTimeMs,
+                mediaEndTimeMs,
+            )
+        }
+    }
 }

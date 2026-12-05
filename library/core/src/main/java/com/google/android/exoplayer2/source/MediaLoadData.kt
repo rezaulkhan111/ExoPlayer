@@ -13,88 +13,53 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source;
+package com.google.android.exoplayer2.source
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.C.DataType;
-import com.google.android.exoplayer2.C.SelectionReason;
-import com.google.android.exoplayer2.C.TrackType;
-import com.google.android.exoplayer2.Format;
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.Format
 
-/** Descriptor for data being loaded or selected by a {@link MediaSource}. */
-public final class MediaLoadData {
-
-  /** The {@link DataType data type}. */
-  public final @DataType int dataType;
-  /**
-   * One of the {@link TrackType track types}, which is a media track type if the data corresponds
-   * to media of a specific type, or {@link C#TRACK_TYPE_UNKNOWN} otherwise.
-   */
-  public final @TrackType int trackType;
-  /**
-   * The format of the track to which the data belongs. Null if the data does not belong to a
-   * specific track.
-   */
-  @Nullable public final Format trackFormat;
-  /**
-   * One of the {@link SelectionReason selection reasons} if the data belongs to a track. {@link
-   * C#SELECTION_REASON_UNKNOWN} otherwise.
-   */
-  public final @C.SelectionReason int trackSelectionReason;
-  /**
-   * Optional data associated with the selection of the track to which the data belongs. Null if the
-   * data does not belong to a track.
-   */
-  @Nullable public final Object trackSelectionData;
-  /**
-   * The start time of the media in the {@link MediaPeriod}, or {@link C#TIME_UNSET} if the data
-   * does not belong to a specific {@link MediaPeriod}.
-   */
-  public final long mediaStartTimeMs;
-  /**
-   * The end time of the media in the {@link MediaPeriod}, or {@link C#TIME_UNSET} if the data does
-   * not belong to a specific {@link MediaPeriod} or the end time is unknown.
-   */
-  public final long mediaEndTimeMs;
-
-  /** Creates an instance with the given {@link #dataType}. */
-  public MediaLoadData(@DataType int dataType) {
-    this(
+/** Descriptor for data being loaded or selected by a [MediaSource]. */
+class MediaLoadData(
+    /** The [DataType][C.DataType] data type. */
+    @JvmField val dataType: Int,
+    /**
+     * One of the [track types][C.TrackType], which is a media track type if the data corresponds
+     * to media of a specific type, or [C.TRACK_TYPE_UNKNOWN] otherwise.
+     */
+    @JvmField val trackType: Int,
+    /**
+     * The format of the track to which the data belongs. Null if the data does not belong to a
+     * specific track.
+     */
+    @JvmField val trackFormat: Format?,
+    /**
+     * One of the [selection reasons][C.SelectionReason] if the data belongs to a track. [C.SELECTION_REASON_UNKNOWN] otherwise.
+     */
+    @JvmField val trackSelectionReason: Int,
+    /**
+     * Optional data associated with the selection of the track to which the data belongs. Null if the
+     * data does not belong to a track.
+     */
+    @JvmField val trackSelectionData: Any?,
+    /**
+     * The start time of the media in the [MediaPeriod], or [C.TIME_UNSET] if the data
+     * does not belong to a specific [MediaPeriod].
+     */
+    @JvmField val mediaStartTimeMs: Long,
+    /**
+     * The end time of the media in the [MediaPeriod], or [C.TIME_UNSET] if the data does
+     * not belong to a specific [MediaPeriod] or the end time is unknown.
+     */
+    @JvmField val mediaEndTimeMs: Long,
+) {
+    /** Creates an instance with the given [dataType]. */
+    constructor(dataType: Int) : this(
         dataType,
         /* trackType= */ C.TRACK_TYPE_UNKNOWN,
         /* trackFormat= */ null,
         /* trackSelectionReason= */ C.SELECTION_REASON_UNKNOWN,
         /* trackSelectionData= */ null,
         /* mediaStartTimeMs= */ C.TIME_UNSET,
-        /* mediaEndTimeMs= */ C.TIME_UNSET);
-  }
-
-  /**
-   * Creates media load data.
-   *
-   * @param dataType See {@link #dataType}.
-   * @param trackType See {@link #trackType}.
-   * @param trackFormat See {@link #trackFormat}.
-   * @param trackSelectionReason See {@link #trackSelectionReason}.
-   * @param trackSelectionData See {@link #trackSelectionData}.
-   * @param mediaStartTimeMs See {@link #mediaStartTimeMs}.
-   * @param mediaEndTimeMs See {@link #mediaEndTimeMs}.
-   */
-  public MediaLoadData(
-      @DataType int dataType,
-      @TrackType int trackType,
-      @Nullable Format trackFormat,
-      @SelectionReason int trackSelectionReason,
-      @Nullable Object trackSelectionData,
-      long mediaStartTimeMs,
-      long mediaEndTimeMs) {
-    this.dataType = dataType;
-    this.trackType = trackType;
-    this.trackFormat = trackFormat;
-    this.trackSelectionReason = trackSelectionReason;
-    this.trackSelectionData = trackSelectionData;
-    this.mediaStartTimeMs = mediaStartTimeMs;
-    this.mediaEndTimeMs = mediaEndTimeMs;
-  }
+        /* mediaEndTimeMs= */ C.TIME_UNSET,
+    )
 }

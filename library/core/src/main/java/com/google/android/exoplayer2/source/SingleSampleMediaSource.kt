@@ -13,223 +13,179 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source;
+package com.google.android.exoplayer2.source
 
-import static com.google.android.exoplayer2.util.Assertions.checkNotNull;
-import static com.google.common.base.MoreObjects.firstNonNull;
-
-import android.net.Uri;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.MediaItem;
-import com.google.android.exoplayer2.Timeline;
-import com.google.android.exoplayer2.upstream.Allocator;
-import com.google.android.exoplayer2.upstream.DataSource;
-import com.google.android.exoplayer2.upstream.DataSpec;
-import com.google.android.exoplayer2.upstream.DefaultLoadErrorHandlingPolicy;
-import com.google.android.exoplayer2.upstream.LoadErrorHandlingPolicy;
-import com.google.android.exoplayer2.upstream.TransferListener;
-import com.google.android.exoplayer2.util.MimeTypes;
-import com.google.common.collect.ImmutableList;
-import com.google.errorprone.annotations.CanIgnoreReturnValue;
+import android.net.Uri
+import com.google.android.exoplayer2.Format
+import com.google.android.exoplayer2.MediaItem
+import com.google.android.exoplayer2.Timeline
+import com.google.android.exoplayer2.upstream.Allocator
+import com.google.android.exoplayer2.upstream.DataSource
+import com.google.android.exoplayer2.upstream.DataSpec
+import com.google.android.exoplayer2.upstream.DefaultLoadErrorHandlingPolicy
+import com.google.android.exoplayer2.upstream.LoadErrorHandlingPolicy
+import com.google.android.exoplayer2.upstream.TransferListener
+import com.google.android.exoplayer2.util.Assertions.checkNotNull
+import com.google.android.exoplayer2.util.MimeTypes
+import com.google.common.collect.ImmutableList
+import com.google.errorprone.annotations.CanIgnoreReturnValue
 
 /**
- * Loads data at a given {@link Uri} as a single sample belonging to a single {@link MediaPeriod}.
+ * Loads data at a given [Uri] as a single sample belonging to a single [MediaPeriod].
  */
-public final class SingleSampleMediaSource extends BaseMediaSource {
+class SingleSampleMediaSource private constructor(
+    trackId: String?,
+    subtitleConfiguration: MediaItem.SubtitleConfiguration,
+    private val dataSourceFactory: DataSource.Factory,
+    private val durationUs: Long,
+    private val loadErrorHandlingPolicy: LoadErrorHandlingPolicy,
+    private val treatLoadErrorsAsEndOfStream: Boolean,
+    tag: Any?,
+) : BaseMediaSource() {
 
-  /** Factory for {@link SingleSampleMediaSource}. */
-  public static final class Factory {
+    /** Factory for [SingleSampleMediaSource]. */
+    class Factory(dataSourceFactory: DataSource.Factory) {
 
-    private final DataSource.Factory dataSourceFactory;
+        private val dataSourceFactory: DataSource.Factory = checkNotNull(dataSourceFactory)!!
+        private var loadErrorHandlingPolicy: LoadErrorHandlingPolicy = DefaultLoadErrorHandlingPolicy()
+        private var treatLoadErrorsAsEndOfStream: Boolean = true
+        private var tag: Any? = null
+        private var trackId: String? = null
 
-    private LoadErrorHandlingPolicy loadErrorHandlingPolicy;
-    private boolean treatLoadErrorsAsEndOfStream;
-    @Nullable private Object tag;
-    @Nullable private String trackId;
+        /**
+         * Sets a tag for the media source which will be published in the [Timeline] of the source
+         * as [MediaItem.LocalConfiguration.tag].
+         *
+         * @param tag A tag for the media source.
+         * @return This factory, for convenience.
+         */
+        @CanIgnoreReturnValue
+        fun setTag(tag: Any?): Factory {
+            this.tag = tag
+            return this
+        }
 
-    /**
-     * Creates a factory for {@link SingleSampleMediaSource}s.
-     *
-     * @param dataSourceFactory The factory from which the {@link DataSource} to read the media will
-     *     be obtained.
-     */
-    public Factory(DataSource.Factory dataSourceFactory) {
-      this.dataSourceFactory = checkNotNull(dataSourceFactory);
-      loadErrorHandlingPolicy = new DefaultLoadErrorHandlingPolicy();
-      treatLoadErrorsAsEndOfStream = true;
+        /**
+         * @deprecated Use [MediaItem.SubtitleConfiguration.Builder.setId] instead.
+         */
+        @CanIgnoreReturnValue
+        @Deprecated("Use MediaItem.SubtitleConfiguration.Builder.setId instead.")
+        fun setTrackId(trackId: String?): Factory {
+            this.trackId = trackId
+            return this
+        }
+
+        /**
+         * Sets the [LoadErrorHandlingPolicy].
+         */
+        @CanIgnoreReturnValue
+        fun setLoadErrorHandlingPolicy(
+            loadErrorHandlingPolicy: LoadErrorHandlingPolicy?,
+        ): Factory {
+            this.loadErrorHandlingPolicy =
+                loadErrorHandlingPolicy ?: DefaultLoadErrorHandlingPolicy()
+            return this
+        }
+
+        /**
+         * Sets whether load errors will be treated as end-of-stream signal.
+         */
+        @CanIgnoreReturnValue
+        fun setTreatLoadErrorsAsEndOfStream(treatLoadErrorsAsEndOfStream: Boolean): Factory {
+            this.treatLoadErrorsAsEndOfStream = treatLoadErrorsAsEndOfStream
+            return this
+        }
+
+        /**
+         * Returns a new [SingleSampleMediaSource] using the current parameters.
+         */
+        fun createMediaSource(
+            subtitleConfiguration: MediaItem.SubtitleConfiguration,
+            durationUs: Long,
+        ): SingleSampleMediaSource {
+            return SingleSampleMediaSource(
+                trackId,
+                subtitleConfiguration,
+                dataSourceFactory,
+                durationUs,
+                loadErrorHandlingPolicy,
+                treatLoadErrorsAsEndOfStream,
+                tag,
+            )
+        }
     }
 
-    /**
-     * Sets a tag for the media source which will be published in the {@link Timeline} of the source
-     * as {@link MediaItem.LocalConfiguration#tag Window#mediaItem.localConfiguration.tag}.
-     *
-     * @param tag A tag for the media source.
-     * @return This factory, for convenience.
-     */
-    @CanIgnoreReturnValue
-    public Factory setTag(@Nullable Object tag) {
-      this.tag = tag;
-      return this;
+    private val dataSpec: DataSpec
+    private val format: Format
+    private val timeline: Timeline
+    private val mediaItem: MediaItem
+
+    private var transferListener: TransferListener? = null
+
+    init {
+        mediaItem =
+            MediaItem.Builder()
+                .setUri(Uri.EMPTY)
+                .setMediaId(subtitleConfiguration.uri.toString())
+                .setSubtitleConfigurations(ImmutableList.of(subtitleConfiguration))
+                .setTag(tag)
+                .build()
+        format =
+            Format.Builder()
+                .setSampleMimeType(subtitleConfiguration.mimeType ?: MimeTypes.TEXT_UNKNOWN)
+                .setLanguage(subtitleConfiguration.language)
+                .setSelectionFlags(subtitleConfiguration.selectionFlags)
+                .setRoleFlags(subtitleConfiguration.roleFlags)
+                .setLabel(subtitleConfiguration.label)
+                .setId(subtitleConfiguration.id ?: trackId)
+                .build()
+        dataSpec =
+            DataSpec.Builder()
+                .setUri(subtitleConfiguration.uri)
+                .setFlags(DataSpec.FLAG_ALLOW_GZIP)
+                .build()
+        timeline =
+            SinglePeriodTimeline(
+                durationUs,
+                /* isSeekable= */ true,
+                /* isDynamic= */ false,
+                /* useLiveConfiguration= */ false,
+                /* manifest= */ null,
+                mediaItem,
+            )
     }
 
-    /**
-     * @deprecated Use {@link MediaItem.SubtitleConfiguration.Builder#setId(String)} instead (on the
-     *     {@link MediaItem.SubtitleConfiguration} passed to {@link
-     *     #createMediaSource(MediaItem.SubtitleConfiguration, long)}). {@code trackId} will only be
-     *     used if {@link MediaItem.SubtitleConfiguration#id} is {@code null}.
-     */
-    @CanIgnoreReturnValue
-    @Deprecated
-    public Factory setTrackId(@Nullable String trackId) {
-      this.trackId = trackId;
-      return this;
+    override fun getMediaItem(): MediaItem {
+        return mediaItem
     }
 
-    /**
-     * Sets the {@link LoadErrorHandlingPolicy}. The default value is created by calling {@link
-     * DefaultLoadErrorHandlingPolicy#DefaultLoadErrorHandlingPolicy()}.
-     *
-     * @param loadErrorHandlingPolicy A {@link LoadErrorHandlingPolicy}.
-     * @return This factory, for convenience.
-     */
-    @CanIgnoreReturnValue
-    public Factory setLoadErrorHandlingPolicy(
-        @Nullable LoadErrorHandlingPolicy loadErrorHandlingPolicy) {
-      this.loadErrorHandlingPolicy =
-          loadErrorHandlingPolicy != null
-              ? loadErrorHandlingPolicy
-              : new DefaultLoadErrorHandlingPolicy();
-      return this;
+    override fun prepareSourceInternal(mediaTransferListener: TransferListener?) {
+        transferListener = mediaTransferListener
+        refreshSourceInfo(timeline)
     }
 
-    /**
-     * Sets whether load errors will be treated as end-of-stream signal (load errors will not be
-     * propagated). The default value is true.
-     *
-     * @param treatLoadErrorsAsEndOfStream If true, load errors will not be propagated by sample
-     *     streams, treating them as ended instead. If false, load errors will be propagated
-     *     normally by {@link SampleStream#maybeThrowError()}.
-     * @return This factory, for convenience.
-     */
-    @CanIgnoreReturnValue
-    public Factory setTreatLoadErrorsAsEndOfStream(boolean treatLoadErrorsAsEndOfStream) {
-      this.treatLoadErrorsAsEndOfStream = treatLoadErrorsAsEndOfStream;
-      return this;
+    override fun maybeThrowSourceInfoRefreshError() {
+        // Do nothing.
     }
 
-    /**
-     * Returns a new {@link SingleSampleMediaSource} using the current parameters.
-     *
-     * @param subtitleConfiguration The {@link MediaItem.SubtitleConfiguration}.
-     * @param durationUs The duration of the media stream in microseconds.
-     * @return The new {@link SingleSampleMediaSource}.
-     */
-    public SingleSampleMediaSource createMediaSource(
-        MediaItem.SubtitleConfiguration subtitleConfiguration, long durationUs) {
-      return new SingleSampleMediaSource(
-          trackId,
-          subtitleConfiguration,
-          dataSourceFactory,
-          durationUs,
-          loadErrorHandlingPolicy,
-          treatLoadErrorsAsEndOfStream,
-          tag);
-    }
-  }
-
-  private final DataSpec dataSpec;
-  private final DataSource.Factory dataSourceFactory;
-  private final Format format;
-  private final long durationUs;
-  private final LoadErrorHandlingPolicy loadErrorHandlingPolicy;
-  private final boolean treatLoadErrorsAsEndOfStream;
-  private final Timeline timeline;
-  private final MediaItem mediaItem;
-
-  @Nullable private TransferListener transferListener;
-
-  private SingleSampleMediaSource(
-      @Nullable String trackId,
-      MediaItem.SubtitleConfiguration subtitleConfiguration,
-      DataSource.Factory dataSourceFactory,
-      long durationUs,
-      LoadErrorHandlingPolicy loadErrorHandlingPolicy,
-      boolean treatLoadErrorsAsEndOfStream,
-      @Nullable Object tag) {
-    this.dataSourceFactory = dataSourceFactory;
-    this.durationUs = durationUs;
-    this.loadErrorHandlingPolicy = loadErrorHandlingPolicy;
-    this.treatLoadErrorsAsEndOfStream = treatLoadErrorsAsEndOfStream;
-    this.mediaItem =
-        new MediaItem.Builder()
-            .setUri(Uri.EMPTY)
-            .setMediaId(subtitleConfiguration.uri.toString())
-            .setSubtitleConfigurations(ImmutableList.of(subtitleConfiguration))
-            .setTag(tag)
-            .build();
-    this.format =
-        new Format.Builder()
-            .setSampleMimeType(firstNonNull(subtitleConfiguration.mimeType, MimeTypes.TEXT_UNKNOWN))
-            .setLanguage(subtitleConfiguration.language)
-            .setSelectionFlags(subtitleConfiguration.selectionFlags)
-            .setRoleFlags(subtitleConfiguration.roleFlags)
-            .setLabel(subtitleConfiguration.label)
-            .setId(subtitleConfiguration.id != null ? subtitleConfiguration.id : trackId)
-            .build();
-    this.dataSpec =
-        new DataSpec.Builder()
-            .setUri(subtitleConfiguration.uri)
-            .setFlags(DataSpec.FLAG_ALLOW_GZIP)
-            .build();
-    this.timeline =
-        new SinglePeriodTimeline(
+    override fun createPeriod(id: MediaSource.MediaPeriodId?, allocator: Allocator?, startPositionUs: Long): MediaPeriod {
+        return SingleSampleMediaPeriod(
+            dataSpec,
+            dataSourceFactory,
+            transferListener,
+            format,
             durationUs,
-            /* isSeekable= */ true,
-            /* isDynamic= */ false,
-            /* useLiveConfiguration= */ false,
-            /* manifest= */ null,
-            mediaItem);
-  }
+            loadErrorHandlingPolicy,
+            createEventDispatcher(id),
+            treatLoadErrorsAsEndOfStream,
+        )
+    }
 
-  // MediaSource implementation.
+    override fun releasePeriod(mediaPeriod: MediaPeriod?) {
+        (mediaPeriod as SingleSampleMediaPeriod).release()
+    }
 
-  @Override
-  public MediaItem getMediaItem() {
-    return mediaItem;
-  }
-
-  @Override
-  protected void prepareSourceInternal(@Nullable TransferListener mediaTransferListener) {
-    transferListener = mediaTransferListener;
-    refreshSourceInfo(timeline);
-  }
-
-  @Override
-  public void maybeThrowSourceInfoRefreshError() {
-    // Do nothing.
-  }
-
-  @Override
-  public MediaPeriod createPeriod(MediaPeriodId id, Allocator allocator, long startPositionUs) {
-    return new SingleSampleMediaPeriod(
-        dataSpec,
-        dataSourceFactory,
-        transferListener,
-        format,
-        durationUs,
-        loadErrorHandlingPolicy,
-        createEventDispatcher(id),
-        treatLoadErrorsAsEndOfStream);
-  }
-
-  @Override
-  public void releasePeriod(MediaPeriod mediaPeriod) {
-    ((SingleSampleMediaPeriod) mediaPeriod).release();
-  }
-
-  @Override
-  protected void releaseSourceInternal() {
-    // Do nothing.
-  }
+    override fun releaseSourceInternal() {
+        // Do nothing.
+    }
 }

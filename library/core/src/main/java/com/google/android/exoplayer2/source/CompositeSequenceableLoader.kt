@@ -13,83 +13,72 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source;
+package com.google.android.exoplayer2.source
 
-import static java.lang.Math.min;
+import com.google.android.exoplayer2.C
+import kotlin.math.min
 
-import com.google.android.exoplayer2.C;
+/** A [SequenceableLoader] that encapsulates multiple other [SequenceableLoader]s. */
+open class CompositeSequenceableLoader(
+    @JvmField protected val loaders: Array<out SequenceableLoader>,
+) : SequenceableLoader {
 
-/** A {@link SequenceableLoader} that encapsulates multiple other {@link SequenceableLoader}s. */
-public class CompositeSequenceableLoader implements SequenceableLoader {
-
-  protected final SequenceableLoader[] loaders;
-
-  public CompositeSequenceableLoader(SequenceableLoader[] loaders) {
-    this.loaders = loaders;
-  }
-
-  @Override
-  public final long getBufferedPositionUs() {
-    long bufferedPositionUs = Long.MAX_VALUE;
-    for (SequenceableLoader loader : loaders) {
-      long loaderBufferedPositionUs = loader.getBufferedPositionUs();
-      if (loaderBufferedPositionUs != C.TIME_END_OF_SOURCE) {
-        bufferedPositionUs = min(bufferedPositionUs, loaderBufferedPositionUs);
-      }
-    }
-    return bufferedPositionUs == Long.MAX_VALUE ? C.TIME_END_OF_SOURCE : bufferedPositionUs;
-  }
-
-  @Override
-  public final long getNextLoadPositionUs() {
-    long nextLoadPositionUs = Long.MAX_VALUE;
-    for (SequenceableLoader loader : loaders) {
-      long loaderNextLoadPositionUs = loader.getNextLoadPositionUs();
-      if (loaderNextLoadPositionUs != C.TIME_END_OF_SOURCE) {
-        nextLoadPositionUs = min(nextLoadPositionUs, loaderNextLoadPositionUs);
-      }
-    }
-    return nextLoadPositionUs == Long.MAX_VALUE ? C.TIME_END_OF_SOURCE : nextLoadPositionUs;
-  }
-
-  @Override
-  public final void reevaluateBuffer(long positionUs) {
-    for (SequenceableLoader loader : loaders) {
-      loader.reevaluateBuffer(positionUs);
-    }
-  }
-
-  @Override
-  public boolean continueLoading(long positionUs) {
-    boolean madeProgress = false;
-    boolean madeProgressThisIteration;
-    do {
-      madeProgressThisIteration = false;
-      long nextLoadPositionUs = getNextLoadPositionUs();
-      if (nextLoadPositionUs == C.TIME_END_OF_SOURCE) {
-        break;
-      }
-      for (SequenceableLoader loader : loaders) {
-        long loaderNextLoadPositionUs = loader.getNextLoadPositionUs();
-        boolean isLoaderBehind =
-            loaderNextLoadPositionUs != C.TIME_END_OF_SOURCE
-                && loaderNextLoadPositionUs <= positionUs;
-        if (loaderNextLoadPositionUs == nextLoadPositionUs || isLoaderBehind) {
-          madeProgressThisIteration |= loader.continueLoading(positionUs);
+    override fun getBufferedPositionUs(): Long {
+        var bufferedPositionUs = Long.MAX_VALUE
+        for (loader in loaders) {
+            val loaderBufferedPositionUs = loader.getBufferedPositionUs()
+            if (loaderBufferedPositionUs != C.TIME_END_OF_SOURCE) {
+                bufferedPositionUs = min(bufferedPositionUs, loaderBufferedPositionUs)
+            }
         }
-      }
-      madeProgress |= madeProgressThisIteration;
-    } while (madeProgressThisIteration);
-    return madeProgress;
-  }
-
-  @Override
-  public boolean isLoading() {
-    for (SequenceableLoader loader : loaders) {
-      if (loader.isLoading()) {
-        return true;
-      }
+        return if (bufferedPositionUs == Long.MAX_VALUE) C.TIME_END_OF_SOURCE else bufferedPositionUs
     }
-    return false;
-  }
+
+    override fun getNextLoadPositionUs(): Long {
+        var nextLoadPositionUs = Long.MAX_VALUE
+        for (loader in loaders) {
+            val loaderNextLoadPositionUs = loader.getNextLoadPositionUs()
+            if (loaderNextLoadPositionUs != C.TIME_END_OF_SOURCE) {
+                nextLoadPositionUs = min(nextLoadPositionUs, loaderNextLoadPositionUs)
+            }
+        }
+        return if (nextLoadPositionUs == Long.MAX_VALUE) C.TIME_END_OF_SOURCE else nextLoadPositionUs
+    }
+
+    override fun reevaluateBuffer(positionUs: Long) {
+        for (loader in loaders) {
+            loader.reevaluateBuffer(positionUs)
+        }
+    }
+
+    override fun continueLoading(positionUs: Long): Boolean {
+        var madeProgress = false
+        var madeProgressThisIteration: Boolean
+        do {
+            madeProgressThisIteration = false
+            val nextLoadPositionUs = getNextLoadPositionUs()
+            if (nextLoadPositionUs == C.TIME_END_OF_SOURCE) {
+                break
+            }
+            for (loader in loaders) {
+                val loaderNextLoadPositionUs = loader.getNextLoadPositionUs()
+                val isLoaderBehind =
+                    (loaderNextLoadPositionUs != C.TIME_END_OF_SOURCE) && (loaderNextLoadPositionUs <= positionUs)
+                if ((loaderNextLoadPositionUs == nextLoadPositionUs) || isLoaderBehind) {
+                    madeProgressThisIteration = madeProgressThisIteration or loader.continueLoading(positionUs)
+                }
+            }
+            madeProgress = madeProgress or madeProgressThisIteration
+        } while (madeProgressThisIteration)
+        return madeProgress
+    }
+
+    override fun isLoading(): Boolean {
+        for (loader in loaders) {
+            if (loader.isLoading()) {
+                return true
+            }
+        }
+        return false
+    }
 }

@@ -13,69 +13,59 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source;
+package com.google.android.exoplayer2.source
 
-import com.google.android.exoplayer2.Player;
-import com.google.android.exoplayer2.Timeline;
+import com.google.android.exoplayer2.Player
+import com.google.android.exoplayer2.Timeline
 
-/** An overridable {@link Timeline} implementation forwarding all methods to another timeline. */
-public abstract class ForwardingTimeline extends Timeline {
+/** An overridable [Timeline] implementation forwarding all methods to another timeline. */
+abstract class ForwardingTimeline(
+    @JvmField val timeline: Timeline,
+) : Timeline() {
 
-  protected final Timeline timeline;
+    override val windowCount: Int
+        get() = timeline.windowCount
 
-  public ForwardingTimeline(Timeline timeline) {
-    this.timeline = timeline;
-  }
+    override fun getNextWindowIndex(
+        windowIndex: Int,
+        @Player.RepeatMode repeatMode: Int,
+        shuffleModeEnabled: Boolean,
+    ): Int {
+        return timeline.getNextWindowIndex(windowIndex, repeatMode, shuffleModeEnabled)
+    }
 
-  @Override
-  public int getWindowCount() {
-    return timeline.getWindowCount();
-  }
+    override fun getPreviousWindowIndex(
+        windowIndex: Int,
+        @Player.RepeatMode repeatMode: Int,
+        shuffleModeEnabled: Boolean,
+    ): Int {
+        return timeline.getPreviousWindowIndex(windowIndex, repeatMode, shuffleModeEnabled)
+    }
 
-  @Override
-  public int getNextWindowIndex(
-      int windowIndex, @Player.RepeatMode int repeatMode, boolean shuffleModeEnabled) {
-    return timeline.getNextWindowIndex(windowIndex, repeatMode, shuffleModeEnabled);
-  }
+    override fun getLastWindowIndex(shuffleModeEnabled: Boolean): Int {
+        return timeline.getLastWindowIndex(shuffleModeEnabled)
+    }
 
-  @Override
-  public int getPreviousWindowIndex(
-      int windowIndex, @Player.RepeatMode int repeatMode, boolean shuffleModeEnabled) {
-    return timeline.getPreviousWindowIndex(windowIndex, repeatMode, shuffleModeEnabled);
-  }
+    override fun getFirstWindowIndex(shuffleModeEnabled: Boolean): Int {
+        return timeline.getFirstWindowIndex(shuffleModeEnabled)
+    }
 
-  @Override
-  public int getLastWindowIndex(boolean shuffleModeEnabled) {
-    return timeline.getLastWindowIndex(shuffleModeEnabled);
-  }
+    override fun getWindow(windowIndex: Int, window: Window, defaultPositionProjectionUs: Long): Window {
+        return timeline.getWindow(windowIndex, window, defaultPositionProjectionUs)
+    }
 
-  @Override
-  public int getFirstWindowIndex(boolean shuffleModeEnabled) {
-    return timeline.getFirstWindowIndex(shuffleModeEnabled);
-  }
+    override val periodCount: Int
+        get() = timeline.periodCount
 
-  @Override
-  public Window getWindow(int windowIndex, Window window, long defaultPositionProjectionUs) {
-    return timeline.getWindow(windowIndex, window, defaultPositionProjectionUs);
-  }
+    override fun getPeriod(periodIndex: Int, period: Period, setIds: Boolean): Period {
+        return timeline.getPeriod(periodIndex, period, setIds)
+    }
 
-  @Override
-  public int getPeriodCount() {
-    return timeline.getPeriodCount();
-  }
+    override fun getIndexOfPeriod(uid: Any?): Int {
+        return timeline.getIndexOfPeriod(uid)
+    }
 
-  @Override
-  public Period getPeriod(int periodIndex, Period period, boolean setIds) {
-    return timeline.getPeriod(periodIndex, period, setIds);
-  }
-
-  @Override
-  public int getIndexOfPeriod(Object uid) {
-    return timeline.getIndexOfPeriod(uid);
-  }
-
-  @Override
-  public Object getUidOfPeriod(int periodIndex) {
-    return timeline.getUidOfPeriod(periodIndex);
-  }
+    override fun getUidOfPeriod(periodIndex: Int): Any {
+        return timeline.getUidOfPeriod(periodIndex)!!
+    }
 }

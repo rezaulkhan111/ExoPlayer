@@ -13,31 +13,19 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream;
+package com.google.android.exoplayer2.upstream
 
 /**
  * An allocation within a byte array.
  *
- * <p>The allocation's length is obtained by calling {@link
- * Allocator#getIndividualAllocationLength()} on the {@link Allocator} from which it was obtained.
+ * The allocation's length is obtained by calling [Allocator.getIndividualAllocationLength]
+ * on the [Allocator] from which it was obtained.
+ *
+ * @property data The array containing the allocated space. The allocated space might not be at the start of the
+ *     array, and so [offset] must be used when indexing into it.
+ * @property offset The offset of the allocated space in [data].
  */
-public final class Allocation {
-
-  /**
-   * The array containing the allocated space. The allocated space might not be at the start of the
-   * array, and so {@link #offset} must be used when indexing into it.
-   */
-  public final byte[] data;
-
-  /** The offset of the allocated space in {@link #data}. */
-  public final int offset;
-
-  /**
-   * @param data The array containing the allocated space.
-   * @param offset The offset of the allocated space in {@code data}.
-   */
-  public Allocation(byte[] data, int offset) {
-    this.data = data;
-    this.offset = offset;
-  }
-}
+class Allocation(
+    @JvmField val data: ByteArray,
+    @JvmField val offset: Int,
+)

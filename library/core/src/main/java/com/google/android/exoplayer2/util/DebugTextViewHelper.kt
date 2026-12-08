@@ -13,215 +13,208 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.util;
+package com.google.android.exoplayer2.util
 
-import android.annotation.SuppressLint;
-import android.os.Looper;
-import android.widget.TextView;
-import com.google.android.exoplayer2.ExoPlayer;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.Player;
-import com.google.android.exoplayer2.decoder.DecoderCounters;
-import java.util.Locale;
+import android.annotation.SuppressLint
+import android.os.Looper
+import android.widget.TextView
+import com.google.android.exoplayer2.ExoPlayer
+import com.google.android.exoplayer2.Format
+import com.google.android.exoplayer2.Player
+import com.google.android.exoplayer2.decoder.DecoderCounters
+import java.util.Locale
 
 /**
- * A helper class for periodically updating a {@link TextView} with debug information obtained from
- * an {@link ExoPlayer}.
+ * A helper class for periodically updating a [TextView] with debug information obtained from
+ * an [ExoPlayer].
  */
-public class DebugTextViewHelper {
+open class DebugTextViewHelper(
+    private val player: ExoPlayer,
+    private val textView: TextView,
+) {
 
-  private static final int REFRESH_INTERVAL_MS = 1000;
+    private val updater: Updater
+    private var started: Boolean = false
 
-  private final ExoPlayer player;
-  private final TextView textView;
-  private final Updater updater;
-
-  private boolean started;
-
-  /**
-   * @param player The {@link ExoPlayer} from which debug information should be obtained. Only
-   *     players which are accessed on the main thread are supported ({@code
-   *     player.getApplicationLooper() == Looper.getMainLooper()}).
-   * @param textView The {@link TextView} that should be updated to display the information.
-   */
-  public DebugTextViewHelper(ExoPlayer player, TextView textView) {
-    Assertions.checkArgument(player.getApplicationLooper() == Looper.getMainLooper());
-    this.player = player;
-    this.textView = textView;
-    this.updater = new Updater();
-  }
-
-  /**
-   * Starts periodic updates of the {@link TextView}. Must be called from the application's main
-   * thread.
-   */
-  public final void start() {
-    if (started) {
-      return;
-    }
-    started = true;
-    player.addListener(updater);
-    updateAndPost();
-  }
-
-  /**
-   * Stops periodic updates of the {@link TextView}. Must be called from the application's main
-   * thread.
-   */
-  public final void stop() {
-    if (!started) {
-      return;
-    }
-    started = false;
-    player.removeListener(updater);
-    textView.removeCallbacks(updater);
-  }
-
-  // Protected methods.
-
-  @SuppressLint("SetTextI18n")
-  protected final void updateAndPost() {
-    textView.setText(getDebugString());
-    textView.removeCallbacks(updater);
-    textView.postDelayed(updater, REFRESH_INTERVAL_MS);
-  }
-
-  /** Returns the debugging information string to be shown by the target {@link TextView}. */
-  protected String getDebugString() {
-    return getPlayerStateString() + getVideoString() + getAudioString();
-  }
-
-  /** Returns a string containing player state debugging information. */
-  protected String getPlayerStateString() {
-    String playbackStateString;
-    switch (player.getPlaybackState()) {
-      case Player.STATE_BUFFERING:
-        playbackStateString = "buffering";
-        break;
-      case Player.STATE_ENDED:
-        playbackStateString = "ended";
-        break;
-      case Player.STATE_IDLE:
-        playbackStateString = "idle";
-        break;
-      case Player.STATE_READY:
-        playbackStateString = "ready";
-        break;
-      default:
-        playbackStateString = "unknown";
-        break;
-    }
-    return String.format(
-        "playWhenReady:%s playbackState:%s item:%s",
-        player.getPlayWhenReady(), playbackStateString, player.getCurrentMediaItemIndex());
-  }
-
-  /** Returns a string containing video debugging information. */
-  protected String getVideoString() {
-    Format format = player.getVideoFormat();
-    DecoderCounters decoderCounters = player.getVideoDecoderCounters();
-    if (format == null || decoderCounters == null) {
-      return "";
-    }
-    return "\n"
-        + format.sampleMimeType
-        + "(id:"
-        + format.id
-        + " r:"
-        + format.width
-        + "x"
-        + format.height
-        + getPixelAspectRatioString(format.pixelWidthHeightRatio)
-        + getDecoderCountersBufferCountString(decoderCounters)
-        + " vfpo: "
-        + getVideoFrameProcessingOffsetAverageString(
-            decoderCounters.totalVideoFrameProcessingOffsetUs,
-            decoderCounters.videoFrameProcessingOffsetCount)
-        + ")";
-  }
-
-  /** Returns a string containing audio debugging information. */
-  protected String getAudioString() {
-    Format format = player.getAudioFormat();
-    DecoderCounters decoderCounters = player.getAudioDecoderCounters();
-    if (format == null || decoderCounters == null) {
-      return "";
-    }
-    return "\n"
-        + format.sampleMimeType
-        + "(id:"
-        + format.id
-        + " hz:"
-        + format.sampleRate
-        + " ch:"
-        + format.channelCount
-        + getDecoderCountersBufferCountString(decoderCounters)
-        + ")";
-  }
-
-  private static String getDecoderCountersBufferCountString(DecoderCounters counters) {
-    if (counters == null) {
-      return "";
-    }
-    counters.ensureUpdated();
-    return " sib:"
-        + counters.skippedInputBufferCount
-        + " sb:"
-        + counters.skippedOutputBufferCount
-        + " rb:"
-        + counters.renderedOutputBufferCount
-        + " db:"
-        + counters.droppedBufferCount
-        + " mcdb:"
-        + counters.maxConsecutiveDroppedBufferCount
-        + " dk:"
-        + counters.droppedToKeyframeCount;
-  }
-
-  private static String getPixelAspectRatioString(float pixelAspectRatio) {
-    return pixelAspectRatio == Format.NO_VALUE || pixelAspectRatio == 1f
-        ? ""
-        : (" par:" + String.format(Locale.US, "%.02f", pixelAspectRatio));
-  }
-
-  private static String getVideoFrameProcessingOffsetAverageString(
-      long totalOffsetUs, int frameCount) {
-    if (frameCount == 0) {
-      return "N/A";
-    } else {
-      long averageUs = (long) ((double) totalOffsetUs / frameCount);
-      return String.valueOf(averageUs);
-    }
-  }
-
-  private final class Updater implements Player.Listener, Runnable {
-
-    // Player.Listener implementation.
-
-    @Override
-    public void onPlaybackStateChanged(@Player.State int playbackState) {
-      updateAndPost();
+    /**
+     * @param player The [ExoPlayer] from which debug information should be obtained. Only
+     *     players which are accessed on the main thread are supported (`player.getApplicationLooper() == Looper.getMainLooper()`).
+     * @param textView The [TextView] that should be updated to display the information.
+     */
+    init {
+        Assertions.checkArgument(player.getApplicationLooper() == Looper.getMainLooper())
+        this.updater = Updater()
     }
 
-    @Override
-    public void onPlayWhenReadyChanged(
-        boolean playWhenReady, @Player.PlayWhenReadyChangeReason int reason) {
-      updateAndPost();
+    /**
+     * Starts periodic updates of the [TextView]. Must be called from the application's main
+     * thread.
+     */
+    fun start() {
+        if (started) {
+            return
+        }
+        started = true
+        player.addListener(updater)
+        updateAndPost()
     }
 
-    @Override
-    public void onPositionDiscontinuity(
-        Player.PositionInfo oldPosition,
-        Player.PositionInfo newPosition,
-        @Player.DiscontinuityReason int reason) {
-      updateAndPost();
+    /**
+     * Stops periodic updates of the [TextView]. Must be called from the application's main
+     * thread.
+     */
+    fun stop() {
+        if (!started) {
+            return
+        }
+        started = false
+        player.removeListener(updater)
+        textView.removeCallbacks(updater)
     }
 
-    // Runnable implementation.
+    // Protected methods.
 
-    @Override
-    public void run() {
-      updateAndPost();
+    @SuppressLint("SetTextI18n")
+    protected fun updateAndPost() {
+        textView.text = getDebugString()
+        textView.removeCallbacks(updater)
+        textView.postDelayed(updater, REFRESH_INTERVAL_MS.toLong())
     }
-  }
+
+    /** Returns the debugging information string to be shown by the target [TextView]. */
+    protected open fun getDebugString(): String {
+        return getPlayerStateString() + getVideoString() + getAudioString()
+    }
+
+    /** Returns a string containing player state debugging information. */
+    protected open fun getPlayerStateString(): String {
+        val playbackStateString = when (player.getPlaybackState()) {
+            Player.STATE_BUFFERING -> "buffering"
+            Player.STATE_ENDED -> "ended"
+            Player.STATE_IDLE -> "idle"
+            Player.STATE_READY -> "ready"
+            else -> "unknown"
+        }
+        return String.format(
+            "playWhenReady:%s playbackState:%s item:%s",
+            player.getPlayWhenReady(), playbackStateString, player.getCurrentMediaItemIndex(),
+        )
+    }
+
+    /** Returns a string containing video debugging information. */
+    protected open fun getVideoString(): String {
+        val format = player.videoFormat
+        val decoderCounters = player.videoDecoderCounters
+        if ((format == null) || (decoderCounters == null)) {
+            return ""
+        }
+        return ("\n" +
+            format.sampleMimeType +
+            "(id:" +
+            format.id +
+            " r:" +
+            format.width +
+            "x" +
+            format.height +
+            getPixelAspectRatioString(format.pixelWidthHeightRatio) +
+            getDecoderCountersBufferCountString(decoderCounters) +
+            " vfpo: " +
+            getVideoFrameProcessingOffsetAverageString(
+                decoderCounters.totalVideoFrameProcessingOffsetUs,
+                decoderCounters.videoFrameProcessingOffsetCount,
+            ) +
+            ")")
+    }
+
+    /** Returns a string containing audio debugging information. */
+    protected open fun getAudioString(): String {
+        val format = player.audioFormat
+        val decoderCounters = player.audioDecoderCounters
+        if ((format == null) || (decoderCounters == null)) {
+            return ""
+        }
+        return ("\n" +
+            format.sampleMimeType +
+            "(id:" +
+            format.id +
+            " hz:" +
+            format.sampleRate +
+            " ch:" +
+            format.channelCount +
+            getDecoderCountersBufferCountString(decoderCounters) +
+            ")")
+    }
+
+    private inner class Updater : Player.Listener, Runnable {
+
+        // Player.Listener implementation.
+
+        override fun onPlaybackStateChanged(@Player.State playbackState: Int) {
+            updateAndPost()
+        }
+
+        override fun onPlayWhenReadyChanged(
+            playWhenReady: Boolean,
+            @Player.PlayWhenReadyChangeReason reason: Int,
+        ) {
+            updateAndPost()
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo?,
+            newPosition: Player.PositionInfo?,
+            @Player.DiscontinuityReason reason: Int,
+        ) {
+            updateAndPost()
+        }
+
+        // Runnable implementation.
+
+        override fun run() {
+            updateAndPost()
+        }
+    }
+
+    companion object {
+        private const val REFRESH_INTERVAL_MS = 1000
+
+        private fun getDecoderCountersBufferCountString(counters: DecoderCounters?): String {
+            if (counters == null) {
+                return ""
+            }
+            counters.ensureUpdated()
+            return (" sib:" +
+                counters.skippedInputBufferCount +
+                " sb:" +
+                counters.skippedOutputBufferCount +
+                " rb:" +
+                counters.renderedOutputBufferCount +
+                " db:" +
+                counters.droppedBufferCount +
+                " mcdb:" +
+                counters.maxConsecutiveDroppedBufferCount +
+                " dk:" +
+                counters.droppedToKeyframeCount)
+        }
+
+        private fun getPixelAspectRatioString(pixelAspectRatio: Float): String {
+            return if ((pixelAspectRatio == Format.NO_VALUE.toFloat()) || (pixelAspectRatio == 1f)) {
+                ""
+            } else {
+                " par:" + String.format(Locale.US, "%.02f", pixelAspectRatio)
+            }
+        }
+
+        private fun getVideoFrameProcessingOffsetAverageString(
+            totalOffsetUs: Long,
+            frameCount: Int,
+        ): String {
+            return if (frameCount == 0) {
+                "N/A"
+            } else {
+                val averageUs = (totalOffsetUs.toDouble() / frameCount).toLong()
+                averageUs.toString()
+            }
+        }
+    }
 }

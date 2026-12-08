@@ -13,163 +13,140 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.text;
+package com.google.android.exoplayer2.text
 
-import static com.google.android.exoplayer2.util.Assertions.checkArgument;
-import static com.google.android.exoplayer2.util.Assertions.checkNotNull;
-import static com.google.android.exoplayer2.util.Assertions.checkState;
-import static java.lang.annotation.ElementType.TYPE_USE;
-
-import androidx.annotation.IntDef;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.util.MimeTypes;
-import com.google.common.collect.ImmutableList;
-import java.lang.annotation.Documented;
-import java.lang.annotation.Retention;
-import java.lang.annotation.RetentionPolicy;
-import java.lang.annotation.Target;
-import java.util.ArrayDeque;
-import java.util.Deque;
-import java.util.List;
+import androidx.annotation.IntDef
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.util.Assertions.checkArgument
+import com.google.android.exoplayer2.util.Assertions.checkNotNull
+import com.google.android.exoplayer2.util.Assertions.checkState
+import com.google.common.collect.ImmutableList
+import java.util.ArrayDeque
+import java.util.Deque
 
 /**
- * A {@link SubtitleDecoder} that decodes subtitle samples of type {@link
- * MimeTypes#TEXT_EXOPLAYER_CUES}
+ * A [SubtitleDecoder] that decodes subtitle samples of type
+ * [com.google.android.exoplayer2.util.MimeTypes.TEXT_EXOPLAYER_CUES].
  */
-public final class ExoplayerCuesDecoder implements SubtitleDecoder {
-  @Documented
-  @Target(TYPE_USE)
-  @IntDef(value = {INPUT_BUFFER_AVAILABLE, INPUT_BUFFER_DEQUEUED, INPUT_BUFFER_QUEUED})
-  @Retention(RetentionPolicy.SOURCE)
-  private @interface InputBufferState {}
+class ExoplayerCuesDecoder : SubtitleDecoder {
 
-  private static final int INPUT_BUFFER_AVAILABLE = 0;
-  private static final int INPUT_BUFFER_DEQUEUED = 1;
-  private static final int INPUT_BUFFER_QUEUED = 2;
+    @Target(AnnotationTarget.TYPE, AnnotationTarget.PROPERTY, AnnotationTarget.VALUE_PARAMETER)
+    @Retention(AnnotationRetention.SOURCE)
+    @IntDef(INPUT_BUFFER_AVAILABLE, INPUT_BUFFER_DEQUEUED, INPUT_BUFFER_QUEUED)
+    private annotation class InputBufferState
 
-  private static final int OUTPUT_BUFFERS_COUNT = 2;
+    private companion object {
+        private const val INPUT_BUFFER_AVAILABLE = 0
+        private const val INPUT_BUFFER_DEQUEUED = 1
+        private const val INPUT_BUFFER_QUEUED = 2
 
-  private final CueDecoder cueDecoder;
-  private final SubtitleInputBuffer inputBuffer;
-  private final Deque<SubtitleOutputBuffer> availableOutputBuffers;
-
-  private @InputBufferState int inputBufferState;
-  private boolean released;
-
-  public ExoplayerCuesDecoder() {
-    cueDecoder = new CueDecoder();
-    inputBuffer = new SubtitleInputBuffer();
-    availableOutputBuffers = new ArrayDeque<>();
-    for (int i = 0; i < OUTPUT_BUFFERS_COUNT; i++) {
-      availableOutputBuffers.addFirst(
-          new SubtitleOutputBuffer() {
-            @Override
-            public void release() {
-              ExoplayerCuesDecoder.this.releaseOutputBuffer(this);
-            }
-          });
-    }
-    inputBufferState = INPUT_BUFFER_AVAILABLE;
-  }
-
-  @Override
-  public String getName() {
-    return "ExoplayerCuesDecoder";
-  }
-
-  @Nullable
-  @Override
-  public SubtitleInputBuffer dequeueInputBuffer() throws SubtitleDecoderException {
-    checkState(!released);
-    if (inputBufferState != INPUT_BUFFER_AVAILABLE) {
-      return null;
-    }
-    inputBufferState = INPUT_BUFFER_DEQUEUED;
-    return inputBuffer;
-  }
-
-  @Override
-  public void queueInputBuffer(SubtitleInputBuffer inputBuffer) throws SubtitleDecoderException {
-    checkState(!released);
-    checkState(inputBufferState == INPUT_BUFFER_DEQUEUED);
-    checkArgument(this.inputBuffer == inputBuffer);
-    inputBufferState = INPUT_BUFFER_QUEUED;
-  }
-
-  @Nullable
-  @Override
-  public SubtitleOutputBuffer dequeueOutputBuffer() throws SubtitleDecoderException {
-    checkState(!released);
-    if (inputBufferState != INPUT_BUFFER_QUEUED || availableOutputBuffers.isEmpty()) {
-      return null;
-    }
-    SubtitleOutputBuffer outputBuffer = availableOutputBuffers.removeFirst();
-    if (inputBuffer.isEndOfStream()) {
-      outputBuffer.addFlag(C.BUFFER_FLAG_END_OF_STREAM);
-    } else {
-      SingleEventSubtitle subtitle =
-          new SingleEventSubtitle(
-              inputBuffer.timeUs, cueDecoder.decode(checkNotNull(inputBuffer.data).array()));
-      outputBuffer.setContent(inputBuffer.timeUs, subtitle, /* subsampleOffsetUs=*/ 0);
-    }
-    inputBuffer.clear();
-    inputBufferState = INPUT_BUFFER_AVAILABLE;
-    return outputBuffer;
-  }
-
-  @Override
-  public void flush() {
-    checkState(!released);
-    inputBuffer.clear();
-    inputBufferState = INPUT_BUFFER_AVAILABLE;
-  }
-
-  @Override
-  public void release() {
-    released = true;
-  }
-
-  @Override
-  public void setPositionUs(long positionUs) {
-    // Do nothing
-  }
-
-  private void releaseOutputBuffer(SubtitleOutputBuffer outputBuffer) {
-    checkState(availableOutputBuffers.size() < OUTPUT_BUFFERS_COUNT);
-    checkArgument(!availableOutputBuffers.contains(outputBuffer));
-    outputBuffer.clear();
-    availableOutputBuffers.addFirst(outputBuffer);
-  }
-
-  private static final class SingleEventSubtitle implements Subtitle {
-    private final long timeUs;
-    private final ImmutableList<Cue> cues;
-
-    public SingleEventSubtitle(long timeUs, ImmutableList<Cue> cues) {
-      this.timeUs = timeUs;
-      this.cues = cues;
+        private const val OUTPUT_BUFFERS_COUNT = 2
     }
 
-    @Override
-    public int getNextEventTimeIndex(long timeUs) {
-      return this.timeUs > timeUs ? 0 : C.INDEX_UNSET;
+    private val cueDecoder: CueDecoder = CueDecoder()
+    private val inputBuffer: SubtitleInputBuffer = SubtitleInputBuffer()
+    private val availableOutputBuffers: Deque<SubtitleOutputBuffer> = ArrayDeque()
+
+    @InputBufferState
+    private var inputBufferState: Int = INPUT_BUFFER_AVAILABLE
+    private var released: Boolean = false
+
+    init {
+        repeat(OUTPUT_BUFFERS_COUNT) {
+            availableOutputBuffers.addFirst(
+                object : SubtitleOutputBuffer() {
+                    override fun release() {
+                        this@ExoplayerCuesDecoder.releaseOutputBuffer(this)
+                    }
+                }
+            )
+        }
     }
 
-    @Override
-    public int getEventTimeCount() {
-      return 1;
+    override fun getName(): String {
+        return "ExoplayerCuesDecoder"
     }
 
-    @Override
-    public long getEventTime(int index) {
-      checkArgument(index == 0);
-      return timeUs;
+    @Throws(SubtitleDecoderException::class)
+    override fun dequeueInputBuffer(): SubtitleInputBuffer? {
+        checkState(!released)
+        if (inputBufferState != INPUT_BUFFER_AVAILABLE) {
+            return null
+        }
+        inputBufferState = INPUT_BUFFER_DEQUEUED
+        return inputBuffer
     }
 
-    @Override
-    public List<Cue> getCues(long timeUs) {
-      return (timeUs >= this.timeUs) ? cues : ImmutableList.of();
+    @Throws(SubtitleDecoderException::class)
+    override fun queueInputBuffer(inputBuffer: SubtitleInputBuffer?) {
+        checkState(!released)
+        checkState(inputBufferState == INPUT_BUFFER_DEQUEUED)
+        checkArgument(this.inputBuffer === inputBuffer)
+        inputBufferState = INPUT_BUFFER_QUEUED
     }
-  }
+
+    @Throws(SubtitleDecoderException::class)
+    override fun dequeueOutputBuffer(): SubtitleOutputBuffer? {
+        checkState(!released)
+        if ((inputBufferState != INPUT_BUFFER_QUEUED) || availableOutputBuffers.isEmpty()) {
+            return null
+        }
+        val outputBuffer = availableOutputBuffers.removeFirst()
+        if (inputBuffer.isEndOfStream) {
+            outputBuffer.addFlag(C.BUFFER_FLAG_END_OF_STREAM)
+        } else {
+            val subtitle =
+                SingleEventSubtitle(
+                    inputBuffer.timeUs, cueDecoder.decode(checkNotNull(inputBuffer.data)!!.array())
+                )
+            outputBuffer.setContent(inputBuffer.timeUs, subtitle, /* subsampleOffsetUs= */ 0)
+        }
+        inputBuffer.clear()
+        inputBufferState = INPUT_BUFFER_AVAILABLE
+        return outputBuffer
+    }
+
+    override fun flush() {
+        checkState(!released)
+        inputBuffer.clear()
+        inputBufferState = INPUT_BUFFER_AVAILABLE
+    }
+
+    override fun release() {
+        released = true
+    }
+
+    override fun setPositionUs(positionUs: Long) {
+        // Do nothing
+    }
+
+    private fun releaseOutputBuffer(outputBuffer: SubtitleOutputBuffer) {
+        checkState(availableOutputBuffers.size < OUTPUT_BUFFERS_COUNT)
+        checkArgument(!availableOutputBuffers.contains(outputBuffer))
+        outputBuffer.clear()
+        availableOutputBuffers.addFirst(outputBuffer)
+    }
+
+    private class SingleEventSubtitle(
+        private val timeUs: Long,
+        private val cues: ImmutableList<Cue>
+    ) : Subtitle {
+
+        override fun getNextEventTimeIndex(timeUs: Long): Int {
+            return if (this.timeUs > timeUs) 0 else C.INDEX_UNSET
+        }
+
+        override fun getEventTimeCount(): Int {
+            return 1
+        }
+
+        override fun getEventTime(index: Int): Long {
+            checkArgument(index == 0)
+            return timeUs
+        }
+
+        override fun getCues(timeUs: Long): List<Cue> {
+            return if (timeUs >= this.timeUs) cues else ImmutableList.of()
+        }
+    }
 }

@@ -13,66 +13,51 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.trackselection;
+package com.google.android.exoplayer2.trackselection
 
-import androidx.annotation.Nullable;
-import java.util.Arrays;
-import org.checkerframework.checker.nullness.compatqual.NullableType;
+/** An array of [TrackSelection]s. */
+class TrackSelectionArray(private vararg val trackSelections: TrackSelection?) {
 
-/** An array of {@link TrackSelection}s. */
-public final class TrackSelectionArray {
+    /** The length of this array. */
+    @JvmField
+    val length: Int = this.trackSelections.size
 
-  /** The length of this array. */
-  public final int length;
+    // Lazily initialized hashcode.
+    private var hashCode: Int = 0
 
-  private final @NullableType TrackSelection[] trackSelections;
-
-  // Lazily initialized hashcode.
-  private int hashCode;
-
-  /**
-   * @param trackSelections The selections. Must not be null, but may contain null elements.
-   */
-  public TrackSelectionArray(@NullableType TrackSelection... trackSelections) {
-    this.trackSelections = trackSelections;
-    this.length = trackSelections.length;
-  }
-
-  /**
-   * Returns the selection at a given index.
-   *
-   * @param index The index of the selection.
-   * @return The selection.
-   */
-  @Nullable
-  public TrackSelection get(int index) {
-    return trackSelections[index];
-  }
-
-  /** Returns the selections in a newly allocated array. */
-  public @NullableType TrackSelection[] getAll() {
-    return trackSelections.clone();
-  }
-
-  @Override
-  public int hashCode() {
-    if (hashCode == 0) {
-      int result = 17;
-      result = 31 * result + Arrays.hashCode(trackSelections);
-      hashCode = result;
+    /**
+     * Returns the selection at a given index.
+     *
+     * @param index The index of the selection.
+     * @return The selection.
+     */
+    operator fun get(index: Int): TrackSelection? {
+        return trackSelections[index]
     }
-    return hashCode;
-  }
 
-  @Override
-  public boolean equals(@Nullable Object obj) {
-    if (this == obj) {
-      return true;
+    /** Returns the selections in a newly allocated array. */
+    fun getAll(): Array<TrackSelection?> {
+        @Suppress("UNCHECKED_CAST")
+        return trackSelections.clone() as Array<TrackSelection?>
     }
-    if (obj == null || getClass() != obj.getClass()) {
-      return false;
+
+    override fun hashCode(): Int {
+        if (hashCode == 0) {
+            var result = 17
+            result = (31 * result) + trackSelections.contentHashCode()
+            hashCode = result
+        }
+        return hashCode
     }
-    TrackSelectionArray other = (TrackSelectionArray) obj;
-    return Arrays.equals(trackSelections, other.trackSelections);
-  }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) {
+            return true
+        }
+        if (other == null || (javaClass != other.javaClass)) {
+            return false
+        }
+        val otherArray = other as TrackSelectionArray
+        return trackSelections.contentEquals(otherArray.trackSelections)
+    }
 }

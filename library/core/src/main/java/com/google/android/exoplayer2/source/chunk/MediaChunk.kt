@@ -13,58 +13,45 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.chunk;
+package com.google.android.exoplayer2.source.chunk
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.upstream.DataSource;
-import com.google.android.exoplayer2.upstream.DataSpec;
-import com.google.android.exoplayer2.util.Assertions;
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.Format
+import com.google.android.exoplayer2.upstream.DataSource
+import com.google.android.exoplayer2.upstream.DataSpec
+import com.google.android.exoplayer2.util.Assertions
 
-/** An abstract base class for {@link Chunk}s that contain media samples. */
-public abstract class MediaChunk extends Chunk {
+/** An abstract base class for [Chunk]s that contain media samples. */
+abstract class MediaChunk(
+    dataSource: DataSource,
+    dataSpec: DataSpec,
+    trackFormat: Format,
+    trackSelectionReason: Int,
+    trackSelectionData: Any?,
+    startTimeUs: Long,
+    endTimeUs: Long,
+    /** The chunk index, or [C.INDEX_UNSET] if it is not known. */
+    @JvmField val chunkIndex: Long
+) : Chunk(
+    dataSource,
+    dataSpec,
+    C.DATA_TYPE_MEDIA,
+    trackFormat,
+    trackSelectionReason,
+    trackSelectionData,
+    startTimeUs,
+    endTimeUs
+) {
 
-  /** The chunk index, or {@link C#INDEX_UNSET} if it is not known. */
-  public final long chunkIndex;
+    init {
+        Assertions.checkNotNull(trackFormat)
+    }
 
-  /**
-   * @param dataSource The source from which the data should be loaded.
-   * @param dataSpec Defines the data to be loaded.
-   * @param trackFormat See {@link #trackFormat}.
-   * @param trackSelectionReason See {@link #trackSelectionReason}.
-   * @param trackSelectionData See {@link #trackSelectionData}.
-   * @param startTimeUs The start time of the media contained by the chunk, in microseconds.
-   * @param endTimeUs The end time of the media contained by the chunk, in microseconds.
-   * @param chunkIndex The index of the chunk, or {@link C#INDEX_UNSET} if it is not known.
-   */
-  public MediaChunk(
-      DataSource dataSource,
-      DataSpec dataSpec,
-      Format trackFormat,
-      @C.SelectionReason int trackSelectionReason,
-      @Nullable Object trackSelectionData,
-      long startTimeUs,
-      long endTimeUs,
-      long chunkIndex) {
-    super(
-        dataSource,
-        dataSpec,
-        C.DATA_TYPE_MEDIA,
-        trackFormat,
-        trackSelectionReason,
-        trackSelectionData,
-        startTimeUs,
-        endTimeUs);
-    Assertions.checkNotNull(trackFormat);
-    this.chunkIndex = chunkIndex;
-  }
+    /** Returns the next chunk index or [C.INDEX_UNSET] if it is not known. */
+    open fun getNextChunkIndex(): Long {
+        return if (chunkIndex != C.INDEX_UNSET.toLong()) chunkIndex + 1 else C.INDEX_UNSET.toLong()
+    }
 
-  /** Returns the next chunk index or {@link C#INDEX_UNSET} if it is not known. */
-  public long getNextChunkIndex() {
-    return chunkIndex != C.INDEX_UNSET ? chunkIndex + 1 : C.INDEX_UNSET;
-  }
-
-  /** Returns whether the chunk has been fully loaded. */
-  public abstract boolean isLoadCompleted();
+    /** Returns whether the chunk has been fully loaded. */
+    abstract fun isLoadCompleted(): Boolean
 }

@@ -13,199 +13,174 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.trackselection;
+package com.google.android.exoplayer2.trackselection
 
-import static java.lang.Math.max;
+import android.os.SystemClock
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.Format
+import com.google.android.exoplayer2.source.TrackGroup
+import com.google.android.exoplayer2.source.chunk.MediaChunk
+import com.google.android.exoplayer2.util.Assertions
+import com.google.android.exoplayer2.util.Util
+import java.util.Arrays
+import kotlin.math.max
 
-import android.os.SystemClock;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.source.TrackGroup;
-import com.google.android.exoplayer2.source.chunk.MediaChunk;
-import com.google.android.exoplayer2.util.Assertions;
-import com.google.android.exoplayer2.util.Util;
-import java.util.Arrays;
-import java.util.List;
+/** An abstract base class suitable for most [ExoTrackSelection] implementations. */
+abstract class BaseTrackSelection @JvmOverloads constructor(
+    group: TrackGroup,
+    tracks: IntArray,
+    private val type: Int = TrackSelection.TYPE_UNSET
+) : ExoTrackSelection {
 
-/** An abstract base class suitable for most {@link ExoTrackSelection} implementations. */
-public abstract class BaseTrackSelection implements ExoTrackSelection {
+    /** The selected [TrackGroup]. */
+    @JvmField protected val group: TrackGroup
 
-  /** The selected {@link TrackGroup}. */
-  protected final TrackGroup group;
-  /** The number of selected tracks within the {@link TrackGroup}. Always greater than zero. */
-  protected final int length;
-  /** The indices of the selected tracks in {@link #group}, in order of decreasing bandwidth. */
-  protected final int[] tracks;
+    /** The number of selected tracks within the [TrackGroup]. Always greater than zero. */
+    @JvmField protected val length: Int
 
-  /** The type of the selection. */
-  private final @Type int type;
-  /** The {@link Format}s of the selected tracks, in order of decreasing bandwidth. */
-  private final Format[] formats;
-  /** Selected track exclusion timestamps, in order of decreasing bandwidth. */
-  private final long[] excludeUntilTimes;
+    /** The indices of the selected tracks in [group], in order of decreasing bandwidth. */
+    @JvmField protected val tracks: IntArray
 
-  // Lazily initialized hashcode.
-  private int hashCode;
+    /** The [Format]s of the selected tracks, in order of decreasing bandwidth. */
+    private val formats: Array<Format>
 
-  /**
-   * @param group The {@link TrackGroup}. Must not be null.
-   * @param tracks The indices of the selected tracks within the {@link TrackGroup}. Must not be
-   *     null or empty. May be in any order.
-   */
-  public BaseTrackSelection(TrackGroup group, int... tracks) {
-    this(group, tracks, TrackSelection.TYPE_UNSET);
-  }
+    /** Selected track exclusion timestamps, in order of decreasing bandwidth. */
+    private val excludeUntilTimes: LongArray
 
-  /**
-   * @param group The {@link TrackGroup}. Must not be null.
-   * @param tracks The indices of the selected tracks within the {@link TrackGroup}. Must not be
-   *     null or empty. May be in any order.
-   * @param type The type that will be returned from {@link TrackSelection#getType()}.
-   */
-  public BaseTrackSelection(TrackGroup group, int[] tracks, @Type int type) {
-    Assertions.checkState(tracks.length > 0);
-    this.type = type;
-    this.group = Assertions.checkNotNull(group);
-    this.length = tracks.length;
-    // Set the formats, sorted in order of decreasing bandwidth.
-    formats = new Format[length];
-    for (int i = 0; i < tracks.length; i++) {
-      formats[i] = group.getFormat(tracks[i]);
+    // Lazily initialized hashcode.
+    private var hashCode: Int = 0
+
+    /**
+     * @param group The [TrackGroup]. Must not be null.
+     * @param tracks The indices of the selected tracks within the [TrackGroup]. Must not be
+     *     null or empty. May be in any order.
+     */
+    constructor(group: TrackGroup, vararg tracks: Int) : this(group, tracks, TrackSelection.TYPE_UNSET)
+
+    init {
+        Assertions.checkState(tracks.isNotEmpty())
+        this.group = Assertions.checkNotNull(group)!!
+        this.length = tracks.size
+        // Set the formats, sorted in order of decreasing bandwidth.
+        val nonNullFormats = Array(length) { i -> this.group.getFormat(tracks[i]) }
+        // Sort in order of decreasing bandwidth.
+        Arrays.sort(nonNullFormats) { a, b -> b.bitrate - a.bitrate }
+        this.formats = nonNullFormats
+        // Set the format indices in the same order.
+        this.tracks = IntArray(length)
+        for (i in 0 until length) {
+            this.tracks[i] = this.group.indexOf(this.formats[i])
+        }
+        excludeUntilTimes = LongArray(length)
     }
-    // Sort in order of decreasing bandwidth.
-    Arrays.sort(formats, (a, b) -> b.bitrate - a.bitrate);
-    // Set the format indices in the same order.
-    this.tracks = new int[length];
-    for (int i = 0; i < length; i++) {
-      this.tracks[i] = group.indexOf(formats[i]);
+
+    // TrackSelection implementation.
+
+    override fun getType(): Int {
+        return type
     }
-    excludeUntilTimes = new long[length];
-  }
 
-  // TrackSelection implementation.
-
-  @Override
-  public final int getType() {
-    return type;
-  }
-
-  @Override
-  public final TrackGroup getTrackGroup() {
-    return group;
-  }
-
-  @Override
-  public final int length() {
-    return tracks.length;
-  }
-
-  @Override
-  public final Format getFormat(int index) {
-    return formats[index];
-  }
-
-  @Override
-  public final int getIndexInTrackGroup(int index) {
-    return tracks[index];
-  }
-
-  @Override
-  @SuppressWarnings("ReferenceEquality")
-  public final int indexOf(Format format) {
-    for (int i = 0; i < length; i++) {
-      if (formats[i] == format) {
-        return i;
-      }
+    override fun getTrackGroup(): TrackGroup {
+        return group
     }
-    return C.INDEX_UNSET;
-  }
 
-  @Override
-  public final int indexOf(int indexInTrackGroup) {
-    for (int i = 0; i < length; i++) {
-      if (tracks[i] == indexInTrackGroup) {
-        return i;
-      }
+    override fun length(): Int {
+        return tracks.size
     }
-    return C.INDEX_UNSET;
-  }
 
-  // ExoTrackSelection specific methods.
-
-  @Override
-  public final Format getSelectedFormat() {
-    return formats[getSelectedIndex()];
-  }
-
-  @Override
-  public final int getSelectedIndexInTrackGroup() {
-    return tracks[getSelectedIndex()];
-  }
-
-  @Override
-  public void enable() {
-    // Do nothing.
-  }
-
-  @Override
-  public void disable() {
-    // Do nothing.
-  }
-
-  @Override
-  public void onPlaybackSpeed(float playbackSpeed) {
-    // Do nothing.
-  }
-
-  @Override
-  public int evaluateQueueSize(long playbackPositionUs, List<? extends MediaChunk> queue) {
-    return queue.size();
-  }
-
-  @Override
-  public boolean blacklist(int index, long exclusionDurationMs) {
-    long nowMs = SystemClock.elapsedRealtime();
-    boolean canExclude = isBlacklisted(index, nowMs);
-    for (int i = 0; i < length && !canExclude; i++) {
-      canExclude = i != index && !isBlacklisted(i, nowMs);
+    override fun getFormat(index: Int): Format {
+        return formats[index]
     }
-    if (!canExclude) {
-      return false;
-    }
-    excludeUntilTimes[index] =
-        max(
-            excludeUntilTimes[index],
-            Util.addWithOverflowDefault(nowMs, exclusionDurationMs, Long.MAX_VALUE));
-    return true;
-  }
 
-  @Override
-  public boolean isBlacklisted(int index, long nowMs) {
-    return excludeUntilTimes[index] > nowMs;
-  }
-
-  // Object overrides.
-
-  @Override
-  public int hashCode() {
-    if (hashCode == 0) {
-      hashCode = 31 * System.identityHashCode(group) + Arrays.hashCode(tracks);
+    override fun getIndexInTrackGroup(index: Int): Int {
+        return tracks[index]
     }
-    return hashCode;
-  }
 
-  // Track groups are compared by identity not value, as distinct groups may have the same value.
-  @Override
-  @SuppressWarnings({"ReferenceEquality", "EqualsGetClass"})
-  public boolean equals(@Nullable Object obj) {
-    if (this == obj) {
-      return true;
+    override fun indexOf(format: Format?): Int {
+        for (i in 0 until length) {
+            if (formats[i] === format) {
+                return i
+            }
+        }
+        return C.INDEX_UNSET
     }
-    if (obj == null || getClass() != obj.getClass()) {
-      return false;
+
+    override fun indexOf(indexInTrackGroup: Int): Int {
+        for (i in 0 until length) {
+            if (tracks[i] == indexInTrackGroup) {
+                return i
+            }
+        }
+        return C.INDEX_UNSET
     }
-    BaseTrackSelection other = (BaseTrackSelection) obj;
-    return group == other.group && Arrays.equals(tracks, other.tracks);
-  }
+
+    // ExoTrackSelection specific methods.
+
+    override fun getSelectedFormat(): Format {
+        return formats[getSelectedIndex()]
+    }
+
+    override fun getSelectedIndexInTrackGroup(): Int {
+        return tracks[getSelectedIndex()]
+    }
+
+    override fun enable() {
+        // Do nothing.
+    }
+
+    override fun disable() {
+        // Do nothing.
+    }
+
+    override fun onPlaybackSpeed(playbackSpeed: Float) {
+        // Do nothing.
+    }
+
+    override fun evaluateQueueSize(playbackPositionUs: Long, queue: List<MediaChunk?>?): Int {
+        return queue?.size ?: 0
+    }
+
+    override fun blacklist(index: Int, exclusionDurationMs: Long): Boolean {
+        val nowMs = SystemClock.elapsedRealtime()
+        var canExclude = isBlacklisted(index, nowMs)
+        var i = 0
+        while (i < length && !canExclude) {
+            canExclude = i != index && !isBlacklisted(i, nowMs)
+            i++
+        }
+        if (!canExclude) {
+            return false
+        }
+        excludeUntilTimes[index] =
+            max(
+                excludeUntilTimes[index],
+                Util.addWithOverflowDefault(nowMs, exclusionDurationMs, Long.MAX_VALUE)
+            )
+        return true
+    }
+
+    override fun isBlacklisted(index: Int, nowMs: Long): Boolean {
+        return excludeUntilTimes[index] > nowMs
+    }
+
+    // Object overrides.
+
+    override fun hashCode(): Int {
+        if (hashCode == 0) {
+            hashCode = 31 * System.identityHashCode(group) + tracks.contentHashCode()
+        }
+        return hashCode
+    }
+
+    // Track groups are compared by identity not value, as distinct groups may have the same value.
+    override fun equals(other: Any?): Boolean {
+        if (this === other) {
+            return true
+        }
+        if (other == null || javaClass != other.javaClass) {
+            return false
+        }
+        val otherSelection = other as BaseTrackSelection
+        return group === otherSelection.group && tracks.contentEquals(otherSelection.tracks)
+    }
 }

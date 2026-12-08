@@ -13,114 +13,100 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.chunk;
+package com.google.android.exoplayer2.source.chunk
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.C.DataType;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.upstream.DataSource;
-import com.google.android.exoplayer2.upstream.DataSourceUtil;
-import com.google.android.exoplayer2.upstream.DataSpec;
-import com.google.android.exoplayer2.util.Util;
-import java.io.IOException;
-import java.util.Arrays;
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.Format
+import com.google.android.exoplayer2.upstream.DataSource
+import com.google.android.exoplayer2.upstream.DataSourceUtil
+import com.google.android.exoplayer2.upstream.DataSpec
+import com.google.android.exoplayer2.util.Util
+import java.io.IOException
 
 /**
- * A base class for {@link Chunk} implementations where the data should be loaded into a {@code
- * byte[]} before being consumed.
+ * A base class for [Chunk] implementations where the data should be loaded into a `byte[]`
+ * before being consumed.
  */
-public abstract class DataChunk extends Chunk {
+abstract class DataChunk(
+    dataSource: DataSource,
+    dataSpec: DataSpec,
+    type: Int,
+    trackFormat: Format?,
+    trackSelectionReason: Int,
+    trackSelectionData: Any?,
+    data: ByteArray?
+) : Chunk(
+    dataSource,
+    dataSpec,
+    type,
+    trackFormat,
+    trackSelectionReason,
+    trackSelectionData,
+    C.TIME_UNSET,
+    C.TIME_UNSET
+) {
 
-  private static final int READ_GRANULARITY = 16 * 1024;
+    private companion object {
+        private const val READ_GRANULARITY = 16 * 1024
+    }
 
-  private byte[] data;
+    private var data: ByteArray = data ?: Util.EMPTY_BYTE_ARRAY
+    @Volatile private var loadCanceled: Boolean = false
 
-  private volatile boolean loadCanceled;
+    /**
+     * Returns the array in which the data is held.
+     *
+     * <p>This method should be used for recycling the holder only, and not for reading the data.
+     *
+     * @return The array in which the data is held.
+     */
+    fun getDataHolder(): ByteArray {
+        return data
+    }
 
-  /**
-   * @param dataSource The source from which the data should be loaded.
-   * @param dataSpec Defines the data to be loaded.
-   * @param type See {@link #type}.
-   * @param trackFormat See {@link #trackFormat}.
-   * @param trackSelectionReason See {@link #trackSelectionReason}.
-   * @param trackSelectionData See {@link #trackSelectionData}.
-   * @param data An optional recycled array that can be used as a holder for the data.
-   */
-  public DataChunk(
-      DataSource dataSource,
-      DataSpec dataSpec,
-      @DataType int type,
-      Format trackFormat,
-      @C.SelectionReason int trackSelectionReason,
-      @Nullable Object trackSelectionData,
-      @Nullable byte[] data) {
-    super(
-        dataSource,
-        dataSpec,
-        type,
-        trackFormat,
-        trackSelectionReason,
-        trackSelectionData,
-        C.TIME_UNSET,
-        C.TIME_UNSET);
-    this.data = data == null ? Util.EMPTY_BYTE_ARRAY : data;
-  }
+    // Loadable implementation
 
-  /**
-   * Returns the array in which the data is held.
-   *
-   * <p>This method should be used for recycling the holder only, and not for reading the data.
-   *
-   * @return The array in which the data is held.
-   */
-  public byte[] getDataHolder() {
-    return data;
-  }
+    final override fun cancelLoad() {
+        loadCanceled = true
+    }
 
-  // Loadable implementation
-
-  @Override
-  public final void cancelLoad() {
-    loadCanceled = true;
-  }
-
-  @Override
-  public final void load() throws IOException {
-    try {
-      dataSource.open(dataSpec);
-      int limit = 0;
-      int bytesRead = 0;
-      while (bytesRead != C.RESULT_END_OF_INPUT && !loadCanceled) {
-        maybeExpandData(limit);
-        bytesRead = dataSource.read(data, limit, READ_GRANULARITY);
-        if (bytesRead != -1) {
-          limit += bytesRead;
+    @Throws(IOException::class)
+    final override fun load() {
+        try {
+            dataSource.open(dataSpec)
+            var limit = 0
+            var bytesRead = 0
+            while (bytesRead != C.RESULT_END_OF_INPUT && !loadCanceled) {
+                maybeExpandData(limit)
+                bytesRead = dataSource.read(data, limit, READ_GRANULARITY)
+                if (bytesRead != -1) {
+                    limit += bytesRead
+                }
+            }
+            if (!loadCanceled) {
+                consume(data, limit)
+            }
+        } finally {
+            DataSourceUtil.closeQuietly(dataSource)
         }
-      }
-      if (!loadCanceled) {
-        consume(data, limit);
-      }
-    } finally {
-      DataSourceUtil.closeQuietly(dataSource);
     }
-  }
 
-  /**
-   * Called by {@link #load()}. Implementations should override this method to consume the loaded
-   * data.
-   *
-   * @param data An array containing the data.
-   * @param limit The limit of the data.
-   * @throws IOException If an error occurs consuming the loaded data.
-   */
-  protected abstract void consume(byte[] data, int limit) throws IOException;
+    /**
+     * Called by [load]. Implementations should override this method to consume the loaded
+     * data.
+     *
+     * @param data An array containing the data.
+     * @param limit The limit of the data.
+     * @throws IOException If an error occurs consuming the loaded data.
+     */
+    @Throws(IOException::class)
+    protected abstract fun consume(data: ByteArray, limit: Int)
 
-  private void maybeExpandData(int limit) {
-    if (data.length < limit + READ_GRANULARITY) {
-      // The new length is calculated as (data.length + READ_GRANULARITY) rather than
-      // (limit + READ_GRANULARITY) in order to avoid small increments in the length.
-      data = Arrays.copyOf(data, data.length + READ_GRANULARITY);
+    private fun maybeExpandData(limit: Int) {
+        if (data.size < limit + READ_GRANULARITY) {
+            // The new length is calculated as (data.size + READ_GRANULARITY) rather than
+            // (limit + READ_GRANULARITY) in order to avoid small increments in the length.
+            data = data.copyOf(data.size + READ_GRANULARITY)
+        }
     }
-  }
 }

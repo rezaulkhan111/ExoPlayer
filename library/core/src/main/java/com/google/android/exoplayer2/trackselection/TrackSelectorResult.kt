@@ -13,113 +13,89 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.trackselection;
+package com.google.android.exoplayer2.trackselection
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.RendererConfiguration;
-import com.google.android.exoplayer2.Tracks;
-import com.google.android.exoplayer2.util.Util;
-import org.checkerframework.checker.nullness.compatqual.NullableType;
+import com.google.android.exoplayer2.RendererConfiguration
+import com.google.android.exoplayer2.Tracks
+import com.google.android.exoplayer2.util.Util
 
-/** The result of a {@link TrackSelector} operation. */
-public final class TrackSelectorResult {
+/** The result of a [TrackSelector] operation. */
+class TrackSelectorResult(
+    /**
+     * A [RendererConfiguration] for each renderer. A null entry indicates the corresponding
+     * renderer should be disabled.
+     */
+    @JvmField val rendererConfigurations: Array<RendererConfiguration?>,
+    selections: Array<ExoTrackSelection?>,
+    /** Describe the tracks and which one were selected. */
+    @JvmField val tracks: Tracks,
+    /**
+     * An opaque object that will be returned to [TrackSelector.onSelectionActivated]
+     * should the selections be activated.
+     */
+    @JvmField val info: Any?,
+) {
+    /** The number of selections in the result. Greater than or equal to zero. */
+    @JvmField val length: Int = rendererConfigurations.size
 
-  /** The number of selections in the result. Greater than or equal to zero. */
-  public final int length;
-  /**
-   * A {@link RendererConfiguration} for each renderer. A null entry indicates the corresponding
-   * renderer should be disabled.
-   */
-  public final @NullableType RendererConfiguration[] rendererConfigurations;
-  /** A {@link ExoTrackSelection} array containing the track selection for each renderer. */
-  public final @NullableType ExoTrackSelection[] selections;
-  /** Describe the tracks and which one were selected. */
-  public final Tracks tracks;
-  /**
-   * An opaque object that will be returned to {@link TrackSelector#onSelectionActivated(Object)}
-   * should the selections be activated.
-   */
-  @Nullable public final Object info;
+    /** A [ExoTrackSelection] array containing the track selection for each renderer. */
+    @JvmField val selections: Array<ExoTrackSelection?> = selections.clone()
 
-  /**
-   * @param rendererConfigurations A {@link RendererConfiguration} for each renderer. A null entry
-   *     indicates the corresponding renderer should be disabled.
-   * @param selections A {@link ExoTrackSelection} array containing the selection for each renderer.
-   * @param info An opaque object that will be returned to {@link
-   *     TrackSelector#onSelectionActivated(Object)} should the selection be activated. May be
-   *     {@code null}.
-   * @deprecated Use {@link #TrackSelectorResult(RendererConfiguration[], ExoTrackSelection[],
-   *     Tracks, Object)}.
-   */
-  @Deprecated
-  public TrackSelectorResult(
-      @NullableType RendererConfiguration[] rendererConfigurations,
-      @NullableType ExoTrackSelection[] selections,
-      @Nullable Object info) {
-    this(rendererConfigurations, selections, Tracks.EMPTY, info);
-  }
+    /**
+     * @param rendererConfigurations A [RendererConfiguration] for each renderer. A null entry
+     *     indicates the corresponding renderer should be disabled.
+     * @param selections A [ExoTrackSelection] array containing the selection for each renderer.
+     * @param info An opaque object that will be returned to [TrackSelector.onSelectionActivated]
+     *     should the selection be activated. May be `null`.
+     * @deprecated Use [TrackSelectorResult].
+     */
+    @Deprecated("Use TrackSelectorResult(Array<RendererConfiguration?>, Array<ExoTrackSelection?>, Tracks, Any?)")
+    constructor(
+        rendererConfigurations: Array<RendererConfiguration?>,
+        selections: Array<ExoTrackSelection?>,
+        info: Any?,
+    ) : this(rendererConfigurations, selections, Tracks.EMPTY, info)
 
-  /**
-   * @param rendererConfigurations A {@link RendererConfiguration} for each renderer. A null entry
-   *     indicates the corresponding renderer should be disabled.
-   * @param selections A {@link ExoTrackSelection} array containing the selection for each renderer.
-   * @param tracks Description of the available tracks and which one were selected.
-   * @param info An opaque object that will be returned to {@link
-   *     TrackSelector#onSelectionActivated(Object)} should the selection be activated. May be
-   *     {@code null}.
-   */
-  public TrackSelectorResult(
-      @NullableType RendererConfiguration[] rendererConfigurations,
-      @NullableType ExoTrackSelection[] selections,
-      Tracks tracks,
-      @Nullable Object info) {
-    this.rendererConfigurations = rendererConfigurations;
-    this.selections = selections.clone();
-    this.tracks = tracks;
-    this.info = info;
-    length = rendererConfigurations.length;
-  }
-
-  /** Returns whether the renderer at the specified index is enabled. */
-  public boolean isRendererEnabled(int index) {
-    return rendererConfigurations[index] != null;
-  }
-
-  /**
-   * Returns whether this result is equivalent to {@code other} for all renderers.
-   *
-   * @param other The other {@link TrackSelectorResult}. May be null, in which case {@code false}
-   *     will be returned.
-   * @return Whether this result is equivalent to {@code other} for all renderers.
-   */
-  public boolean isEquivalent(@Nullable TrackSelectorResult other) {
-    if (other == null || other.selections.length != selections.length) {
-      return false;
+    /** Returns whether the renderer at the specified index is enabled. */
+    fun isRendererEnabled(index: Int): Boolean {
+        return rendererConfigurations[index] != null
     }
-    for (int i = 0; i < selections.length; i++) {
-      if (!isEquivalent(other, i)) {
-        return false;
-      }
-    }
-    return true;
-  }
 
-  /**
-   * Returns whether this result is equivalent to {@code other} for the renderer at the given index.
-   * The results are equivalent if they have equal track selections and configurations for the
-   * renderer.
-   *
-   * @param other The other {@link TrackSelectorResult}. May be null, in which case {@code false}
-   *     will be returned.
-   * @param index The renderer index to check for equivalence.
-   * @return Whether this result is equivalent to {@code other} for the renderer at the specified
-   *     index.
-   */
-  public boolean isEquivalent(@Nullable TrackSelectorResult other, int index) {
-    if (other == null) {
-      return false;
+    /**
+     * Returns whether this result is equivalent to `other` for all renderers.
+     *
+     * @param other The other [TrackSelectorResult]. May be null, in which case `false`
+     *     will be returned.
+     * @return Whether this result is equivalent to `other` for all renderers.
+     */
+    fun isEquivalent(other: TrackSelectorResult?): Boolean {
+        if ((other == null) || (other.selections.size != selections.size)) {
+            return false
+        }
+        for (i in selections.indices) {
+            if (!isEquivalent(other, i)) {
+                return false
+            }
+        }
+        return true
     }
-    return Util.areEqual(rendererConfigurations[index], other.rendererConfigurations[index])
-        && Util.areEqual(selections[index], other.selections[index]);
-  }
+
+    /**
+     * Returns whether this result is equivalent to `other` for the renderer at the given index.
+     * The results are equivalent if they have equal track selections and configurations for the
+     * renderer.
+     *
+     * @param other The other [TrackSelectorResult]. May be null, in which case `false`
+     *     will be returned.
+     * @param index The renderer index to check for equivalence.
+     * @return Whether this result is equivalent to `other` for the renderer at the specified
+     *     index.
+     */
+    fun isEquivalent(other: TrackSelectorResult?, index: Int): Boolean {
+        if (other == null) {
+            return false
+        }
+        return Util.areEqual(rendererConfigurations[index], other.rendererConfigurations[index]) &&
+            Util.areEqual(selections[index], other.selections[index])
+    }
 }

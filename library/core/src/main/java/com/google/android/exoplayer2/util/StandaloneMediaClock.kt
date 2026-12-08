@@ -13,88 +13,75 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.util;
+package com.google.android.exoplayer2.util
 
-import com.google.android.exoplayer2.PlaybackParameters;
+import com.google.android.exoplayer2.PlaybackParameters
 
 /**
- * A {@link MediaClock} whose position advances with real time based on the playback parameters when
+ * A [MediaClock] whose position advances with real time based on the playback parameters when
  * started.
+ *
+ * @param clock A [Clock].
  */
-public final class StandaloneMediaClock implements MediaClock {
+class StandaloneMediaClock(private val clock: Clock) : MediaClock {
 
-  private final Clock clock;
+    private var started: Boolean = false
+    private var baseUs: Long = 0
+    private var baseElapsedMs: Long = 0
+    private var playbackParameters: PlaybackParameters = PlaybackParameters.DEFAULT
 
-  private boolean started;
-  private long baseUs;
-  private long baseElapsedMs;
-  private PlaybackParameters playbackParameters;
-
-  /**
-   * Creates a new standalone media clock using the given {@link Clock} implementation.
-   *
-   * @param clock A {@link Clock}.
-   */
-  public StandaloneMediaClock(Clock clock) {
-    this.clock = clock;
-    playbackParameters = PlaybackParameters.DEFAULT;
-  }
-
-  /** Starts the clock. Does nothing if the clock is already started. */
-  public void start() {
-    if (!started) {
-      baseElapsedMs = clock.elapsedRealtime();
-      started = true;
+    /** Starts the clock. Does nothing if the clock is already started. */
+    fun start() {
+        if (!started) {
+            baseElapsedMs = clock.elapsedRealtime()
+            started = true
+        }
     }
-  }
 
-  /** Stops the clock. Does nothing if the clock is already stopped. */
-  public void stop() {
-    if (started) {
-      resetPosition(getPositionUs());
-      started = false;
+    /** Stops the clock. Does nothing if the clock is already stopped. */
+    fun stop() {
+        if (started) {
+            resetPosition(getPositionUs())
+            started = false
+        }
     }
-  }
 
-  /**
-   * Resets the clock's position.
-   *
-   * @param positionUs The position to set in microseconds.
-   */
-  public void resetPosition(long positionUs) {
-    baseUs = positionUs;
-    if (started) {
-      baseElapsedMs = clock.elapsedRealtime();
+    /**
+     * Resets the clock's position.
+     *
+     * @param positionUs The position to set in microseconds.
+     */
+    fun resetPosition(positionUs: Long) {
+        baseUs = positionUs
+        if (started) {
+            baseElapsedMs = clock.elapsedRealtime()
+        }
     }
-  }
 
-  @Override
-  public long getPositionUs() {
-    long positionUs = baseUs;
-    if (started) {
-      long elapsedSinceBaseMs = clock.elapsedRealtime() - baseElapsedMs;
-      if (playbackParameters.speed == 1f) {
-        positionUs += Util.msToUs(elapsedSinceBaseMs);
-      } else {
-        // Add the media time in microseconds that will elapse in elapsedSinceBaseMs milliseconds of
-        // wallclock time
-        positionUs += playbackParameters.getMediaTimeUsForPlayoutTimeMs(elapsedSinceBaseMs);
-      }
+    override fun getPositionUs(): Long {
+        var positionUs = baseUs
+        if (started) {
+            val elapsedSinceBaseMs = clock.elapsedRealtime() - baseElapsedMs
+            if (playbackParameters.speed == 1f) {
+                positionUs += Util.msToUs(elapsedSinceBaseMs)
+            } else {
+                // Add the media time in microseconds that will elapse in elapsedSinceBaseMs milliseconds of
+                // wallclock time
+                positionUs += playbackParameters.getMediaTimeUsForPlayoutTimeMs(elapsedSinceBaseMs)
+            }
+        }
+        return positionUs
     }
-    return positionUs;
-  }
 
-  @Override
-  public void setPlaybackParameters(PlaybackParameters playbackParameters) {
-    // Store the current position as the new base, in case the playback speed has changed.
-    if (started) {
-      resetPosition(getPositionUs());
+    override fun setPlaybackParameters(playbackParameters: PlaybackParameters?) {
+        // Store the current position as the new base, in case the playback speed has changed.
+        if (started) {
+            resetPosition(getPositionUs())
+        }
+        this.playbackParameters = playbackParameters ?: PlaybackParameters.DEFAULT
     }
-    this.playbackParameters = playbackParameters;
-  }
 
-  @Override
-  public PlaybackParameters getPlaybackParameters() {
-    return playbackParameters;
-  }
+    override fun getPlaybackParameters(): PlaybackParameters {
+        return playbackParameters
+    }
 }

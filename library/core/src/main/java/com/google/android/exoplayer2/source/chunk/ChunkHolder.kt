@@ -13,22 +13,20 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.chunk;
-
-import androidx.annotation.Nullable;
+package com.google.android.exoplayer2.source.chunk
 
 /** Holds a chunk or an indication that the end of the stream has been reached. */
-public final class ChunkHolder {
+class ChunkHolder {
 
-  /** The chunk. */
-  @Nullable public Chunk chunk;
+    /** The chunk. */
+    @JvmField var chunk: Chunk? = null
 
-  /** Indicates that the end of the stream has been reached. */
-  public boolean endOfStream;
+    /** Indicates that the end of the stream has been reached. */
+    @JvmField var endOfStream: Boolean = false
 
-  /** Clears the holder. */
-  public void clear() {
-    chunk = null;
-    endOfStream = false;
-  }
+    /** Clears the holder. */
+    fun clear() {
+        chunk = null
+        endOfStream = false
+    }
 }

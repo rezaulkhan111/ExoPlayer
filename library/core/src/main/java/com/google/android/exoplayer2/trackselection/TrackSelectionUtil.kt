@@ -13,198 +13,197 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.trackselection;
+package com.google.android.exoplayer2.trackselection
 
-import android.os.SystemClock;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.RendererCapabilities;
-import com.google.android.exoplayer2.Tracks;
-import com.google.android.exoplayer2.source.TrackGroup;
-import com.google.android.exoplayer2.source.TrackGroupArray;
-import com.google.android.exoplayer2.trackselection.DefaultTrackSelector.SelectionOverride;
-import com.google.android.exoplayer2.trackselection.ExoTrackSelection.Definition;
-import com.google.android.exoplayer2.upstream.LoadErrorHandlingPolicy;
-import com.google.common.collect.ImmutableList;
-import java.util.Arrays;
-import java.util.List;
-import org.checkerframework.checker.nullness.compatqual.NullableType;
+import android.os.SystemClock
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.RendererCapabilities
+import com.google.android.exoplayer2.Tracks
+import com.google.android.exoplayer2.source.TrackGroupArray
+import com.google.android.exoplayer2.upstream.LoadErrorHandlingPolicy
+import com.google.common.collect.ImmutableList
 
 /** Track selection related utility methods. */
-public final class TrackSelectionUtil {
+object TrackSelectionUtil {
 
-  private TrackSelectionUtil() {}
-
-  /** Functional interface to create a single adaptive track selection. */
-  public interface AdaptiveTrackSelectionFactory {
+    /** Functional interface to create a single adaptive track selection. */
+    fun interface AdaptiveTrackSelectionFactory {
+        /**
+         * Creates an adaptive track selection for the provided track selection definition.
+         *
+         * @param trackSelectionDefinition A [ExoTrackSelection.Definition] for the track selection.
+         * @return The created track selection.
+         */
+        fun createAdaptiveTrackSelection(trackSelectionDefinition: ExoTrackSelection.Definition): ExoTrackSelection
+    }
 
     /**
-     * Creates an adaptive track selection for the provided track selection definition.
+     * Creates track selections for an array of track selection definitions, with at most one
+     * multi-track adaptive selection.
      *
-     * @param trackSelectionDefinition A {@link Definition} for the track selection.
-     * @return The created track selection.
+     * @param definitions The list of track selection [ExoTrackSelection.Definition definitions]. May include null
+     *     values.
+     * @param adaptiveTrackSelectionFactory A factory for the multi-track adaptive track selection.
+     * @return The array of created track selection. For null entries in `definitions` returns
+     *     null values.
      */
-    ExoTrackSelection createAdaptiveTrackSelection(Definition trackSelectionDefinition);
-  }
-
-  /**
-   * Creates track selections for an array of track selection definitions, with at most one
-   * multi-track adaptive selection.
-   *
-   * @param definitions The list of track selection {@link Definition definitions}. May include null
-   *     values.
-   * @param adaptiveTrackSelectionFactory A factory for the multi-track adaptive track selection.
-   * @return The array of created track selection. For null entries in {@code definitions} returns
-   *     null values.
-   */
-  public static @NullableType ExoTrackSelection[] createTrackSelectionsForDefinitions(
-      @NullableType Definition[] definitions,
-      AdaptiveTrackSelectionFactory adaptiveTrackSelectionFactory) {
-    ExoTrackSelection[] selections = new ExoTrackSelection[definitions.length];
-    boolean createdAdaptiveTrackSelection = false;
-    for (int i = 0; i < definitions.length; i++) {
-      Definition definition = definitions[i];
-      if (definition == null) {
-        continue;
-      }
-      if (definition.tracks.length > 1 && !createdAdaptiveTrackSelection) {
-        createdAdaptiveTrackSelection = true;
-        selections[i] = adaptiveTrackSelectionFactory.createAdaptiveTrackSelection(definition);
-      } else {
-        selections[i] =
-            new FixedTrackSelection(
-                definition.group, definition.tracks[0], /* type= */ definition.type);
-      }
+    @JvmStatic
+    fun createTrackSelectionsForDefinitions(
+        definitions: Array<ExoTrackSelection.Definition?>?,
+        adaptiveTrackSelectionFactory: AdaptiveTrackSelectionFactory,
+    ): Array<ExoTrackSelection?> {
+        if (definitions == null) {
+            return emptyArray()
+        }
+        val selections = arrayOfNulls<ExoTrackSelection>(definitions.size)
+        var createdAdaptiveTrackSelection = false
+        for (i in definitions.indices) {
+            val definition = definitions[i] ?: continue
+            val tracks = definition.tracks ?: continue
+            if ((tracks.size > 1) && !createdAdaptiveTrackSelection) {
+                createdAdaptiveTrackSelection = true
+                selections[i] = adaptiveTrackSelectionFactory.createAdaptiveTrackSelection(definition)
+            } else {
+                selections[i] = FixedTrackSelection(
+                    definition.group!!, tracks[0], definition.type,
+                )
+            }
+        }
+        return selections
     }
-    return selections;
-  }
 
-  /**
-   * Updates {@link DefaultTrackSelector.Parameters} with an override.
-   *
-   * @param parameters The current {@link DefaultTrackSelector.Parameters} to build upon.
-   * @param rendererIndex The renderer index to update.
-   * @param trackGroupArray The {@link TrackGroupArray} of the renderer.
-   * @param isDisabled Whether the renderer should be set disabled.
-   * @param override An optional override for the renderer. If null, no override will be set and an
-   *     existing override for this renderer will be cleared.
-   * @return The updated {@link DefaultTrackSelector.Parameters}.
-   */
-  public static DefaultTrackSelector.Parameters updateParametersWithOverride(
-      DefaultTrackSelector.Parameters parameters,
-      int rendererIndex,
-      TrackGroupArray trackGroupArray,
-      boolean isDisabled,
-      @Nullable SelectionOverride override) {
-    DefaultTrackSelector.Parameters.Builder builder =
-        parameters
+    /**
+     * Updates [DefaultTrackSelector.Parameters] with an override.
+     *
+     * @param parameters The current [DefaultTrackSelector.Parameters] to build upon.
+     * @param rendererIndex The renderer index to update.
+     * @param trackGroupArray The [TrackGroupArray] of the renderer.
+     * @param isDisabled Whether the renderer should be set disabled.
+     * @param override An optional override for the renderer. If null, no override will be set and an
+     *     existing override for this renderer will be cleared.
+     * @return The updated [DefaultTrackSelector.Parameters].
+     */
+    @JvmStatic
+    @Suppress("DEPRECATION")
+    fun updateParametersWithOverride(
+        parameters: DefaultTrackSelector.Parameters,
+        rendererIndex: Int,
+        trackGroupArray: TrackGroupArray,
+        isDisabled: Boolean,
+        override: DefaultTrackSelector.SelectionOverride?,
+    ): DefaultTrackSelector.Parameters {
+        val builder = parameters
             .buildUpon()
             .clearSelectionOverrides(rendererIndex)
-            .setRendererDisabled(rendererIndex, isDisabled);
-    if (override != null) {
-      builder.setSelectionOverride(rendererIndex, trackGroupArray, override);
-    }
-    return builder.build();
-  }
-
-  /**
-   * Returns the {@link LoadErrorHandlingPolicy.FallbackOptions} with the tracks of the given {@link
-   * ExoTrackSelection} and with a single location option indicating that there are no alternative
-   * locations available.
-   *
-   * @param trackSelection The track selection to get the number of total and excluded tracks.
-   * @return The {@link LoadErrorHandlingPolicy.FallbackOptions} for the given track selection.
-   */
-  public static LoadErrorHandlingPolicy.FallbackOptions createFallbackOptions(
-      ExoTrackSelection trackSelection) {
-    long nowMs = SystemClock.elapsedRealtime();
-    int numberOfTracks = trackSelection.length();
-    int numberOfExcludedTracks = 0;
-    for (int i = 0; i < numberOfTracks; i++) {
-      if (trackSelection.isBlacklisted(i, nowMs)) {
-        numberOfExcludedTracks++;
-      }
-    }
-    return new LoadErrorHandlingPolicy.FallbackOptions(
-        /* numberOfLocations= */ 1,
-        /* numberOfExcludedLocations= */ 0,
-        numberOfTracks,
-        numberOfExcludedTracks);
-  }
-
-  /**
-   * Returns {@link Tracks} built from {@link MappingTrackSelector.MappedTrackInfo} and {@link
-   * TrackSelection TrackSelections} for each renderer.
-   *
-   * @param mappedTrackInfo The {@link MappingTrackSelector.MappedTrackInfo}
-   * @param selections The track selections, indexed by renderer. A null entry indicates that a
-   *     renderer does not have any selected tracks.
-   * @return The corresponding {@link Tracks}.
-   */
-  @SuppressWarnings({"unchecked", "rawtypes"}) // Initialization of array of Lists.
-  public static Tracks buildTracks(
-      MappingTrackSelector.MappedTrackInfo mappedTrackInfo,
-      @NullableType TrackSelection[] selections) {
-    List<? extends TrackSelection>[] listSelections = new List[selections.length];
-    for (int i = 0; i < selections.length; i++) {
-      @Nullable TrackSelection selection = selections[i];
-      listSelections[i] = selection != null ? ImmutableList.of(selection) : ImmutableList.of();
-    }
-    return buildTracks(mappedTrackInfo, listSelections);
-  }
-
-  /**
-   * Returns {@link Tracks} built from {@link MappingTrackSelector.MappedTrackInfo} and {@link
-   * TrackSelection TrackSelections} for each renderer.
-   *
-   * @param mappedTrackInfo The {@link MappingTrackSelector.MappedTrackInfo}
-   * @param selections The track selections, indexed by renderer. Null entries are not permitted. An
-   *     empty list indicates that a renderer does not have any selected tracks.
-   * @return The corresponding {@link Tracks}.
-   */
-  public static Tracks buildTracks(
-      MappingTrackSelector.MappedTrackInfo mappedTrackInfo,
-      List<? extends TrackSelection>[] selections) {
-    ImmutableList.Builder<Tracks.Group> trackGroups = new ImmutableList.Builder<>();
-    for (int rendererIndex = 0;
-        rendererIndex < mappedTrackInfo.getRendererCount();
-        rendererIndex++) {
-      TrackGroupArray trackGroupArray = mappedTrackInfo.getTrackGroups(rendererIndex);
-      List<? extends TrackSelection> rendererTrackSelections = selections[rendererIndex];
-      for (int groupIndex = 0; groupIndex < trackGroupArray.length; groupIndex++) {
-        TrackGroup trackGroup = trackGroupArray.get(groupIndex);
-        boolean adaptiveSupported =
-            mappedTrackInfo.getAdaptiveSupport(
-                    rendererIndex, groupIndex, /* includeCapabilitiesExceededTracks= */ false)
-                != RendererCapabilities.ADAPTIVE_NOT_SUPPORTED;
-        @C.FormatSupport int[] trackSupport = new int[trackGroup.length];
-        boolean[] selected = new boolean[trackGroup.length];
-        for (int trackIndex = 0; trackIndex < trackGroup.length; trackIndex++) {
-          trackSupport[trackIndex] =
-              mappedTrackInfo.getTrackSupport(rendererIndex, groupIndex, trackIndex);
-          boolean isTrackSelected = false;
-          for (int i = 0; i < rendererTrackSelections.size(); i++) {
-            TrackSelection trackSelection = rendererTrackSelections.get(i);
-            if (trackSelection.getTrackGroup().equals(trackGroup)
-                && trackSelection.indexOf(trackIndex) != C.INDEX_UNSET) {
-              isTrackSelected = true;
-              break;
-            }
-          }
-          selected[trackIndex] = isTrackSelected;
+            .setRendererDisabled(rendererIndex, isDisabled)
+        if (override != null) {
+            builder.setSelectionOverride(rendererIndex, trackGroupArray, override)
         }
-        trackGroups.add(new Tracks.Group(trackGroup, adaptiveSupported, trackSupport, selected));
-      }
+        return builder.build()
     }
-    TrackGroupArray unmappedTrackGroups = mappedTrackInfo.getUnmappedTrackGroups();
-    for (int groupIndex = 0; groupIndex < unmappedTrackGroups.length; groupIndex++) {
-      TrackGroup trackGroup = unmappedTrackGroups.get(groupIndex);
-      @C.FormatSupport int[] trackSupport = new int[trackGroup.length];
-      Arrays.fill(trackSupport, C.FORMAT_UNSUPPORTED_TYPE);
-      boolean[] selected = new boolean[trackGroup.length];
-      trackGroups.add(
-          new Tracks.Group(trackGroup, /* adaptiveSupported= */ false, trackSupport, selected));
+
+    /**
+     * Returns the [LoadErrorHandlingPolicy.FallbackOptions] with the tracks of the given [ExoTrackSelection]
+     * and with a single location option indicating that there are no alternative locations available.
+     *
+     * @param trackSelection The track selection to get the number of total and excluded tracks.
+     * @return The [LoadErrorHandlingPolicy.FallbackOptions] for the given track selection.
+     */
+    @JvmStatic
+    fun createFallbackOptions(
+        trackSelection: ExoTrackSelection,
+    ): LoadErrorHandlingPolicy.FallbackOptions {
+        val nowMs = SystemClock.elapsedRealtime()
+        val numberOfTracks = trackSelection.length()
+        var numberOfExcludedTracks = 0
+        for (i in 0 until numberOfTracks) {
+            if (trackSelection.isBlacklisted(i, nowMs)) {
+                numberOfExcludedTracks++
+            }
+        }
+        return LoadErrorHandlingPolicy.FallbackOptions(
+            /* numberOfLocations= */ 1,
+            /* numberOfExcludedLocations= */ 0,
+            numberOfTracks,
+            numberOfExcludedTracks,
+        )
     }
-    return new Tracks(trackGroups.build());
-  }
+
+    /**
+     * Returns [Tracks] built from [MappingTrackSelector.MappedTrackInfo] and [TrackSelection]s
+     * for each renderer.
+     *
+     * @param mappedTrackInfo The [MappingTrackSelector.MappedTrackInfo]
+     * @param selections The track selections, indexed by renderer. A null entry indicates that a
+     *     renderer does not have any selected tracks.
+     * @return The corresponding [Tracks].
+     */
+    @JvmStatic
+    fun buildTracks(
+        mappedTrackInfo: MappingTrackSelector.MappedTrackInfo,
+        selections: Array<TrackSelection?>?,
+    ): Tracks {
+        val listSelections = Array(selections?.size ?: 0) { i ->
+            val selection = selections?.get(i)
+            if (selection != null) ImmutableList.of(selection) else ImmutableList.of()
+        }
+        return buildTracks(mappedTrackInfo, listSelections)
+    }
+
+    /**
+     * Returns [Tracks] built from [MappingTrackSelector.MappedTrackInfo] and [TrackSelection]s
+     * for each renderer.
+     *
+     * @param mappedTrackInfo The [MappingTrackSelector.MappedTrackInfo]
+     * @param selections The track selections, indexed by renderer. Null entries are not permitted. An
+     *     empty list indicates that a renderer does not have any selected tracks.
+     * @return The corresponding [Tracks].
+     */
+    @JvmStatic
+    fun buildTracks(
+        mappedTrackInfo: MappingTrackSelector.MappedTrackInfo,
+        selections: Array<out List<TrackSelection>>,
+    ): Tracks {
+        val trackGroups = ImmutableList.builder<Tracks.Group>()
+        for (rendererIndex in 0 until mappedTrackInfo.rendererCount) {
+            val trackGroupArray = mappedTrackInfo.getTrackGroups(rendererIndex)
+            val rendererTrackSelections = selections[rendererIndex]
+            for (groupIndex in 0 until trackGroupArray.length) {
+                val trackGroup = trackGroupArray[groupIndex]
+                val adaptiveSupported =
+                    mappedTrackInfo.getAdaptiveSupport(
+                        rendererIndex, groupIndex, includeCapabilitiesExceededTracks = false,
+                    ) != RendererCapabilities.ADAPTIVE_NOT_SUPPORTED
+                val trackSupport = IntArray(trackGroup.length)
+                val selected = BooleanArray(trackGroup.length)
+                for (trackIndex in 0 until trackGroup.length) {
+                    trackSupport[trackIndex] =
+                        mappedTrackInfo.getTrackSupport(rendererIndex, groupIndex, trackIndex)
+                    var isTrackSelected = false
+                    for (i in rendererTrackSelections.indices) {
+                        val trackSelection = rendererTrackSelections[i]
+                        if (trackSelection.getTrackGroup() == trackGroup &&
+                            trackSelection.indexOf(trackIndex) != C.INDEX_UNSET
+                        ) {
+                            isTrackSelected = true
+                            break
+                        }
+                    }
+                    selected[trackIndex] = isTrackSelected
+                }
+                trackGroups.add(Tracks.Group(trackGroup, adaptiveSupported, trackSupport, selected))
+            }
+        }
+        val unmappedTrackGroups = mappedTrackInfo.unmappedTrackGroups
+        for (groupIndex in 0 until unmappedTrackGroups.length) {
+            val trackGroup = unmappedTrackGroups[groupIndex]
+            val trackSupport = IntArray(trackGroup.length)
+            trackSupport.fill(C.FORMAT_UNSUPPORTED_TYPE)
+            val selected = BooleanArray(trackGroup.length)
+            trackGroups.add(
+                Tracks.Group(trackGroup, /* adaptiveSupported= */ false, trackSupport, selected),
+            )
+        }
+        return Tracks(trackGroups.build())
+    }
 }

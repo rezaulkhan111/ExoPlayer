@@ -15,15 +15,14 @@
  */
 package com.google.android.exoplayer2
 
-
 import com.google.android.exoplayer2.*
 import com.google.android.exoplayer2.util.*
 import com.google.common.collect.ImmutableList
 import com.google.errorprone.annotations.ForOverride
 
-/** Abstract base [Player] which implements common implementation independent methods.  */
-abstract class BasePlayer: Player {
 
+/** Abstract base [Player] which implements common implementation independent methods.  */
+abstract class BasePlayer protected constructor() : Player {
     protected val window: Timeline.Window
 
     init {
@@ -96,7 +95,9 @@ abstract class BasePlayer: Player {
 
     override val isPlaying: Boolean
         get() {
-            return ((getPlaybackState() == Player.Companion.STATE_READY) && getPlayWhenReady() && (getPlaybackSuppressionReason() == Player.Companion.PLAYBACK_SUPPRESSION_REASON_NONE))
+            return ((getPlaybackState() == Player.Companion.STATE_READY
+                    ) && getPlayWhenReady()
+                    && (getPlaybackSuppressionReason() == Player.Companion.PLAYBACK_SUPPRESSION_REASON_NONE))
         }
 
     public override fun seekToDefaultPosition() {
@@ -238,7 +239,8 @@ abstract class BasePlayer: Player {
     override val nextMediaItemIndex: Int
         get() {
             val timeline: Timeline? = getCurrentTimeline()
-            return if (timeline.isEmpty()) C.INDEX_UNSET else timeline!!.getNextWindowIndex(getCurrentMediaItemIndex(), repeatModeForNavigation, getShuffleModeEnabled())
+            return if (timeline.isEmpty()) C.INDEX_UNSET else timeline!!.getNextWindowIndex(
+                    getCurrentMediaItemIndex(), repeatModeForNavigation, getShuffleModeEnabled())
         }
 
     @get:Deprecated("Use {@link #getPreviousMediaItemIndex()} instead.")
@@ -249,7 +251,8 @@ abstract class BasePlayer: Player {
     override val previousMediaItemIndex: Int
         get() {
             val timeline: Timeline? = getCurrentTimeline()
-            return if (timeline.isEmpty()) C.INDEX_UNSET else timeline!!.getPreviousWindowIndex(getCurrentMediaItemIndex(), repeatModeForNavigation, getShuffleModeEnabled())
+            return if (timeline.isEmpty()) C.INDEX_UNSET else timeline!!.getPreviousWindowIndex(
+                    getCurrentMediaItemIndex(), repeatModeForNavigation, getShuffleModeEnabled())
         }
     override val currentMediaItem: MediaItem?
         get() {

@@ -13,63 +13,49 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2;
+package com.google.android.exoplayer2
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.util.Assertions;
-import com.google.android.exoplayer2.util.Clock;
-import com.google.android.exoplayer2.util.MediaClock;
-import com.google.android.exoplayer2.util.StandaloneMediaClock;
+import com.google.android.exoplayer2.util.Assertions
+import com.google.android.exoplayer2.util.Clock
+import com.google.android.exoplayer2.util.MediaClock
+import com.google.android.exoplayer2.util.StandaloneMediaClock
 
 /**
- * Default {@link MediaClock} which uses a renderer media clock and falls back to a {@link
- * StandaloneMediaClock} if necessary.
+ * Default [MediaClock] which uses a renderer media clock and falls back to a [StandaloneMediaClock] if necessary.
  */
-/* package */ final class DefaultMediaClock implements MediaClock {
+internal class DefaultMediaClock(
+  private val listener: PlaybackParametersListener,
+  clock: Clock,
+) : MediaClock {
 
   /** Listener interface to be notified of changes to the active playback parameters. */
-  public interface PlaybackParametersListener {
+  fun interface PlaybackParametersListener {
 
     /**
-     * Called when the active playback parameters changed. Will not be called for {@link
-     * #setPlaybackParameters(PlaybackParameters)}.
+     * Called when the active playback parameters changed. Will not be called for [setPlaybackParameters].
      *
      * @param newPlaybackParameters The newly active playback parameters.
      */
-    void onPlaybackParametersChanged(PlaybackParameters newPlaybackParameters);
+    fun onPlaybackParametersChanged(newPlaybackParameters: PlaybackParameters)
   }
 
-  private final StandaloneMediaClock standaloneClock;
-  private final PlaybackParametersListener listener;
+  private val standaloneClock: StandaloneMediaClock = StandaloneMediaClock(clock)
 
-  @Nullable private Renderer rendererClockSource;
-  @Nullable private MediaClock rendererClock;
-  private boolean isUsingStandaloneClock;
-  private boolean standaloneClockIsStarted;
-
-  /**
-   * Creates a new instance with a listener for playback parameters changes and a {@link Clock} to
-   * use for the standalone clock implementation.
-   *
-   * @param listener A {@link PlaybackParametersListener} to listen for playback parameters changes.
-   * @param clock A {@link Clock}.
-   */
-  public DefaultMediaClock(PlaybackParametersListener listener, Clock clock) {
-    this.listener = listener;
-    this.standaloneClock = new StandaloneMediaClock(clock);
-    isUsingStandaloneClock = true;
-  }
+  private var rendererClockSource: Renderer? = null
+  private var rendererClock: MediaClock? = null
+  private var isUsingStandaloneClock: Boolean = true
+  private var standaloneClockIsStarted: Boolean = false
 
   /** Starts the standalone fallback clock. */
-  public void start() {
-    standaloneClockIsStarted = true;
-    standaloneClock.start();
+  fun start() {
+    standaloneClockIsStarted = true
+    standaloneClock.start()
   }
 
   /** Stops the standalone fallback clock. */
-  public void stop() {
-    standaloneClockIsStarted = false;
-    standaloneClock.stop();
+  fun stop() {
+    standaloneClockIsStarted = false
+    standaloneClock.stop()
   }
 
   /**
@@ -77,8 +63,8 @@ import com.google.android.exoplayer2.util.StandaloneMediaClock;
    *
    * @param positionUs The position to set in microseconds.
    */
-  public void resetPosition(long positionUs) {
-    standaloneClock.resetPosition(positionUs);
+  fun resetPosition(positionUs: Long) {
+    standaloneClock.resetPosition(positionUs)
   }
 
   /**
@@ -89,16 +75,18 @@ import com.google.android.exoplayer2.util.StandaloneMediaClock;
    * @throws ExoPlaybackException If the renderer provides a media clock and another renderer media
    *     clock is already provided.
    */
-  public void onRendererEnabled(Renderer renderer) throws ExoPlaybackException {
-    @Nullable MediaClock rendererMediaClock = renderer.getMediaClock();
+  @Throws(ExoPlaybackException::class)
+  fun onRendererEnabled(renderer: Renderer) {
+    val rendererMediaClock = renderer.getMediaClock()
     if (rendererMediaClock != null && rendererMediaClock != rendererClock) {
       if (rendererClock != null) {
         throw ExoPlaybackException.createForUnexpected(
-            new IllegalStateException("Multiple renderer media clocks enabled."));
+          IllegalStateException("Multiple renderer media clocks enabled.")
+        )
       }
-      this.rendererClock = rendererMediaClock;
-      this.rendererClockSource = renderer;
-      rendererClock.setPlaybackParameters(standaloneClock.getPlaybackParameters());
+      this.rendererClock = rendererMediaClock
+      this.rendererClockSource = renderer
+      rendererClock!!.setPlaybackParameters(standaloneClock.getPlaybackParameters())
     }
   }
 
@@ -108,11 +96,11 @@ import com.google.android.exoplayer2.util.StandaloneMediaClock;
    *
    * @param renderer The renderer which has been disabled.
    */
-  public void onRendererDisabled(Renderer renderer) {
-    if (renderer == rendererClockSource) {
-      this.rendererClock = null;
-      this.rendererClockSource = null;
-      isUsingStandaloneClock = true;
+  fun onRendererDisabled(renderer: Renderer) {
+    if (renderer === rendererClockSource) {
+      this.rendererClock = null
+      this.rendererClockSource = null
+      isUsingStandaloneClock = true
     }
   }
 
@@ -121,76 +109,80 @@ import com.google.android.exoplayer2.util.StandaloneMediaClock;
    *
    * @param isReadingAhead Whether the renderers are reading ahead.
    */
-  public long syncAndGetPositionUs(boolean isReadingAhead) {
-    syncClocks(isReadingAhead);
-    return getPositionUs();
+  fun syncAndGetPositionUs(isReadingAhead: Boolean): Long {
+    syncClocks(isReadingAhead)
+    return getPositionUs()
   }
 
   // MediaClock implementation.
 
-  @Override
-  public long getPositionUs() {
-    return isUsingStandaloneClock
-        ? standaloneClock.getPositionUs()
-        : Assertions.checkNotNull(rendererClock).getPositionUs();
-  }
-
-  @Override
-  public void setPlaybackParameters(PlaybackParameters playbackParameters) {
-    if (rendererClock != null) {
-      rendererClock.setPlaybackParameters(playbackParameters);
-      playbackParameters = rendererClock.getPlaybackParameters();
+  override fun getPositionUs(): Long {
+    return if (isUsingStandaloneClock) {
+      standaloneClock.getPositionUs()
+    } else {
+      Assertions.checkNotNull(rendererClock)!!.getPositionUs()
     }
-    standaloneClock.setPlaybackParameters(playbackParameters);
   }
 
-  @Override
-  public PlaybackParameters getPlaybackParameters() {
-    return rendererClock != null
-        ? rendererClock.getPlaybackParameters()
-        : standaloneClock.getPlaybackParameters();
+  override fun setPlaybackParameters(playbackParameters: PlaybackParameters?) {
+    var parameters = playbackParameters
+    if (rendererClock != null) {
+      rendererClock!!.setPlaybackParameters(parameters)
+      parameters = rendererClock!!.getPlaybackParameters()
+    }
+    standaloneClock.setPlaybackParameters(parameters)
   }
 
-  private void syncClocks(boolean isReadingAhead) {
+  override fun getPlaybackParameters(): PlaybackParameters? {
+    return if (rendererClock != null) {
+      rendererClock!!.getPlaybackParameters()
+    } else {
+      standaloneClock.getPlaybackParameters()
+    }
+  }
+
+  private fun syncClocks(isReadingAhead: Boolean) {
     if (shouldUseStandaloneClock(isReadingAhead)) {
-      isUsingStandaloneClock = true;
+      isUsingStandaloneClock = true
       if (standaloneClockIsStarted) {
-        standaloneClock.start();
+        standaloneClock.start()
       }
-      return;
+      return
     }
     // We are either already using the renderer clock or switching from the standalone to the
     // renderer clock, so it must be non-null.
-    MediaClock rendererClock = Assertions.checkNotNull(this.rendererClock);
-    long rendererClockPositionUs = rendererClock.getPositionUs();
+    val rendererClock = Assertions.checkNotNull(this.rendererClock)!!
+    val rendererClockPositionUs = rendererClock.getPositionUs()
     if (isUsingStandaloneClock) {
       // Ensure enabling the renderer clock doesn't jump backwards in time.
       if (rendererClockPositionUs < standaloneClock.getPositionUs()) {
-        standaloneClock.stop();
-        return;
+        standaloneClock.stop()
+        return
       }
-      isUsingStandaloneClock = false;
+      isUsingStandaloneClock = false
       if (standaloneClockIsStarted) {
-        standaloneClock.start();
+        standaloneClock.start()
       }
     }
     // Continuously sync stand-alone clock to renderer clock so that it can take over if needed.
-    standaloneClock.resetPosition(rendererClockPositionUs);
-    PlaybackParameters playbackParameters = rendererClock.getPlaybackParameters();
-    if (!playbackParameters.equals(standaloneClock.getPlaybackParameters())) {
-      standaloneClock.setPlaybackParameters(playbackParameters);
-      listener.onPlaybackParametersChanged(playbackParameters);
+    standaloneClock.resetPosition(rendererClockPositionUs)
+    val playbackParameters = rendererClock.getPlaybackParameters()
+    if (playbackParameters != standaloneClock.getPlaybackParameters()) {
+      standaloneClock.setPlaybackParameters(playbackParameters)
+      if (playbackParameters != null) {
+        listener.onPlaybackParametersChanged(playbackParameters)
+      }
     }
   }
 
-  private boolean shouldUseStandaloneClock(boolean isReadingAhead) {
+  private fun shouldUseStandaloneClock(isReadingAhead: Boolean): Boolean {
     // Use the standalone clock if the clock providing renderer is not set or has ended. Also use
     // the standalone clock if the renderer is not ready and we have finished reading the stream or
     // are reading ahead to avoid getting stuck if tracks in the current period have uneven
     // durations. See: https://github.com/google/ExoPlayer/issues/1874.
-    return rendererClockSource == null
-        || rendererClockSource.isEnded()
-        || (!rendererClockSource.isReady()
-            && (isReadingAhead || rendererClockSource.hasReadStreamToEnd()));
+    val source = rendererClockSource
+    return source == null ||
+      source.isEnded() ||
+      (!source.isReady() && (isReadingAhead || source.hasReadStreamToEnd()))
   }
 }

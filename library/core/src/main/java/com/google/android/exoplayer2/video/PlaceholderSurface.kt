@@ -13,207 +13,204 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.video;
+package com.google.android.exoplayer2.video
 
-import static com.google.android.exoplayer2.util.EGLSurfaceTexture.SECURE_MODE_NONE;
-import static com.google.android.exoplayer2.util.EGLSurfaceTexture.SECURE_MODE_PROTECTED_PBUFFER;
-import static com.google.android.exoplayer2.util.EGLSurfaceTexture.SECURE_MODE_SURFACELESS_CONTEXT;
+import android.content.Context
+import android.graphics.SurfaceTexture
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Message
+import android.view.Surface
+import androidx.annotation.RequiresApi
+import com.google.android.exoplayer2.util.Assertions
+import com.google.android.exoplayer2.util.EGLSurfaceTexture
+import com.google.android.exoplayer2.util.EGLSurfaceTexture.Companion.SECURE_MODE_NONE
+import com.google.android.exoplayer2.util.EGLSurfaceTexture.Companion.SECURE_MODE_PROTECTED_PBUFFER
+import com.google.android.exoplayer2.util.EGLSurfaceTexture.Companion.SECURE_MODE_SURFACELESS_CONTEXT
+import com.google.android.exoplayer2.util.GlUtil
+import com.google.android.exoplayer2.util.Log
 
-import android.content.Context;
-import android.graphics.SurfaceTexture;
-import android.os.Handler;
-import android.os.HandlerThread;
-import android.os.Message;
-import android.view.Surface;
-import androidx.annotation.Nullable;
-import androidx.annotation.RequiresApi;
-import com.google.android.exoplayer2.util.Assertions;
-import com.google.android.exoplayer2.util.EGLSurfaceTexture;
-import com.google.android.exoplayer2.util.EGLSurfaceTexture.SecureMode;
-import com.google.android.exoplayer2.util.GlUtil;
-import com.google.android.exoplayer2.util.Log;
-import com.google.android.exoplayer2.util.Util;
-import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
-
-/** A placeholder {@link Surface}. */
+/** A placeholder [Surface]. */
 @RequiresApi(17)
-public final class PlaceholderSurface extends Surface {
+class PlaceholderSurface private constructor(
+  private val thread: PlaceholderSurfaceThread,
+  surfaceTexture: SurfaceTexture,
+  @JvmField val secure: Boolean,
+) : Surface(surfaceTexture) {
 
-  private static final String TAG = "PlaceholderSurface";
+  private var threadReleased: Boolean = false
 
-  /** Whether the surface is secure. */
-  public final boolean secure;
-
-  private static @SecureMode int secureMode;
-  private static boolean secureModeInitialized;
-
-  private final PlaceholderSurfaceThread thread;
-  private boolean threadReleased;
-
-  /**
-   * Returns whether the device supports secure placeholder surfaces.
-   *
-   * @param context Any {@link Context}.
-   * @return Whether the device supports secure placeholder surfaces.
-   */
-  public static synchronized boolean isSecureSupported(Context context) {
-    if (!secureModeInitialized) {
-      secureMode = getSecureMode(context);
-      secureModeInitialized = true;
-    }
-    return secureMode != SECURE_MODE_NONE;
-  }
-
-  /**
-   * Returns a newly created placeholder surface. The surface must be released by calling {@link
-   * #release} when it's no longer required.
-   *
-   * <p>Must only be called if {@link Util#SDK_INT} is 17 or higher.
-   *
-   * @param context Any {@link Context}.
-   * @param secure Whether a secure surface is required. Must only be requested if {@link
-   *     #isSecureSupported(Context)} returns {@code true}.
-   * @throws IllegalStateException If a secure surface is requested on a device for which {@link
-   *     #isSecureSupported(Context)} returns {@code false}.
-   */
-  public static PlaceholderSurface newInstanceV17(Context context, boolean secure) {
-    Assertions.checkState(!secure || isSecureSupported(context));
-    PlaceholderSurfaceThread thread = new PlaceholderSurfaceThread();
-    return thread.init(secure ? secureMode : SECURE_MODE_NONE);
-  }
-
-  private PlaceholderSurface(
-      PlaceholderSurfaceThread thread, SurfaceTexture surfaceTexture, boolean secure) {
-    super(surfaceTexture);
-    this.thread = thread;
-    this.secure = secure;
-  }
-
-  @Override
-  public void release() {
-    super.release();
+  override fun release() {
+    super.release()
     // The Surface may be released multiple times (explicitly and by Surface.finalize()). The
     // implementation of super.release() has its own deduplication logic. Below we need to
     // deduplicate ourselves. Synchronization is required as we don't control the thread on which
     // Surface.finalize() is called.
-    synchronized (thread) {
+    synchronized(thread) {
       if (!threadReleased) {
-        thread.release();
-        threadReleased = true;
+        thread.release()
+        threadReleased = true
       }
     }
   }
 
-  private static @SecureMode int getSecureMode(Context context) {
-    if (GlUtil.isProtectedContentExtensionSupported(context)) {
-      if (GlUtil.isSurfacelessContextExtensionSupported()) {
-        return SECURE_MODE_SURFACELESS_CONTEXT;
-      } else {
-        // If we can't use surfaceless contexts, we use a protected 1 * 1 pixel buffer surface.
-        // This may require support for EXT_protected_surface, but in practice it works on some
-        // devices that don't have that extension. See also
-        // https://github.com/google/ExoPlayer/issues/3558.
-        return SECURE_MODE_PROTECTED_PBUFFER;
-      }
-    } else {
-      return SECURE_MODE_NONE;
-    }
-  }
+  private class PlaceholderSurfaceThread : HandlerThread("ExoPlayer:PlaceholderSurface"), Handler.Callback {
 
-  private static class PlaceholderSurfaceThread extends HandlerThread implements Handler.Callback {
+    private var eglSurfaceTexture: EGLSurfaceTexture? = null
+    private var handler: Handler? = null
+    private var initError: Error? = null
+    private var initException: RuntimeException? = null
+    private var surface: PlaceholderSurface? = null
 
-    private static final int MSG_INIT = 1;
-    private static final int MSG_RELEASE = 2;
-
-    private @MonotonicNonNull EGLSurfaceTexture eglSurfaceTexture;
-    private @MonotonicNonNull Handler handler;
-    @Nullable private Error initError;
-    @Nullable private RuntimeException initException;
-    @Nullable private PlaceholderSurface surface;
-
-    public PlaceholderSurfaceThread() {
-      super("ExoPlayer:PlaceholderSurface");
-    }
-
-    public PlaceholderSurface init(@SecureMode int secureMode) {
-      start();
-      handler = new Handler(getLooper(), /* callback= */ this);
-      eglSurfaceTexture = new EGLSurfaceTexture(handler);
-      boolean wasInterrupted = false;
-      synchronized (this) {
-        handler.obtainMessage(MSG_INIT, secureMode, 0).sendToTarget();
+    fun init(secureMode: Int): PlaceholderSurface {
+      start()
+      val handler = Handler(looper, /* callback= */ this)
+      this.handler = handler
+      eglSurfaceTexture = EGLSurfaceTexture(handler)
+      var wasInterrupted = false
+      synchronized(this) {
+        handler.obtainMessage(MSG_INIT, secureMode, 0).sendToTarget()
         while (surface == null && initException == null && initError == null) {
           try {
-            wait();
-          } catch (InterruptedException e) {
-            wasInterrupted = true;
+            @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+            (this as java.lang.Object).wait()
+          } catch (e: InterruptedException) {
+            wasInterrupted = true
           }
         }
       }
       if (wasInterrupted) {
         // Restore the interrupted status.
-        Thread.currentThread().interrupt();
+        Thread.currentThread().interrupt()
       }
-      if (initException != null) {
-        throw initException;
-      } else if (initError != null) {
-        throw initError;
+      val exception = initException
+      val error = initError
+      if (exception != null) {
+        throw exception
+      } else if (error != null) {
+        throw error
       } else {
-        return Assertions.checkNotNull(surface);
+        return Assertions.checkNotNull(surface)!!
       }
     }
 
-    public void release() {
-      Assertions.checkNotNull(handler);
-      handler.sendEmptyMessage(MSG_RELEASE);
+    fun release() {
+      Assertions.checkNotNull(handler)
+      handler!!.sendEmptyMessage(MSG_RELEASE)
     }
 
-    @Override
-    public boolean handleMessage(Message msg) {
-      switch (msg.what) {
-        case MSG_INIT:
+    override fun handleMessage(msg: Message): Boolean {
+      when (msg.what) {
+        MSG_INIT -> {
           try {
-            initInternal(/* secureMode= */ msg.arg1);
-          } catch (RuntimeException e) {
-            Log.e(TAG, "Failed to initialize placeholder surface", e);
-            initException = e;
-          } catch (GlUtil.GlException e) {
-            Log.e(TAG, "Failed to initialize placeholder surface", e);
-            initException = new IllegalStateException(e);
-          } catch (Error e) {
-            Log.e(TAG, "Failed to initialize placeholder surface", e);
-            initError = e;
+            initInternal(/* secureMode= */ msg.arg1)
+          } catch (e: RuntimeException) {
+            Log.e(TAG, "Failed to initialize placeholder surface", e)
+            initException = e
+          } catch (e: GlUtil.GlException) {
+            Log.e(TAG, "Failed to initialize placeholder surface", e)
+            initException = IllegalStateException(e)
+          } catch (e: Error) {
+            Log.e(TAG, "Failed to initialize placeholder surface", e)
+            initError = e
           } finally {
-            synchronized (this) {
-              notify();
+            synchronized(this) {
+              @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+              (this as java.lang.Object).notify()
             }
           }
-          return true;
-        case MSG_RELEASE:
+          return true
+        }
+        MSG_RELEASE -> {
           try {
-            releaseInternal();
-          } catch (Throwable e) {
-            Log.e(TAG, "Failed to release placeholder surface", e);
+            releaseInternal()
+          } catch (e: Throwable) {
+            Log.e(TAG, "Failed to release placeholder surface", e)
           } finally {
-            quit();
+            quit()
           }
-          return true;
-        default:
-          return true;
+          return true
+        }
+        else -> return true
       }
     }
 
-    private void initInternal(@SecureMode int secureMode) throws GlUtil.GlException {
-      Assertions.checkNotNull(eglSurfaceTexture);
-      eglSurfaceTexture.init(secureMode);
+    @Throws(GlUtil.GlException::class)
+    private fun initInternal(secureMode: Int) {
+      Assertions.checkNotNull(eglSurfaceTexture)
+      eglSurfaceTexture!!.init(secureMode)
       this.surface =
-          new PlaceholderSurface(
-              this, eglSurfaceTexture.getSurfaceTexture(), secureMode != SECURE_MODE_NONE);
+        PlaceholderSurface(
+          this, eglSurfaceTexture!!.surfaceTexture, secureMode != SECURE_MODE_NONE
+        )
     }
 
-    private void releaseInternal() {
-      Assertions.checkNotNull(eglSurfaceTexture);
-      eglSurfaceTexture.release();
+    private fun releaseInternal() {
+      Assertions.checkNotNull(eglSurfaceTexture)
+      eglSurfaceTexture!!.release()
+    }
+
+    private companion object {
+      private const val MSG_INIT = 1
+      private const val MSG_RELEASE = 2
+    }
+  }
+
+  companion object {
+    private const val TAG = "PlaceholderSurface"
+
+    private var secureMode: Int = SECURE_MODE_NONE
+    private var secureModeInitialized: Boolean = false
+
+    /**
+     * Returns whether the device supports secure placeholder surfaces.
+     *
+     * @param context Any [Context].
+     * @return Whether the device supports secure placeholder surfaces.
+     */
+    @Synchronized
+    @JvmStatic
+    fun isSecureSupported(context: Context): Boolean {
+      if (!secureModeInitialized) {
+        secureMode = getSecureMode(context)
+        secureModeInitialized = true
+      }
+      return secureMode != SECURE_MODE_NONE
+    }
+
+    /**
+     * Returns a newly created placeholder surface. The surface must be released by calling [release]
+     * when it's no longer required.
+     *
+     * <p>Must only be called if [Util.SDK_INT] is 17 or higher.
+     *
+     * @param context Any [Context].
+     * @param secure Whether a secure surface is required. Must only be requested if
+     *     [isSecureSupported] returns `true`.
+     * @throws IllegalStateException If a secure surface is requested on a device for which
+     *     [isSecureSupported] returns `false`.
+     */
+    @JvmStatic
+    fun newInstanceV17(context: Context, secure: Boolean): PlaceholderSurface {
+      Assertions.checkState(!secure || isSecureSupported(context))
+      val thread = PlaceholderSurfaceThread()
+      return thread.init(if (secure) secureMode else SECURE_MODE_NONE)
+    }
+
+    private fun getSecureMode(context: Context): Int {
+      return if (GlUtil.isProtectedContentExtensionSupported(context)) {
+        if (GlUtil.isSurfacelessContextExtensionSupported) {
+          SECURE_MODE_SURFACELESS_CONTEXT
+        } else {
+          // If we can't use surfaceless contexts, we use a protected 1 * 1 pixel buffer surface.
+          // This may require support for EXT_protected_surface, but in practice it works on some
+          // devices that don't have that extension. See also
+          // https://github.com/google/ExoPlayer/issues/3558.
+          SECURE_MODE_PROTECTED_PBUFFER
+        }
+      } else {
+        SECURE_MODE_NONE
+      }
     }
   }
 }

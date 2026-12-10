@@ -13,14 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.video.spherical;
+package com.google.android.exoplayer2.video.spherical
 
-import android.content.Context;
-import android.graphics.PointF;
-import android.view.GestureDetector;
-import android.view.MotionEvent;
-import android.view.View;
-import androidx.annotation.BinderThread;
+import android.content.Context
+import android.graphics.PointF
+import android.view.GestureDetector
+import android.view.MotionEvent
+import android.view.View
+import androidx.annotation.BinderThread
 
 /**
  * Basic touch input system.
@@ -43,92 +43,87 @@ import androidx.annotation.BinderThread;
  * a nicer UI. An even more advanced UI would reproject the user's touch point into 3D and drag the
  * Mesh as the user moves their finger. However, that requires quaternion interpolation.
  */
-/* package */ final class TouchTracker extends GestureDetector.SimpleOnGestureListener
-    implements View.OnTouchListener, OrientationListener.Listener {
+internal class TouchTracker(
+  context: Context,
+  private val listener: Listener,
+  private val pxPerDegrees: Float,
+) : GestureDetector.SimpleOnGestureListener(), View.OnTouchListener, OrientationListener.Listener {
 
-  public interface Listener {
-    void onScrollChange(PointF scrollOffsetDegrees);
+  interface Listener {
+    fun onScrollChange(scrollOffsetDegrees: PointF)
 
-    default boolean onSingleTapUp(MotionEvent event) {
-      return false;
+    fun onSingleTapUp(event: MotionEvent): Boolean {
+      return false
     }
   }
 
-  // Touch input won't change the pitch beyond +/- 45 degrees. This reduces awkward situations
-  // where the touch-based pitch and gyro-based pitch interact badly near the poles.
-  /* package */ static final float MAX_PITCH_DEGREES = 45;
-
   // With every touch event, update the accumulated degrees offset by the new pixel amount.
-  private final PointF previousTouchPointPx = new PointF();
-  private final PointF accumulatedTouchOffsetDegrees = new PointF();
+  private val previousTouchPointPx: PointF = PointF()
+  private val accumulatedTouchOffsetDegrees: PointF = PointF()
 
-  private final Listener listener;
-  private final float pxPerDegrees;
-  private final GestureDetector gestureDetector;
+  private val gestureDetector: GestureDetector = GestureDetector(context, this)
+
   // The conversion from touch to yaw & pitch requires compensating for device roll. This is set
   // on the sensor thread and read on the UI thread.
-  private volatile float roll;
-
-  @SuppressWarnings({"nullness:assignment", "nullness:argument"})
-  public TouchTracker(Context context, Listener listener, float pxPerDegrees) {
-    this.listener = listener;
-    this.pxPerDegrees = pxPerDegrees;
-    gestureDetector = new GestureDetector(context, this);
-    roll = SphericalGLSurfaceView.UPRIGHT_ROLL;
-  }
+  @Volatile
+  private var roll: Float = SphericalGLSurfaceView.UPRIGHT_ROLL
 
   /**
    * Converts ACTION_MOVE events to pitch & yaw events while compensating for device roll.
    *
    * @return true if we handled the event
    */
-  @Override
-  public boolean onTouch(View v, MotionEvent event) {
-    return gestureDetector.onTouchEvent(event);
+  override fun onTouch(v: View, event: MotionEvent): Boolean {
+    return gestureDetector.onTouchEvent(event)
   }
 
-  @Override
-  public boolean onDown(MotionEvent e) {
+  override fun onDown(e: MotionEvent): Boolean {
     // Initialize drag gesture.
-    previousTouchPointPx.set(e.getX(), e.getY());
-    return true;
+    previousTouchPointPx.set(e.x, e.y)
+    return true
   }
 
-  // Incompatible parameter type for e1.
-  @SuppressWarnings("nullness:override.param.invalid")
-  @Override
-  public boolean onScroll(MotionEvent e1, MotionEvent e2, float distanceX, float distanceY) {
+  override fun onScroll(
+    e1: MotionEvent,
+    e2: MotionEvent,
+    distanceX: Float,
+    distanceY: Float,
+  ): Boolean {
     // Calculate the touch delta in screen space.
-    float touchX = (e2.getX() - previousTouchPointPx.x) / pxPerDegrees;
-    float touchY = (e2.getY() - previousTouchPointPx.y) / pxPerDegrees;
-    previousTouchPointPx.set(e2.getX(), e2.getY());
+    val touchX = (e2.x - previousTouchPointPx.x) / pxPerDegrees
+    val touchY = (e2.y - previousTouchPointPx.y) / pxPerDegrees
+    previousTouchPointPx.set(e2.x, e2.y)
 
-    float r = roll; // Copy volatile state.
-    float cr = (float) Math.cos(r);
-    float sr = (float) Math.sin(r);
+    val r = roll // Copy volatile state.
+    val cr = Math.cos(r.toDouble()).toFloat()
+    val sr = Math.sin(r.toDouble()).toFloat()
     // To convert from screen space to the 3D space, we need to adjust the drag vector based
     // on the roll of the phone. This is standard rotationMatrix(roll) * vector math but has
     // an inverted y-axis due to the screen-space coordinates vs GL coordinates.
     // Handle yaw.
-    accumulatedTouchOffsetDegrees.x -= cr * touchX - sr * touchY;
+    accumulatedTouchOffsetDegrees.x -= cr * touchX - sr * touchY
     // Handle pitch and limit it to 45 degrees.
-    accumulatedTouchOffsetDegrees.y += sr * touchX + cr * touchY;
+    accumulatedTouchOffsetDegrees.y += sr * touchX + cr * touchY
     accumulatedTouchOffsetDegrees.y =
-        Math.max(-MAX_PITCH_DEGREES, Math.min(MAX_PITCH_DEGREES, accumulatedTouchOffsetDegrees.y));
+      Math.max(-MAX_PITCH_DEGREES, Math.min(MAX_PITCH_DEGREES, accumulatedTouchOffsetDegrees.y))
 
-    listener.onScrollChange(accumulatedTouchOffsetDegrees);
-    return true;
+    listener.onScrollChange(accumulatedTouchOffsetDegrees)
+    return true
   }
 
-  @Override
-  public boolean onSingleTapUp(MotionEvent e) {
-    return listener.onSingleTapUp(e);
+  override fun onSingleTapUp(e: MotionEvent): Boolean {
+    return listener.onSingleTapUp(e)
   }
 
-  @Override
   @BinderThread
-  public void onOrientationChange(float[] deviceOrientationMatrix, float roll) {
+  override fun onOrientationChange(deviceOrientationMatrix: FloatArray, deviceRoll: Float) {
     // We compensate for roll by rotating in the opposite direction.
-    this.roll = -roll;
+    this.roll = -deviceRoll
+  }
+
+  companion object {
+    // Touch input won't change the pitch beyond +/- 45 degrees. This reduces awkward situations
+    // where the touch-based pitch and gyro-based pitch interact badly near the poles.
+    const val MAX_PITCH_DEGREES: Float = 45f
   }
 }

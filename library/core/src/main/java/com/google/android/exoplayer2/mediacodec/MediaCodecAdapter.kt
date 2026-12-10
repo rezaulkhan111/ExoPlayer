@@ -41,47 +41,51 @@ interface MediaCodecAdapter {
     /** Configuration parameters for a [MediaCodecAdapter].  */
     class Configuration {
 
-        /**
-         * Creates a configuration for audio decoding.
-         *
-         * @param codecInfo See [.codecInfo].
-         * @param mediaFormat See [.mediaFormat].
-         * @param format See [.format].
-         * @param crypto See [.crypto].
-         * @return The created instance.
-         */
-        fun createForAudioDecoding(
-            codecInfo: MediaCodecInfo?,
-            mediaFormat: MediaFormat?,
-            format: Format?,
-            crypto: MediaCrypto?
-        ): Configuration? {
-            return Configuration(
-                codecInfo!!, mediaFormat!!, format!!,  /* surface= */null, crypto,  /* flags= */0
-            )
-        }
+        companion object {
+            /**
+             * Creates a configuration for audio decoding.
+             *
+             * @param codecInfo See [.codecInfo].
+             * @param mediaFormat See [.mediaFormat].
+             * @param format See [.format].
+             * @param crypto See [.crypto].
+             * @return The created instance.
+             */
+            @JvmStatic
+            fun createForAudioDecoding(
+                codecInfo: MediaCodecInfo?,
+                mediaFormat: MediaFormat?,
+                format: Format?,
+                crypto: MediaCrypto?
+            ): Configuration {
+                return Configuration(
+                    codecInfo!!, mediaFormat!!, format!!,  /* surface= */null, crypto,  /* flags= */0
+                )
+            }
 
-        /**
-         * Creates a configuration for video decoding.
-         *
-         * @param codecInfo See [.codecInfo].
-         * @param mediaFormat See [.mediaFormat].
-         * @param format See [.format].
-         * @param surface See [.surface].
-         * @param crypto See [.crypto].
-         * @return The created instance.
-         */
-        fun createForVideoDecoding(
-            codecInfo: MediaCodecInfo?,
-            mediaFormat: MediaFormat?,
-            format: Format?,
-            surface: Surface?,
-            crypto: MediaCrypto?
-        ): Configuration {
-            return Configuration(
-                codecInfo!!,
-                mediaFormat!!, format!!, surface, crypto,  /* flags= */0
-            )
+            /**
+             * Creates a configuration for video decoding.
+             *
+             * @param codecInfo See [.codecInfo].
+             * @param mediaFormat See [.mediaFormat].
+             * @param format See [.format].
+             * @param surface See [.surface].
+             * @param crypto See [.crypto].
+             * @return The created instance.
+             */
+            @JvmStatic
+            fun createForVideoDecoding(
+                codecInfo: MediaCodecInfo?,
+                mediaFormat: MediaFormat?,
+                format: Format?,
+                surface: Surface?,
+                crypto: MediaCrypto?
+            ): Configuration {
+                return Configuration(
+                    codecInfo!!,
+                    mediaFormat!!, format!!, surface, crypto,  /* flags= */0
+                )
+            }
         }
 
         /** Information about the [MediaCodec] being configured.  */

@@ -13,319 +13,256 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.video;
+package com.google.android.exoplayer2.video
 
-import static com.google.android.exoplayer2.decoder.DecoderReuseEvaluation.DISCARD_REASON_DRM_SESSION_CHANGED;
-import static com.google.android.exoplayer2.decoder.DecoderReuseEvaluation.DISCARD_REASON_REUSE_NOT_IMPLEMENTED;
-import static com.google.android.exoplayer2.decoder.DecoderReuseEvaluation.REUSE_RESULT_NO;
-import static com.google.android.exoplayer2.source.SampleStream.FLAG_REQUIRE_FORMAT;
-import static java.lang.Math.max;
-import static java.lang.annotation.ElementType.TYPE_USE;
-
-import android.os.Handler;
-import android.os.SystemClock;
-import android.view.Surface;
-import androidx.annotation.CallSuper;
-import androidx.annotation.IntDef;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.BaseRenderer;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.C.VideoOutputMode;
-import com.google.android.exoplayer2.ExoPlaybackException;
-import com.google.android.exoplayer2.ExoPlayer;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.FormatHolder;
-import com.google.android.exoplayer2.PlaybackException;
-import com.google.android.exoplayer2.PlayerMessage;
-import com.google.android.exoplayer2.decoder.CryptoConfig;
-import com.google.android.exoplayer2.decoder.Decoder;
-import com.google.android.exoplayer2.decoder.DecoderCounters;
-import com.google.android.exoplayer2.decoder.DecoderException;
-import com.google.android.exoplayer2.decoder.DecoderInputBuffer;
-import com.google.android.exoplayer2.decoder.DecoderReuseEvaluation;
-import com.google.android.exoplayer2.decoder.VideoDecoderOutputBuffer;
-import com.google.android.exoplayer2.drm.DrmSession;
-import com.google.android.exoplayer2.drm.DrmSession.DrmSessionException;
-import com.google.android.exoplayer2.source.SampleStream.ReadDataResult;
-import com.google.android.exoplayer2.util.Assertions;
-import com.google.android.exoplayer2.util.Log;
-import com.google.android.exoplayer2.util.TimedValueQueue;
-import com.google.android.exoplayer2.util.TraceUtil;
-import com.google.android.exoplayer2.util.Util;
-import com.google.android.exoplayer2.video.VideoRendererEventListener.EventDispatcher;
-import java.lang.annotation.Documented;
-import java.lang.annotation.Retention;
-import java.lang.annotation.RetentionPolicy;
-import java.lang.annotation.Target;
+import android.os.Handler
+import android.os.SystemClock
+import android.view.Surface
+import androidx.annotation.CallSuper
+import com.google.android.exoplayer2.BaseRenderer
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.ExoPlaybackException
+import com.google.android.exoplayer2.Format
+import com.google.android.exoplayer2.FormatHolder
+import com.google.android.exoplayer2.PlaybackException
+import com.google.android.exoplayer2.Renderer
+import com.google.android.exoplayer2.decoder.CryptoConfig
+import com.google.android.exoplayer2.decoder.Decoder
+import com.google.android.exoplayer2.decoder.DecoderCounters
+import com.google.android.exoplayer2.decoder.DecoderException
+import com.google.android.exoplayer2.decoder.DecoderInputBuffer
+import com.google.android.exoplayer2.decoder.DecoderReuseEvaluation
+import com.google.android.exoplayer2.decoder.DecoderReuseEvaluation.Companion.DISCARD_REASON_DRM_SESSION_CHANGED
+import com.google.android.exoplayer2.decoder.DecoderReuseEvaluation.Companion.DISCARD_REASON_REUSE_NOT_IMPLEMENTED
+import com.google.android.exoplayer2.decoder.DecoderReuseEvaluation.Companion.REUSE_RESULT_NO
+import com.google.android.exoplayer2.decoder.VideoDecoderOutputBuffer
+import com.google.android.exoplayer2.drm.DrmSession
+import com.google.android.exoplayer2.source.SampleStream
+import com.google.android.exoplayer2.util.Assertions
+import com.google.android.exoplayer2.util.Log
+import com.google.android.exoplayer2.util.TimedValueQueue
+import com.google.android.exoplayer2.util.TraceUtil
+import com.google.android.exoplayer2.util.Util
+import com.google.android.exoplayer2.video.VideoRendererEventListener.EventDispatcher
+import kotlin.math.max
 
 /**
- * Decodes and renders video using a {@link Decoder}.
+ * Decodes and renders video using a [Decoder].
  *
- * <p>This renderer accepts the following messages sent via {@link
- * ExoPlayer#createMessage(PlayerMessage.Target)} on the playback thread:
+ * <p>This renderer accepts the following messages sent via [ ] on the playback thread:
  *
  * <ul>
- *   <li>Message with type {@link #MSG_SET_VIDEO_OUTPUT} to set the output surface. The message
- *       payload should be the target {@link Surface} or {@link VideoDecoderOutputBufferRenderer},
- *       or null. Other non-null payloads have the effect of clearing the output.
- *   <li>Message with type {@link #MSG_SET_VIDEO_FRAME_METADATA_LISTENER} to set a listener for
- *       metadata associated with frames being rendered. The message payload should be the {@link
- *       VideoFrameMetadataListener}, or null.
+ *   <li>Message with type [Renderer.MSG_SET_VIDEO_OUTPUT] to set the output surface. The message
+ *       payload should be the target [Surface] or [VideoDecoderOutputBufferRenderer], or null.
+ *       Other non-null payloads have the effect of clearing the output.
+ *   <li>Message with type [Renderer.MSG_SET_VIDEO_FRAME_METADATA_LISTENER] to set a listener for
+ *       metadata associated with frames being rendered. The message payload should be the [ ] or null.
  * </ul>
  */
-public abstract class DecoderVideoRenderer extends BaseRenderer {
+abstract class DecoderVideoRenderer protected constructor(
+  private val allowedJoiningTimeMs: Long,
+  eventHandler: Handler?,
+  eventListener: VideoRendererEventListener?,
+  private val maxDroppedFramesToNotify: Int,
+) : BaseRenderer(C.TRACK_TYPE_VIDEO) {
 
-  private static final String TAG = "DecoderVideoRenderer";
+  private val eventDispatcher: EventDispatcher = EventDispatcher(eventHandler, eventListener)
+  private val formatQueue: TimedValueQueue<Format> = TimedValueQueue()
+  private val flagsOnlyBuffer: DecoderInputBuffer = DecoderInputBuffer.newNoDataInstance()
 
-  /** Decoder reinitialization states. */
-  @Documented
-  @Retention(RetentionPolicy.SOURCE)
-  @Target(TYPE_USE)
-  @IntDef({
-    REINITIALIZATION_STATE_NONE,
-    REINITIALIZATION_STATE_SIGNAL_END_OF_STREAM,
-    REINITIALIZATION_STATE_WAIT_END_OF_STREAM
-  })
-  private @interface ReinitializationState {}
-  /** The decoder does not need to be re-initialized. */
-  private static final int REINITIALIZATION_STATE_NONE = 0;
-  /**
-   * The input format has changed in a way that requires the decoder to be re-initialized, but we
-   * haven't yet signaled an end of stream to the existing decoder. We need to do so in order to
-   * ensure that it outputs any remaining buffers before we release it.
-   */
-  private static final int REINITIALIZATION_STATE_SIGNAL_END_OF_STREAM = 1;
-  /**
-   * The input format has changed in a way that requires the decoder to be re-initialized, and we've
-   * signaled an end of stream to the existing decoder. We're waiting for the decoder to output an
-   * end of stream signal to indicate that it has output any remaining buffers before we release it.
-   */
-  private static final int REINITIALIZATION_STATE_WAIT_END_OF_STREAM = 2;
+  private var inputFormat: Format? = null
+  private var outputFormat: Format? = null
 
-  private final long allowedJoiningTimeMs;
-  private final int maxDroppedFramesToNotify;
-  private final EventDispatcher eventDispatcher;
-  private final TimedValueQueue<Format> formatQueue;
-  private final DecoderInputBuffer flagsOnlyBuffer;
+  private var decoder:
+    Decoder<
+      DecoderInputBuffer,
+      out VideoDecoderOutputBuffer,
+      out DecoderException,
+    >? = null
 
-  private Format inputFormat;
-  private Format outputFormat;
+  private var inputBuffer: DecoderInputBuffer? = null
+  private var outputBuffer: VideoDecoderOutputBuffer? = null
+  private var outputMode: Int = C.VIDEO_OUTPUT_MODE_NONE
+  private var output: Any? = null
+  private var outputSurface: Surface? = null
+  private var outputBufferRenderer: VideoDecoderOutputBufferRenderer? = null
+  private var frameMetadataListener: VideoFrameMetadataListener? = null
 
-  @Nullable
-  private Decoder<
-          DecoderInputBuffer, ? extends VideoDecoderOutputBuffer, ? extends DecoderException>
-      decoder;
+  private var decoderDrmSession: DrmSession? = null
+  private var sourceDrmSession: DrmSession? = null
 
-  private DecoderInputBuffer inputBuffer;
-  private VideoDecoderOutputBuffer outputBuffer;
-  private @VideoOutputMode int outputMode;
-  @Nullable private Object output;
-  @Nullable private Surface outputSurface;
-  @Nullable private VideoDecoderOutputBufferRenderer outputBufferRenderer;
-  @Nullable private VideoFrameMetadataListener frameMetadataListener;
+  private var decoderReinitializationState: Int = REINITIALIZATION_STATE_NONE
+  private var decoderReceivedBuffers: Boolean = false
 
-  @Nullable private DrmSession decoderDrmSession;
-  @Nullable private DrmSession sourceDrmSession;
+  private var renderedFirstFrameAfterReset: Boolean = false
+  private var mayRenderFirstFrameAfterEnableIfNotStarted: Boolean = false
+  private var renderedFirstFrameAfterEnable: Boolean = false
+  private var initialPositionUs: Long = 0
+  private var joiningDeadlineMs: Long = C.TIME_UNSET
+  private var waitingForFirstSampleInFormat: Boolean = false
 
-  private @ReinitializationState int decoderReinitializationState;
-  private boolean decoderReceivedBuffers;
+  private var inputStreamEnded: Boolean = false
+  private var outputStreamEnded: Boolean = false
+  private var reportedVideoSize: VideoSize? = null
 
-  private boolean renderedFirstFrameAfterReset;
-  private boolean mayRenderFirstFrameAfterEnableIfNotStarted;
-  private boolean renderedFirstFrameAfterEnable;
-  private long initialPositionUs;
-  private long joiningDeadlineMs;
-  private boolean waitingForFirstSampleInFormat;
-
-  private boolean inputStreamEnded;
-  private boolean outputStreamEnded;
-  @Nullable private VideoSize reportedVideoSize;
-
-  private long droppedFrameAccumulationStartTimeMs;
-  private int droppedFrames;
-  private int consecutiveDroppedFrameCount;
-  private int buffersInCodecCount;
-  private long lastRenderTimeUs;
-  private long outputStreamOffsetUs;
+  private var droppedFrameAccumulationStartTimeMs: Long = 0
+  private var droppedFrames: Int = 0
+  private var consecutiveDroppedFrameCount: Int = 0
+  private var buffersInCodecCount: Int = 0
+  private var lastRenderTimeUs: Long = 0
+  private var outputStreamOffsetUs: Long = 0
 
   /** Decoder event counters used for debugging purposes. */
-  protected DecoderCounters decoderCounters;
-
-  /**
-   * @param allowedJoiningTimeMs The maximum duration in milliseconds for which this video renderer
-   *     can attempt to seamlessly join an ongoing playback.
-   * @param eventHandler A handler to use when delivering events to {@code eventListener}. May be
-   *     null if delivery of events is not required.
-   * @param eventListener A listener of events. May be null if delivery of events is not required.
-   * @param maxDroppedFramesToNotify The maximum number of frames that can be dropped between
-   *     invocations of {@link VideoRendererEventListener#onDroppedFrames(int, long)}.
-   */
-  protected DecoderVideoRenderer(
-      long allowedJoiningTimeMs,
-      @Nullable Handler eventHandler,
-      @Nullable VideoRendererEventListener eventListener,
-      int maxDroppedFramesToNotify) {
-    super(C.TRACK_TYPE_VIDEO);
-    this.allowedJoiningTimeMs = allowedJoiningTimeMs;
-    this.maxDroppedFramesToNotify = maxDroppedFramesToNotify;
-    joiningDeadlineMs = C.TIME_UNSET;
-    clearReportedVideoSize();
-    formatQueue = new TimedValueQueue<>();
-    flagsOnlyBuffer = DecoderInputBuffer.newNoDataInstance();
-    eventDispatcher = new EventDispatcher(eventHandler, eventListener);
-    decoderReinitializationState = REINITIALIZATION_STATE_NONE;
-    outputMode = C.VIDEO_OUTPUT_MODE_NONE;
-  }
+  protected var decoderCounters: DecoderCounters? = null
 
   // BaseRenderer implementation.
 
-  @Override
-  public void render(long positionUs, long elapsedRealtimeUs) throws ExoPlaybackException {
+  @Throws(ExoPlaybackException::class)
+  override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
     if (outputStreamEnded) {
-      return;
+      return
     }
 
     if (inputFormat == null) {
       // We don't have a format yet, so try and read one.
-      FormatHolder formatHolder = getFormatHolder();
-      flagsOnlyBuffer.clear();
-      @ReadDataResult int result = readSource(formatHolder, flagsOnlyBuffer, FLAG_REQUIRE_FORMAT);
+      val formatHolder = getFormatHolder()
+      flagsOnlyBuffer.clear()
+      val result = readSource(formatHolder, flagsOnlyBuffer, SampleStream.FLAG_REQUIRE_FORMAT)
       if (result == C.RESULT_FORMAT_READ) {
-        onInputFormatChanged(formatHolder);
+        onInputFormatChanged(formatHolder)
       } else if (result == C.RESULT_BUFFER_READ) {
         // End of stream read having not read a format.
-        Assertions.checkState(flagsOnlyBuffer.isEndOfStream());
-        inputStreamEnded = true;
-        outputStreamEnded = true;
-        return;
+        Assertions.checkState(flagsOnlyBuffer.isEndOfStream)
+        inputStreamEnded = true
+        outputStreamEnded = true
+        return
       } else {
         // We still don't have a format and can't make progress without one.
-        return;
+        return
       }
     }
 
     // If we don't have a decoder yet, we need to instantiate one.
-    maybeInitDecoder();
+    maybeInitDecoder()
 
-    if (decoder != null) {
+    val currentDecoder = decoder
+    if (currentDecoder != null) {
       try {
         // Rendering loop.
-        TraceUtil.beginSection("drainAndFeed");
-        while (drainOutputBuffer(positionUs, elapsedRealtimeUs)) {}
-        while (feedInputBuffer()) {}
-        TraceUtil.endSection();
-      } catch (DecoderException e) {
-        Log.e(TAG, "Video codec error", e);
-        eventDispatcher.videoCodecError(e);
-        throw createRendererException(e, inputFormat, PlaybackException.ERROR_CODE_DECODING_FAILED);
+        TraceUtil.beginSection("drainAndFeed")
+        while (drainOutputBuffer(positionUs, elapsedRealtimeUs)) {
+          // Do nothing.
+        }
+        while (feedInputBuffer()) {
+          // Do nothing.
+        }
+        TraceUtil.endSection()
+      } catch (e: DecoderException) {
+        Log.e(TAG, "Video codec error", e)
+        eventDispatcher.videoCodecError(e)
+        throw createRendererException(e, inputFormat, PlaybackException.ERROR_CODE_DECODING_FAILED)
       }
-      decoderCounters.ensureUpdated();
+      decoderCounters?.ensureUpdated()
     }
   }
 
-  @Override
-  public boolean isEnded() {
-    return outputStreamEnded;
+  override fun isEnded(): Boolean {
+    return outputStreamEnded
   }
 
-  @Override
-  public boolean isReady() {
-    if (inputFormat != null
-        && (isSourceReady() || outputBuffer != null)
-        && (renderedFirstFrameAfterReset || !hasOutput())) {
+  override fun isReady(): Boolean {
+    if (inputFormat != null &&
+      (isSourceReady() || outputBuffer != null) &&
+      (renderedFirstFrameAfterReset || !hasOutput())
+    ) {
       // Ready. If we were joining then we've now joined, so clear the joining deadline.
-      joiningDeadlineMs = C.TIME_UNSET;
-      return true;
+      joiningDeadlineMs = C.TIME_UNSET
+      return true
     } else if (joiningDeadlineMs == C.TIME_UNSET) {
       // Not joining.
-      return false;
+      return false
     } else if (SystemClock.elapsedRealtime() < joiningDeadlineMs) {
       // Joining and still within the joining deadline.
-      return true;
+      return true
     } else {
       // The joining deadline has been exceeded. Give up and clear the deadline.
-      joiningDeadlineMs = C.TIME_UNSET;
-      return false;
+      joiningDeadlineMs = C.TIME_UNSET
+      return false
     }
   }
 
   // PlayerMessage.Target implementation.
 
-  @Override
-  public void handleMessage(@MessageType int messageType, @Nullable Object message)
-      throws ExoPlaybackException {
-    if (messageType == MSG_SET_VIDEO_OUTPUT) {
-      setOutput(message);
-    } else if (messageType == MSG_SET_VIDEO_FRAME_METADATA_LISTENER) {
-      frameMetadataListener = (VideoFrameMetadataListener) message;
+  @Throws(ExoPlaybackException::class)
+  override fun handleMessage(messageType: Int, message: Any?) {
+    if (messageType == Renderer.MSG_SET_VIDEO_OUTPUT) {
+      setOutput(message)
+    } else if (messageType == Renderer.MSG_SET_VIDEO_FRAME_METADATA_LISTENER) {
+      frameMetadataListener = message as VideoFrameMetadataListener?
     } else {
-      super.handleMessage(messageType, message);
+      super.handleMessage(messageType, message)
     }
   }
 
   // Protected methods.
 
-  @Override
-  protected void onEnabled(boolean joining, boolean mayRenderStartOfStream)
-      throws ExoPlaybackException {
-    decoderCounters = new DecoderCounters();
-    eventDispatcher.enabled(decoderCounters);
-    mayRenderFirstFrameAfterEnableIfNotStarted = mayRenderStartOfStream;
-    renderedFirstFrameAfterEnable = false;
+  @Throws(ExoPlaybackException::class)
+  override fun onEnabled(joining: Boolean, mayRenderStartOfStream: Boolean) {
+    val counters = DecoderCounters()
+    decoderCounters = counters
+    eventDispatcher.enabled(counters)
+    mayRenderFirstFrameAfterEnableIfNotStarted = mayRenderStartOfStream
+    renderedFirstFrameAfterEnable = false
   }
 
-  @Override
-  protected void onPositionReset(long positionUs, boolean joining) throws ExoPlaybackException {
-    inputStreamEnded = false;
-    outputStreamEnded = false;
-    clearRenderedFirstFrame();
-    initialPositionUs = C.TIME_UNSET;
-    consecutiveDroppedFrameCount = 0;
+  @Throws(ExoPlaybackException::class)
+  override fun onPositionReset(positionUs: Long, joining: Boolean) {
+    inputStreamEnded = false
+    outputStreamEnded = false
+    clearRenderedFirstFrame()
+    initialPositionUs = C.TIME_UNSET
+    consecutiveDroppedFrameCount = 0
     if (decoder != null) {
-      flushDecoder();
+      flushDecoder()
     }
     if (joining) {
-      setJoiningDeadlineMs();
+      setJoiningDeadlineMs()
     } else {
-      joiningDeadlineMs = C.TIME_UNSET;
+      joiningDeadlineMs = C.TIME_UNSET
     }
-    formatQueue.clear();
+    formatQueue.clear()
   }
 
-  @Override
-  protected void onStarted() {
-    droppedFrames = 0;
-    droppedFrameAccumulationStartTimeMs = SystemClock.elapsedRealtime();
-    lastRenderTimeUs = SystemClock.elapsedRealtime() * 1000;
+  override fun onStarted() {
+    droppedFrames = 0
+    droppedFrameAccumulationStartTimeMs = SystemClock.elapsedRealtime()
+    lastRenderTimeUs = SystemClock.elapsedRealtime() * 1000
   }
 
-  @Override
-  protected void onStopped() {
-    joiningDeadlineMs = C.TIME_UNSET;
-    maybeNotifyDroppedFrames();
+  override fun onStopped() {
+    joiningDeadlineMs = C.TIME_UNSET
+    maybeNotifyDroppedFrames()
   }
 
-  @Override
-  protected void onDisabled() {
-    inputFormat = null;
-    clearReportedVideoSize();
-    clearRenderedFirstFrame();
+  override fun onDisabled() {
+    inputFormat = null
+    clearReportedVideoSize()
+    clearRenderedFirstFrame()
     try {
-      setSourceDrmSession(null);
-      releaseDecoder();
+      setSourceDrmSession(null)
+      releaseDecoder()
     } finally {
-      eventDispatcher.disabled(decoderCounters);
+      eventDispatcher.disabled(decoderCounters!!)
     }
   }
 
-  @Override
-  protected void onStreamChanged(Format[] formats, long startPositionUs, long offsetUs)
-      throws ExoPlaybackException {
+  @Throws(ExoPlaybackException::class)
+  override fun onStreamChanged(formats: Array<Format>, startPositionUs: Long, offsetUs: Long) {
     // TODO: This shouldn't just update the output stream offset as long as there are still buffers
     // of the previous stream in the decoder. It should also make sure to render the first frame of
     // the next stream if the playback position reached the new stream.
-    outputStreamOffsetUs = offsetUs;
-    super.onStreamChanged(formats, startPositionUs, offsetUs);
+    outputStreamOffsetUs = offsetUs
+    super.onStreamChanged(formats, startPositionUs, offsetUs)
   }
 
   /**
@@ -334,83 +271,87 @@ public abstract class DecoderVideoRenderer extends BaseRenderer {
    * @throws ExoPlaybackException If an error occurs reinitializing a decoder.
    */
   @CallSuper
-  protected void flushDecoder() throws ExoPlaybackException {
-    buffersInCodecCount = 0;
+  @Throws(ExoPlaybackException::class)
+  protected open fun flushDecoder() {
+    buffersInCodecCount = 0
     if (decoderReinitializationState != REINITIALIZATION_STATE_NONE) {
-      releaseDecoder();
-      maybeInitDecoder();
+      releaseDecoder()
+      maybeInitDecoder()
     } else {
-      inputBuffer = null;
-      if (outputBuffer != null) {
-        outputBuffer.release();
-        outputBuffer = null;
+      inputBuffer = null
+      val currentOutputBuffer = outputBuffer
+      if (currentOutputBuffer != null) {
+        currentOutputBuffer.release()
+        outputBuffer = null
       }
-      decoder.flush();
-      decoderReceivedBuffers = false;
+      decoder!!.flush()
+      decoderReceivedBuffers = false
     }
   }
 
   /** Releases the decoder. */
   @CallSuper
-  protected void releaseDecoder() {
-    inputBuffer = null;
-    outputBuffer = null;
-    decoderReinitializationState = REINITIALIZATION_STATE_NONE;
-    decoderReceivedBuffers = false;
-    buffersInCodecCount = 0;
-    if (decoder != null) {
-      decoderCounters.decoderReleaseCount++;
-      decoder.release();
-      eventDispatcher.decoderReleased(decoder.getName());
-      decoder = null;
+  protected open fun releaseDecoder() {
+    inputBuffer = null
+    outputBuffer = null
+    decoderReinitializationState = REINITIALIZATION_STATE_NONE
+    decoderReceivedBuffers = false
+    buffersInCodecCount = 0
+    val currentDecoder = decoder
+    if (currentDecoder != null) {
+      decoderCounters?.let { it.decoderReleaseCount++ }
+      currentDecoder.release()
+      eventDispatcher.decoderReleased(currentDecoder.getName()!!)
+      decoder = null
     }
-    setDecoderDrmSession(null);
+    setDecoderDrmSession(null)
   }
 
   /**
    * Called when a new format is read from the upstream source.
    *
-   * @param formatHolder A {@link FormatHolder} that holds the new {@link Format}.
+   * @param formatHolder A [FormatHolder] that holds the new [Format].
    * @throws ExoPlaybackException If an error occurs (re-)initializing the decoder.
    */
   @CallSuper
-  protected void onInputFormatChanged(FormatHolder formatHolder) throws ExoPlaybackException {
-    waitingForFirstSampleInFormat = true;
-    Format newFormat = Assertions.checkNotNull(formatHolder.format);
-    setSourceDrmSession(formatHolder.drmSession);
-    Format oldFormat = inputFormat;
-    inputFormat = newFormat;
+  @Throws(ExoPlaybackException::class)
+  protected open fun onInputFormatChanged(formatHolder: FormatHolder) {
+    waitingForFirstSampleInFormat = true
+    val newFormat = Assertions.checkNotNull(formatHolder.format)!!
+    setSourceDrmSession(formatHolder.drmSession)
+    val oldFormat = inputFormat
+    inputFormat = newFormat
 
-    if (decoder == null) {
-      maybeInitDecoder();
-      eventDispatcher.inputFormatChanged(inputFormat, /* decoderReuseEvaluation= */ null);
-      return;
+    val currentDecoder = decoder
+    if (currentDecoder == null) {
+      maybeInitDecoder()
+      eventDispatcher.inputFormatChanged(inputFormat!!, /* decoderReuseEvaluation= */ null)
+      return
     }
 
-    DecoderReuseEvaluation evaluation;
-    if (sourceDrmSession != decoderDrmSession) {
-      evaluation =
-          new DecoderReuseEvaluation(
-              decoder.getName(),
-              oldFormat,
-              newFormat,
-              REUSE_RESULT_NO,
-              DISCARD_REASON_DRM_SESSION_CHANGED);
+    val evaluation: DecoderReuseEvaluation = if (sourceDrmSession != decoderDrmSession) {
+      DecoderReuseEvaluation(
+        currentDecoder.getName()!!,
+        oldFormat!!,
+        newFormat,
+        REUSE_RESULT_NO,
+        DISCARD_REASON_DRM_SESSION_CHANGED,
+      )
     } else {
-      evaluation = canReuseDecoder(decoder.getName(), oldFormat, newFormat);
+      canReuseDecoder(currentDecoder.getName()!!, oldFormat!!, newFormat)
     }
 
     if (evaluation.result == REUSE_RESULT_NO) {
       if (decoderReceivedBuffers) {
         // Signal end of stream and wait for any final output buffers before re-initialization.
-        decoderReinitializationState = REINITIALIZATION_STATE_SIGNAL_END_OF_STREAM;
+        decoderReinitializationState = REINITIALIZATION_STATE_SIGNAL_END_OF_STREAM
       } else {
         // There aren't any final output buffers, so release the decoder immediately.
-        releaseDecoder();
-        maybeInitDecoder();
+        releaseDecoder()
+        maybeInitDecoder()
       }
     }
-    eventDispatcher.inputFormatChanged(inputFormat, evaluation);
+    eventDispatcher.inputFormatChanged(inputFormat!!, evaluation)
   }
 
   /**
@@ -420,7 +361,7 @@ public abstract class DecoderVideoRenderer extends BaseRenderer {
    *
    * @param buffer The buffer that will be queued.
    */
-  protected void onQueueInputBuffer(DecoderInputBuffer buffer) {
+  protected open fun onQueueInputBuffer(buffer: DecoderInputBuffer) {
     // Do nothing.
   }
 
@@ -430,8 +371,8 @@ public abstract class DecoderVideoRenderer extends BaseRenderer {
    * @param presentationTimeUs The timestamp associated with the output buffer.
    */
   @CallSuper
-  protected void onProcessedOutputBuffer(long presentationTimeUs) {
-    buffersInCodecCount--;
+  protected open fun onProcessedOutputBuffer(presentationTimeUs: Long) {
+    buffersInCodecCount--
   }
 
   /**
@@ -439,11 +380,11 @@ public abstract class DecoderVideoRenderer extends BaseRenderer {
    *
    * @param earlyUs The time until the buffer should be presented in microseconds. A negative value
    *     indicates that the buffer is late.
-   * @param elapsedRealtimeUs {@link android.os.SystemClock#elapsedRealtime()} in microseconds,
+   * @param elapsedRealtimeUs [android.os.SystemClock.elapsedRealtime] in microseconds,
    *     measured at the start of the current iteration of the rendering loop.
    */
-  protected boolean shouldDropOutputBuffer(long earlyUs, long elapsedRealtimeUs) {
-    return isBufferLate(earlyUs);
+  protected open fun shouldDropOutputBuffer(earlyUs: Long, elapsedRealtimeUs: Long): Boolean {
+    return isBufferLate(earlyUs)
   }
 
   /**
@@ -452,11 +393,11 @@ public abstract class DecoderVideoRenderer extends BaseRenderer {
    *
    * @param earlyUs The time until the current buffer should be presented in microseconds. A
    *     negative value indicates that the buffer is late.
-   * @param elapsedRealtimeUs {@link android.os.SystemClock#elapsedRealtime()} in microseconds,
+   * @param elapsedRealtimeUs [android.os.SystemClock.elapsedRealtime] in microseconds,
    *     measured at the start of the current iteration of the rendering loop.
    */
-  protected boolean shouldDropBuffersToKeyframe(long earlyUs, long elapsedRealtimeUs) {
-    return isBufferVeryLate(earlyUs);
+  protected open fun shouldDropBuffersToKeyframe(earlyUs: Long, elapsedRealtimeUs: Long): Boolean {
+    return isBufferVeryLate(earlyUs)
   }
 
   /**
@@ -468,8 +409,8 @@ public abstract class DecoderVideoRenderer extends BaseRenderer {
    *     microseconds.
    * @return Returns whether to force rendering an output buffer.
    */
-  protected boolean shouldForceRenderOutputBuffer(long earlyUs, long elapsedSinceLastRenderUs) {
-    return isBufferLate(earlyUs) && elapsedSinceLastRenderUs > 100000;
+  protected open fun shouldForceRenderOutputBuffer(earlyUs: Long, elapsedSinceLastRenderUs: Long): Boolean {
+    return isBufferLate(earlyUs) && elapsedSinceLastRenderUs > 100000
   }
 
   /**
@@ -477,9 +418,9 @@ public abstract class DecoderVideoRenderer extends BaseRenderer {
    *
    * @param outputBuffer The output buffer to skip.
    */
-  protected void skipOutputBuffer(VideoDecoderOutputBuffer outputBuffer) {
-    decoderCounters.skippedOutputBufferCount++;
-    outputBuffer.release();
+  protected open fun skipOutputBuffer(outputBuffer: VideoDecoderOutputBuffer) {
+    decoderCounters?.let { it.skippedOutputBufferCount++ }
+    outputBuffer.release()
   }
 
   /**
@@ -487,54 +428,62 @@ public abstract class DecoderVideoRenderer extends BaseRenderer {
    *
    * @param outputBuffer The output buffer to drop.
    */
-  protected void dropOutputBuffer(VideoDecoderOutputBuffer outputBuffer) {
+  protected open fun dropOutputBuffer(outputBuffer: VideoDecoderOutputBuffer) {
     updateDroppedBufferCounters(
-        /* droppedInputBufferCount= */ 0, /* droppedDecoderBufferCount= */ 1);
-    outputBuffer.release();
+      /* droppedInputBufferCount= */ 0, /* droppedDecoderBufferCount= */ 1
+    )
+    outputBuffer.release()
   }
 
   /**
    * Drops frames from the current output buffer to the next keyframe at or before the playback
    * position. If no such keyframe exists, as the playback position is inside the same group of
-   * pictures as the buffer being processed, returns {@code false}. Returns {@code true} otherwise.
+   * pictures as the buffer being processed, returns `false`. Returns `true` otherwise.
    *
    * @param positionUs The current playback position, in microseconds.
    * @return Whether any buffers were dropped.
    * @throws ExoPlaybackException If an error occurs flushing the decoder.
    */
-  protected boolean maybeDropBuffersToKeyframe(long positionUs) throws ExoPlaybackException {
-    int droppedSourceBufferCount = skipSource(positionUs);
+  @Throws(ExoPlaybackException::class)
+  protected open fun maybeDropBuffersToKeyframe(positionUs: Long): Boolean {
+    val droppedSourceBufferCount = skipSource(positionUs)
     if (droppedSourceBufferCount == 0) {
-      return false;
+      return false
     }
-    decoderCounters.droppedToKeyframeCount++;
+    decoderCounters?.let { it.droppedToKeyframeCount++ }
     // We dropped some buffers to catch up, so update the decoder counters and flush the decoder,
     // which releases all pending buffers buffers including the current output buffer.
     updateDroppedBufferCounters(
-        droppedSourceBufferCount, /* droppedDecoderBufferCount= */ buffersInCodecCount);
-    flushDecoder();
-    return true;
+      droppedSourceBufferCount, /* droppedDecoderBufferCount= */ buffersInCodecCount
+    )
+    flushDecoder()
+    return true
   }
 
   /**
-   * Updates local counters and {@link #decoderCounters} to reflect that buffers were dropped.
+   * Updates local counters and [decoderCounters] to reflect that buffers were dropped.
    *
    * @param droppedInputBufferCount The number of buffers dropped from the source before being
    *     passed to the decoder.
    * @param droppedDecoderBufferCount The number of buffers dropped after being passed to the
    *     decoder.
    */
-  protected void updateDroppedBufferCounters(
-      int droppedInputBufferCount, int droppedDecoderBufferCount) {
-    decoderCounters.droppedInputBufferCount += droppedInputBufferCount;
-    int totalDroppedBufferCount = droppedInputBufferCount + droppedDecoderBufferCount;
-    decoderCounters.droppedBufferCount += totalDroppedBufferCount;
-    droppedFrames += totalDroppedBufferCount;
-    consecutiveDroppedFrameCount += totalDroppedBufferCount;
-    decoderCounters.maxConsecutiveDroppedBufferCount =
-        max(consecutiveDroppedFrameCount, decoderCounters.maxConsecutiveDroppedBufferCount);
-    if (maxDroppedFramesToNotify > 0 && droppedFrames >= maxDroppedFramesToNotify) {
-      maybeNotifyDroppedFrames();
+  protected open fun updateDroppedBufferCounters(
+    droppedInputBufferCount: Int,
+    droppedDecoderBufferCount: Int,
+  ) {
+    val counters = decoderCounters
+    if (counters != null) {
+      counters.droppedInputBufferCount += droppedInputBufferCount
+      val totalDroppedBufferCount = droppedInputBufferCount + droppedDecoderBufferCount
+      counters.droppedBufferCount += totalDroppedBufferCount
+      droppedFrames += totalDroppedBufferCount
+      consecutiveDroppedFrameCount += totalDroppedBufferCount
+      counters.maxConsecutiveDroppedBufferCount =
+        max(consecutiveDroppedFrameCount, counters.maxConsecutiveDroppedBufferCount)
+      if (maxDroppedFramesToNotify > 0 && droppedFrames >= maxDroppedFramesToNotify) {
+        maybeNotifyDroppedFrames()
+      }
     }
   }
 
@@ -542,49 +491,53 @@ public abstract class DecoderVideoRenderer extends BaseRenderer {
    * Creates a decoder for the given format.
    *
    * @param format The format for which a decoder is required.
-   * @param cryptoConfig The {@link CryptoConfig} object required for decoding encrypted content.
+   * @param cryptoConfig The [CryptoConfig] object required for decoding encrypted content.
    *     May be null and can be ignored if decoder does not handle encrypted content.
    * @return The decoder.
    * @throws DecoderException If an error occurred creating a suitable decoder.
    */
-  protected abstract Decoder<
-          DecoderInputBuffer, ? extends VideoDecoderOutputBuffer, ? extends DecoderException>
-      createDecoder(Format format, @Nullable CryptoConfig cryptoConfig) throws DecoderException;
+  @Throws(DecoderException::class)
+  protected abstract fun createDecoder(
+    format: Format,
+    cryptoConfig: CryptoConfig?,
+  ): Decoder<DecoderInputBuffer, out VideoDecoderOutputBuffer, out DecoderException>
 
   /**
    * Renders the specified output buffer.
    *
    * <p>The implementation of this method takes ownership of the output buffer and is responsible
-   * for calling {@link VideoDecoderOutputBuffer#release()} either immediately or in the future.
+   * for calling [VideoDecoderOutputBuffer.release] either immediately or in the future.
    *
-   * @param outputBuffer {@link VideoDecoderOutputBuffer} to render.
+   * @param outputBuffer [VideoDecoderOutputBuffer] to render.
    * @param presentationTimeUs Presentation time in microseconds.
-   * @param outputFormat Output {@link Format}.
+   * @param outputFormat Output [Format].
    * @throws DecoderException If an error occurs when rendering the output buffer.
    */
-  protected void renderOutputBuffer(
-      VideoDecoderOutputBuffer outputBuffer, long presentationTimeUs, Format outputFormat)
-      throws DecoderException {
-    if (frameMetadataListener != null) {
-      frameMetadataListener.onVideoFrameAboutToBeRendered(
-          presentationTimeUs, System.nanoTime(), outputFormat, /* mediaFormat= */ null);
-    }
-    lastRenderTimeUs = Util.msToUs(SystemClock.elapsedRealtime() * 1000);
-    int bufferMode = outputBuffer.mode;
-    boolean renderSurface = bufferMode == C.VIDEO_OUTPUT_MODE_SURFACE_YUV && outputSurface != null;
-    boolean renderYuv = bufferMode == C.VIDEO_OUTPUT_MODE_YUV && outputBufferRenderer != null;
+  @Throws(DecoderException::class)
+  protected open fun renderOutputBuffer(
+    outputBuffer: VideoDecoderOutputBuffer,
+    presentationTimeUs: Long,
+    outputFormat: Format,
+  ) {
+    frameMetadataListener?.onVideoFrameAboutToBeRendered(
+      presentationTimeUs, System.nanoTime(), outputFormat, /* mediaFormat= */ null
+    )
+    lastRenderTimeUs = Util.msToUs(SystemClock.elapsedRealtime() * 1000)
+    val bufferMode = outputBuffer.mode
+    val renderSurface = bufferMode == C.VIDEO_OUTPUT_MODE_SURFACE_YUV && outputSurface != null
+    val renderYuv = bufferMode == C.VIDEO_OUTPUT_MODE_YUV && outputBufferRenderer != null
     if (!renderYuv && !renderSurface) {
-      dropOutputBuffer(outputBuffer);
+      dropOutputBuffer(outputBuffer)
     } else {
-      maybeNotifyVideoSizeChanged(outputBuffer.width, outputBuffer.height);
+      maybeNotifyVideoSizeChanged(outputBuffer.width, outputBuffer.height)
       if (renderYuv) {
-        outputBufferRenderer.setOutputBuffer(outputBuffer);
+        outputBufferRenderer!!.setOutputBuffer(outputBuffer)
       } else {
-        renderOutputBufferToSurface(outputBuffer, outputSurface);
+        renderOutputBufferToSurface(outputBuffer, outputSurface!!)
       }
-      consecutiveDroppedFrameCount = 0;
-      decoderCounters.renderedOutputBufferCount++;
-      maybeNotifyRenderedFirstFrame();
+      consecutiveDroppedFrameCount = 0
+      decoderCounters?.let { it.renderedOutputBufferCount++ }
+      maybeNotifyRenderedFirstFrame()
     }
   }
 
@@ -592,47 +545,51 @@ public abstract class DecoderVideoRenderer extends BaseRenderer {
    * Renders the specified output buffer to the passed surface.
    *
    * <p>The implementation of this method takes ownership of the output buffer and is responsible
-   * for calling {@link VideoDecoderOutputBuffer#release()} either immediately or in the future.
+   * for calling [VideoDecoderOutputBuffer.release] either immediately or in the future.
    *
-   * @param outputBuffer {@link VideoDecoderOutputBuffer} to render.
-   * @param surface Output {@link Surface}.
+   * @param outputBuffer [VideoDecoderOutputBuffer] to render.
+   * @param surface Output [Surface].
    * @throws DecoderException If an error occurs when rendering the output buffer.
    */
-  protected abstract void renderOutputBufferToSurface(
-      VideoDecoderOutputBuffer outputBuffer, Surface surface) throws DecoderException;
+  @Throws(DecoderException::class)
+  protected abstract fun renderOutputBufferToSurface(
+    outputBuffer: VideoDecoderOutputBuffer,
+    surface: Surface,
+  )
 
   /** Sets the video output. */
-  protected final void setOutput(@Nullable Object output) {
-    if (output instanceof Surface) {
-      outputSurface = (Surface) output;
-      outputBufferRenderer = null;
-      outputMode = C.VIDEO_OUTPUT_MODE_SURFACE_YUV;
-    } else if (output instanceof VideoDecoderOutputBufferRenderer) {
-      outputSurface = null;
-      outputBufferRenderer = (VideoDecoderOutputBufferRenderer) output;
-      outputMode = C.VIDEO_OUTPUT_MODE_YUV;
+  protected fun setOutput(output: Any?) {
+    var newOutput = output
+    if (newOutput is Surface) {
+      outputSurface = newOutput
+      outputBufferRenderer = null
+      outputMode = C.VIDEO_OUTPUT_MODE_SURFACE_YUV
+    } else if (newOutput is VideoDecoderOutputBufferRenderer) {
+      outputSurface = null
+      outputBufferRenderer = newOutput
+      outputMode = C.VIDEO_OUTPUT_MODE_YUV
     } else {
       // Handle unsupported outputs by clearing the output.
-      output = null;
-      outputSurface = null;
-      outputBufferRenderer = null;
-      outputMode = C.VIDEO_OUTPUT_MODE_NONE;
+      newOutput = null
+      outputSurface = null
+      outputBufferRenderer = null
+      outputMode = C.VIDEO_OUTPUT_MODE_NONE
     }
-    if (this.output != output) {
-      this.output = output;
-      if (output != null) {
+    if (this.output != newOutput) {
+      this.output = newOutput
+      if (newOutput != null) {
         if (decoder != null) {
-          setDecoderOutputMode(outputMode);
+          setDecoderOutputMode(outputMode)
         }
-        onOutputChanged();
+        onOutputChanged()
       } else {
         // The output has been removed. We leave the outputMode of the underlying decoder unchanged
         // in anticipation that a subsequent output will likely be of the same type.
-        onOutputRemoved();
+        onOutputRemoved()
       }
-    } else if (output != null) {
+    } else if (newOutput != null) {
       // The output is unchanged and non-null.
-      onOutputReset();
+      onOutputReset()
     }
   }
 
@@ -641,10 +598,10 @@ public abstract class DecoderVideoRenderer extends BaseRenderer {
    *
    * @param outputMode Output mode.
    */
-  protected abstract void setDecoderOutputMode(@VideoOutputMode int outputMode);
+  protected abstract fun setDecoderOutputMode(outputMode: Int)
 
   /**
-   * Evaluates whether the existing decoder can be reused for a new {@link Format}.
+   * Evaluates whether the existing decoder can be reused for a new [Format].
    *
    * <p>The default implementation does not allow decoder reuse.
    *
@@ -652,318 +609,335 @@ public abstract class DecoderVideoRenderer extends BaseRenderer {
    * @param newFormat The new format.
    * @return The result of the evaluation.
    */
-  protected DecoderReuseEvaluation canReuseDecoder(
-      String decoderName, Format oldFormat, Format newFormat) {
-    return new DecoderReuseEvaluation(
-        decoderName, oldFormat, newFormat, REUSE_RESULT_NO, DISCARD_REASON_REUSE_NOT_IMPLEMENTED);
+  protected open fun canReuseDecoder(
+    decoderName: String,
+    oldFormat: Format,
+    newFormat: Format,
+  ): DecoderReuseEvaluation {
+    return DecoderReuseEvaluation(
+      decoderName, oldFormat, newFormat, REUSE_RESULT_NO, DISCARD_REASON_REUSE_NOT_IMPLEMENTED
+    )
   }
 
   // Internal methods.
 
-  private void setSourceDrmSession(@Nullable DrmSession session) {
-    DrmSession.replaceSession(sourceDrmSession, session);
-    sourceDrmSession = session;
+  private fun setSourceDrmSession(session: DrmSession?) {
+    DrmSession.replaceSession(sourceDrmSession, session)
+    sourceDrmSession = session
   }
 
-  private void setDecoderDrmSession(@Nullable DrmSession session) {
-    DrmSession.replaceSession(decoderDrmSession, session);
-    decoderDrmSession = session;
+  private fun setDecoderDrmSession(session: DrmSession?) {
+    DrmSession.replaceSession(decoderDrmSession, session)
+    decoderDrmSession = session
   }
 
-  private void maybeInitDecoder() throws ExoPlaybackException {
+  @Throws(ExoPlaybackException::class)
+  private fun maybeInitDecoder() {
     if (decoder != null) {
-      return;
+      return
     }
 
-    setDecoderDrmSession(sourceDrmSession);
+    setDecoderDrmSession(sourceDrmSession)
 
-    CryptoConfig cryptoConfig = null;
-    if (decoderDrmSession != null) {
-      cryptoConfig = decoderDrmSession.getCryptoConfig();
+    var cryptoConfig: CryptoConfig? = null
+    val drmSession = decoderDrmSession
+    if (drmSession != null) {
+      cryptoConfig = drmSession.getCryptoConfig()
       if (cryptoConfig == null) {
-        DrmSessionException drmError = decoderDrmSession.getError();
+        val drmError = drmSession.getError()
         if (drmError != null) {
           // Continue for now. We may be able to avoid failure if a new input format causes the
           // session to be replaced without it having been used.
         } else {
           // The drm session isn't open yet.
-          return;
+          return
         }
       }
     }
 
     try {
-      long decoderInitializingTimestamp = SystemClock.elapsedRealtime();
-      decoder = createDecoder(inputFormat, cryptoConfig);
-      setDecoderOutputMode(outputMode);
-      long decoderInitializedTimestamp = SystemClock.elapsedRealtime();
+      val decoderInitializingTimestamp = SystemClock.elapsedRealtime()
+      val newDecoder = createDecoder(inputFormat!!, cryptoConfig)
+      decoder = newDecoder
+      setDecoderOutputMode(outputMode)
+      val decoderInitializedTimestamp = SystemClock.elapsedRealtime()
       eventDispatcher.decoderInitialized(
-          decoder.getName(),
-          decoderInitializedTimestamp,
-          decoderInitializedTimestamp - decoderInitializingTimestamp);
-      decoderCounters.decoderInitCount++;
-    } catch (DecoderException e) {
-      Log.e(TAG, "Video codec error", e);
-      eventDispatcher.videoCodecError(e);
+        newDecoder.getName()!!,
+        decoderInitializedTimestamp,
+        decoderInitializedTimestamp - decoderInitializingTimestamp
+      )
+      decoderCounters?.let { it.decoderInitCount++ }
+    } catch (e: DecoderException) {
+      Log.e(TAG, "Video codec error", e)
+      eventDispatcher.videoCodecError(e)
       throw createRendererException(
-          e, inputFormat, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED);
-    } catch (OutOfMemoryError e) {
+        e, inputFormat, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+      )
+    } catch (e: OutOfMemoryError) {
       throw createRendererException(
-          e, inputFormat, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED);
+        e, inputFormat, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+      )
     }
   }
 
-  private boolean feedInputBuffer() throws DecoderException, ExoPlaybackException {
-    if (decoder == null
-        || decoderReinitializationState == REINITIALIZATION_STATE_WAIT_END_OF_STREAM
-        || inputStreamEnded) {
+  @Throws(DecoderException::class, ExoPlaybackException::class)
+  private fun feedInputBuffer(): Boolean {
+    val currentDecoder = decoder
+    if (currentDecoder == null ||
+      decoderReinitializationState == REINITIALIZATION_STATE_WAIT_END_OF_STREAM ||
+      inputStreamEnded
+    ) {
       // We need to reinitialize the decoder or the input stream has ended.
-      return false;
+      return false
     }
 
     if (inputBuffer == null) {
-      inputBuffer = decoder.dequeueInputBuffer();
-      if (inputBuffer == null) {
-        return false;
+      val buffer = currentDecoder.dequeueInputBuffer()
+      inputBuffer = buffer
+      if (buffer == null) {
+        return false
       }
     }
+    val currentInputBuffer = inputBuffer!!
 
     if (decoderReinitializationState == REINITIALIZATION_STATE_SIGNAL_END_OF_STREAM) {
-      inputBuffer.setFlags(C.BUFFER_FLAG_END_OF_STREAM);
-      decoder.queueInputBuffer(inputBuffer);
-      inputBuffer = null;
-      decoderReinitializationState = REINITIALIZATION_STATE_WAIT_END_OF_STREAM;
-      return false;
+      currentInputBuffer.setFlags(C.BUFFER_FLAG_END_OF_STREAM)
+      currentDecoder.queueInputBuffer(currentInputBuffer)
+      inputBuffer = null
+      decoderReinitializationState = REINITIALIZATION_STATE_WAIT_END_OF_STREAM
+      return false
     }
 
-    FormatHolder formatHolder = getFormatHolder();
-    switch (readSource(formatHolder, inputBuffer, /* readFlags= */ 0)) {
-      case C.RESULT_NOTHING_READ:
-        return false;
-      case C.RESULT_FORMAT_READ:
-        onInputFormatChanged(formatHolder);
-        return true;
-      case C.RESULT_BUFFER_READ:
-        if (inputBuffer.isEndOfStream()) {
-          inputStreamEnded = true;
-          decoder.queueInputBuffer(inputBuffer);
-          inputBuffer = null;
-          return false;
+    val formatHolder = getFormatHolder()
+    return when (readSource(formatHolder, currentInputBuffer, /* readFlags= */ 0)) {
+      C.RESULT_NOTHING_READ -> false
+      C.RESULT_FORMAT_READ -> {
+        onInputFormatChanged(formatHolder)
+        true
+      }
+      C.RESULT_BUFFER_READ -> {
+        if (currentInputBuffer.isEndOfStream) {
+          inputStreamEnded = true
+          currentDecoder.queueInputBuffer(currentInputBuffer)
+          inputBuffer = null
+          return false
         }
         if (waitingForFirstSampleInFormat) {
-          formatQueue.add(inputBuffer.timeUs, inputFormat);
-          waitingForFirstSampleInFormat = false;
+          formatQueue.add(currentInputBuffer.timeUs, inputFormat!!)
+          waitingForFirstSampleInFormat = false
         }
-        inputBuffer.flip();
-        inputBuffer.format = inputFormat;
-        onQueueInputBuffer(inputBuffer);
-        decoder.queueInputBuffer(inputBuffer);
-        buffersInCodecCount++;
-        decoderReceivedBuffers = true;
-        decoderCounters.queuedInputBufferCount++;
-        inputBuffer = null;
-        return true;
-      default:
-        throw new IllegalStateException();
+        currentInputBuffer.flip()
+        currentInputBuffer.format = inputFormat
+        onQueueInputBuffer(currentInputBuffer)
+        currentDecoder.queueInputBuffer(currentInputBuffer)
+        buffersInCodecCount++
+        decoderReceivedBuffers = true
+        decoderCounters?.let { it.queuedInputBufferCount++ }
+        inputBuffer = null
+        true
+      }
+      else -> throw IllegalStateException()
     }
   }
 
-  /**
-   * Attempts to dequeue an output buffer from the decoder and, if successful, passes it to {@link
-   * #processOutputBuffer(long, long)}.
-   *
-   * @param positionUs The player's current position.
-   * @param elapsedRealtimeUs {@link android.os.SystemClock#elapsedRealtime()} in microseconds,
-   *     measured at the start of the current iteration of the rendering loop.
-   * @return Whether it may be possible to drain more output data.
-   * @throws ExoPlaybackException If an error occurs draining the output buffer.
-   */
-  private boolean drainOutputBuffer(long positionUs, long elapsedRealtimeUs)
-      throws ExoPlaybackException, DecoderException {
+  @Throws(ExoPlaybackException::class, DecoderException::class)
+  private fun drainOutputBuffer(positionUs: Long, elapsedRealtimeUs: Long): Boolean {
+    val currentDecoder = decoder
     if (outputBuffer == null) {
-      outputBuffer = decoder.dequeueOutputBuffer();
-      if (outputBuffer == null) {
-        return false;
+      val buffer = currentDecoder!!.dequeueOutputBuffer()
+      outputBuffer = buffer
+      if (buffer == null) {
+        return false
       }
-      decoderCounters.skippedOutputBufferCount += outputBuffer.skippedOutputBufferCount;
-      buffersInCodecCount -= outputBuffer.skippedOutputBufferCount;
+      decoderCounters?.let { it.skippedOutputBufferCount += buffer.skippedOutputBufferCount }
+      buffersInCodecCount -= buffer.skippedOutputBufferCount
     }
 
-    if (outputBuffer.isEndOfStream()) {
+    val currentOutputBuffer = outputBuffer!!
+    if (currentOutputBuffer.isEndOfStream) {
       if (decoderReinitializationState == REINITIALIZATION_STATE_WAIT_END_OF_STREAM) {
         // We're waiting to re-initialize the decoder, and have now processed all final buffers.
-        releaseDecoder();
-        maybeInitDecoder();
+        releaseDecoder()
+        maybeInitDecoder()
       } else {
-        outputBuffer.release();
-        outputBuffer = null;
-        outputStreamEnded = true;
+        currentOutputBuffer.release()
+        outputBuffer = null
+        outputStreamEnded = true
       }
-      return false;
+      return false
     }
 
-    boolean processedOutputBuffer = processOutputBuffer(positionUs, elapsedRealtimeUs);
+    val processedOutputBuffer = processOutputBuffer(positionUs, elapsedRealtimeUs)
     if (processedOutputBuffer) {
-      onProcessedOutputBuffer(outputBuffer.timeUs);
-      outputBuffer = null;
+      onProcessedOutputBuffer(currentOutputBuffer.timeUs)
+      outputBuffer = null
     }
-    return processedOutputBuffer;
+    return processedOutputBuffer
   }
 
-  /**
-   * Processes {@link #outputBuffer} by rendering it, skipping it or doing nothing, and returns
-   * whether it may be possible to process another output buffer.
-   *
-   * @param positionUs The player's current position.
-   * @param elapsedRealtimeUs {@link android.os.SystemClock#elapsedRealtime()} in microseconds,
-   *     measured at the start of the current iteration of the rendering loop.
-   * @return Whether it may be possible to drain another output buffer.
-   * @throws ExoPlaybackException If an error occurs processing the output buffer.
-   */
-  private boolean processOutputBuffer(long positionUs, long elapsedRealtimeUs)
-      throws ExoPlaybackException, DecoderException {
+  @Throws(ExoPlaybackException::class, DecoderException::class)
+  private fun processOutputBuffer(positionUs: Long, elapsedRealtimeUs: Long): Boolean {
     if (initialPositionUs == C.TIME_UNSET) {
-      initialPositionUs = positionUs;
+      initialPositionUs = positionUs
     }
 
-    long earlyUs = outputBuffer.timeUs - positionUs;
+    val currentOutputBuffer = outputBuffer!!
+    val earlyUs = currentOutputBuffer.timeUs - positionUs
     if (!hasOutput()) {
       // Skip frames in sync with playback, so we'll be at the right frame if the mode changes.
       if (isBufferLate(earlyUs)) {
-        skipOutputBuffer(outputBuffer);
-        return true;
+        skipOutputBuffer(currentOutputBuffer)
+        return true
       }
-      return false;
+      return false
     }
 
-    long presentationTimeUs = outputBuffer.timeUs - outputStreamOffsetUs;
-    Format format = formatQueue.pollFloor(presentationTimeUs);
+    val presentationTimeUs = currentOutputBuffer.timeUs - outputStreamOffsetUs
+    val format = formatQueue.pollFloor(presentationTimeUs)
     if (format != null) {
-      outputFormat = format;
+      outputFormat = format
     }
 
-    long elapsedRealtimeNowUs = SystemClock.elapsedRealtime() * 1000;
-    long elapsedSinceLastRenderUs = elapsedRealtimeNowUs - lastRenderTimeUs;
-    boolean isStarted = getState() == STATE_STARTED;
-    boolean shouldRenderFirstFrame =
-        !renderedFirstFrameAfterEnable
-            ? (isStarted || mayRenderFirstFrameAfterEnableIfNotStarted)
-            : !renderedFirstFrameAfterReset;
+    val elapsedRealtimeNowUs = SystemClock.elapsedRealtime() * 1000
+    val elapsedSinceLastRenderUs = elapsedRealtimeNowUs - lastRenderTimeUs
+    val isStarted = getState() == Renderer.STATE_STARTED
+    val shouldRenderFirstFrame =
+      if (!renderedFirstFrameAfterEnable) {
+        isStarted || mayRenderFirstFrameAfterEnableIfNotStarted
+      } else {
+        !renderedFirstFrameAfterReset
+      }
     // TODO: We shouldn't force render while we are joining an ongoing playback.
-    if (shouldRenderFirstFrame
-        || (isStarted && shouldForceRenderOutputBuffer(earlyUs, elapsedSinceLastRenderUs))) {
-      renderOutputBuffer(outputBuffer, presentationTimeUs, outputFormat);
-      return true;
+    if (shouldRenderFirstFrame ||
+      (isStarted && shouldForceRenderOutputBuffer(earlyUs, elapsedSinceLastRenderUs))
+    ) {
+      renderOutputBuffer(currentOutputBuffer, presentationTimeUs, outputFormat!!)
+      return true
     }
 
     if (!isStarted || positionUs == initialPositionUs) {
-      return false;
+      return false
     }
 
     // TODO: Treat dropped buffers as skipped while we are joining an ongoing playback.
-    if (shouldDropBuffersToKeyframe(earlyUs, elapsedRealtimeUs)
-        && maybeDropBuffersToKeyframe(positionUs)) {
-      return false;
+    if (shouldDropBuffersToKeyframe(earlyUs, elapsedRealtimeUs) &&
+      maybeDropBuffersToKeyframe(positionUs)
+    ) {
+      return false
     } else if (shouldDropOutputBuffer(earlyUs, elapsedRealtimeUs)) {
-      dropOutputBuffer(outputBuffer);
-      return true;
+      dropOutputBuffer(currentOutputBuffer)
+      return true
     }
 
     if (earlyUs < 30000) {
-      renderOutputBuffer(outputBuffer, presentationTimeUs, outputFormat);
-      return true;
+      renderOutputBuffer(currentOutputBuffer, presentationTimeUs, outputFormat!!)
+      return true
     }
 
-    return false;
+    return false
   }
 
-  private boolean hasOutput() {
-    return outputMode != C.VIDEO_OUTPUT_MODE_NONE;
+  private fun hasOutput(): Boolean {
+    return outputMode != C.VIDEO_OUTPUT_MODE_NONE
   }
 
-  private void onOutputChanged() {
+  private fun onOutputChanged() {
     // If we know the video size, report it again immediately.
-    maybeRenotifyVideoSizeChanged();
+    maybeRenotifyVideoSizeChanged()
     // We haven't rendered to the new output yet.
-    clearRenderedFirstFrame();
-    if (getState() == STATE_STARTED) {
-      setJoiningDeadlineMs();
+    clearRenderedFirstFrame()
+    if (getState() == Renderer.STATE_STARTED) {
+      setJoiningDeadlineMs()
     }
   }
 
-  private void onOutputRemoved() {
-    clearReportedVideoSize();
-    clearRenderedFirstFrame();
+  private fun onOutputRemoved() {
+    clearReportedVideoSize()
+    clearRenderedFirstFrame()
   }
 
-  private void onOutputReset() {
+  private fun onOutputReset() {
     // The output is unchanged and non-null. If we know the video size and/or have already
     // rendered to the output, report these again immediately.
-    maybeRenotifyVideoSizeChanged();
-    maybeRenotifyRenderedFirstFrame();
+    maybeRenotifyVideoSizeChanged()
+    maybeRenotifyRenderedFirstFrame()
   }
 
-  private void setJoiningDeadlineMs() {
+  private fun setJoiningDeadlineMs() {
     joiningDeadlineMs =
-        allowedJoiningTimeMs > 0
-            ? (SystemClock.elapsedRealtime() + allowedJoiningTimeMs)
-            : C.TIME_UNSET;
+      if (allowedJoiningTimeMs > 0) {
+        SystemClock.elapsedRealtime() + allowedJoiningTimeMs
+      } else {
+        C.TIME_UNSET
+      }
   }
 
-  private void clearRenderedFirstFrame() {
-    renderedFirstFrameAfterReset = false;
+  private fun clearRenderedFirstFrame() {
+    renderedFirstFrameAfterReset = false
   }
 
-  private void maybeNotifyRenderedFirstFrame() {
-    renderedFirstFrameAfterEnable = true;
+  private fun maybeNotifyRenderedFirstFrame() {
+    renderedFirstFrameAfterEnable = true
     if (!renderedFirstFrameAfterReset) {
-      renderedFirstFrameAfterReset = true;
-      eventDispatcher.renderedFirstFrame(output);
+      renderedFirstFrameAfterReset = true
+      eventDispatcher.renderedFirstFrame(output)
     }
   }
 
-  private void maybeRenotifyRenderedFirstFrame() {
+  private fun maybeRenotifyRenderedFirstFrame() {
     if (renderedFirstFrameAfterReset) {
-      eventDispatcher.renderedFirstFrame(output);
+      eventDispatcher.renderedFirstFrame(output)
     }
   }
 
-  private void clearReportedVideoSize() {
-    reportedVideoSize = null;
+  private fun clearReportedVideoSize() {
+    reportedVideoSize = null
   }
 
-  private void maybeNotifyVideoSizeChanged(int width, int height) {
-    if (reportedVideoSize == null
-        || reportedVideoSize.width != width
-        || reportedVideoSize.height != height) {
-      reportedVideoSize = new VideoSize(width, height);
-      eventDispatcher.videoSizeChanged(reportedVideoSize);
+  private fun maybeNotifyVideoSizeChanged(width: Int, height: Int) {
+    val currentReportedVideoSize = reportedVideoSize
+    if (currentReportedVideoSize == null ||
+      currentReportedVideoSize.width != width ||
+      currentReportedVideoSize.height != height
+    ) {
+      val newVideoSize = VideoSize(width, height)
+      reportedVideoSize = newVideoSize
+      eventDispatcher.videoSizeChanged(newVideoSize)
     }
   }
 
-  private void maybeRenotifyVideoSizeChanged() {
-    if (reportedVideoSize != null) {
-      eventDispatcher.videoSizeChanged(reportedVideoSize);
+  private fun maybeRenotifyVideoSizeChanged() {
+    val currentReportedVideoSize = reportedVideoSize
+    if (currentReportedVideoSize != null) {
+      eventDispatcher.videoSizeChanged(currentReportedVideoSize)
     }
   }
 
-  private void maybeNotifyDroppedFrames() {
+  private fun maybeNotifyDroppedFrames() {
     if (droppedFrames > 0) {
-      long now = SystemClock.elapsedRealtime();
-      long elapsedMs = now - droppedFrameAccumulationStartTimeMs;
-      eventDispatcher.droppedFrames(droppedFrames, elapsedMs);
-      droppedFrames = 0;
-      droppedFrameAccumulationStartTimeMs = now;
+      val now = SystemClock.elapsedRealtime()
+      val elapsedMs = now - droppedFrameAccumulationStartTimeMs
+      eventDispatcher.droppedFrames(droppedFrames, elapsedMs)
+      droppedFrames = 0
+      droppedFrameAccumulationStartTimeMs = now
     }
   }
 
-  private static boolean isBufferLate(long earlyUs) {
-    // Class a buffer as late if it should have been presented more than 30 ms ago.
-    return earlyUs < -30000;
-  }
+  private companion object {
+    private const val TAG = "DecoderVideoRenderer"
 
-  private static boolean isBufferVeryLate(long earlyUs) {
-    // Class a buffer as very late if it should have been presented more than 500 ms ago.
-    return earlyUs < -500000;
+    private const val REINITIALIZATION_STATE_NONE = 0
+    private const val REINITIALIZATION_STATE_SIGNAL_END_OF_STREAM = 1
+    private const val REINITIALIZATION_STATE_WAIT_END_OF_STREAM = 2
+
+    private fun isBufferLate(earlyUs: Long): Boolean {
+      // Class a buffer as late if it should have been presented more than 30 ms ago.
+      return earlyUs < -30000
+    }
+
+    private fun isBufferVeryLate(earlyUs: Long): Boolean {
+      // Class a buffer as very late if it should have been presented more than 500 ms ago.
+      return earlyUs < -500000
+    }
   }
 }

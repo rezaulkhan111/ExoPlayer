@@ -13,162 +13,137 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.video;
+package com.google.android.exoplayer2.video
 
-import static android.view.Display.DEFAULT_DISPLAY;
-import static com.google.android.exoplayer2.decoder.DecoderReuseEvaluation.DISCARD_REASON_MAX_INPUT_SIZE_EXCEEDED;
-import static com.google.android.exoplayer2.decoder.DecoderReuseEvaluation.DISCARD_REASON_VIDEO_MAX_RESOLUTION_EXCEEDED;
-import static com.google.android.exoplayer2.decoder.DecoderReuseEvaluation.REUSE_RESULT_NO;
-import static com.google.android.exoplayer2.util.Assertions.checkNotNull;
-import static com.google.android.exoplayer2.util.Assertions.checkState;
-import static java.lang.Math.max;
-import static java.lang.Math.min;
-
-import android.annotation.SuppressLint;
-import android.annotation.TargetApi;
-import android.content.Context;
-import android.graphics.Point;
-import android.hardware.display.DisplayManager;
-import android.media.MediaCodec;
-import android.media.MediaCodecInfo.CodecCapabilities;
-import android.media.MediaCodecInfo.CodecProfileLevel;
-import android.media.MediaCrypto;
-import android.media.MediaFormat;
-import android.os.Bundle;
-import android.os.Handler;
-import android.os.Message;
-import android.os.SystemClock;
-import android.util.Pair;
-import android.view.Display;
-import android.view.Surface;
-import androidx.annotation.CallSuper;
-import androidx.annotation.DoNotInline;
-import androidx.annotation.Nullable;
-import androidx.annotation.RequiresApi;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.ExoPlaybackException;
-import com.google.android.exoplayer2.ExoPlayer;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.FormatHolder;
-import com.google.android.exoplayer2.PlayerMessage.Target;
-import com.google.android.exoplayer2.RendererCapabilities;
-import com.google.android.exoplayer2.decoder.DecoderCounters;
-import com.google.android.exoplayer2.decoder.DecoderInputBuffer;
-import com.google.android.exoplayer2.decoder.DecoderReuseEvaluation;
-import com.google.android.exoplayer2.decoder.DecoderReuseEvaluation.DecoderDiscardReasons;
-import com.google.android.exoplayer2.drm.DrmInitData;
-import com.google.android.exoplayer2.mediacodec.MediaCodecAdapter;
-import com.google.android.exoplayer2.mediacodec.MediaCodecDecoderException;
-import com.google.android.exoplayer2.mediacodec.MediaCodecInfo;
-import com.google.android.exoplayer2.mediacodec.MediaCodecRenderer;
-import com.google.android.exoplayer2.mediacodec.MediaCodecSelector;
-import com.google.android.exoplayer2.mediacodec.MediaCodecUtil;
-import com.google.android.exoplayer2.mediacodec.MediaCodecUtil.DecoderQueryException;
-import com.google.android.exoplayer2.util.Log;
-import com.google.android.exoplayer2.util.MediaFormatUtil;
-import com.google.android.exoplayer2.util.MimeTypes;
-import com.google.android.exoplayer2.util.TraceUtil;
-import com.google.android.exoplayer2.util.Util;
-import com.google.android.exoplayer2.video.VideoRendererEventListener.EventDispatcher;
-import com.google.common.collect.ImmutableList;
-import java.nio.ByteBuffer;
-import java.util.List;
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Point
+import android.hardware.display.DisplayManager
+import android.media.MediaCodec
+import android.media.MediaCodecInfo.CodecCapabilities
+import android.media.MediaCodecInfo.CodecProfileLevel
+import android.media.MediaCrypto
+import android.media.MediaFormat
+import android.os.Bundle
+import android.os.Handler
+import android.os.Message
+import android.os.SystemClock
+import android.view.Display
+import android.view.Surface
+import androidx.annotation.CallSuper
+import androidx.annotation.DoNotInline
+import androidx.annotation.RequiresApi
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.ExoPlaybackException
+import com.google.android.exoplayer2.ExoPlayer
+import com.google.android.exoplayer2.Format
+import com.google.android.exoplayer2.FormatHolder
+import com.google.android.exoplayer2.Renderer
+import com.google.android.exoplayer2.RendererCapabilities
+import com.google.android.exoplayer2.RendererCapabilities.Companion.ADAPTIVE_NOT_SEAMLESS
+import com.google.android.exoplayer2.RendererCapabilities.Companion.ADAPTIVE_SEAMLESS
+import com.google.android.exoplayer2.RendererCapabilities.Companion.DECODER_SUPPORT_FALLBACK
+import com.google.android.exoplayer2.RendererCapabilities.Companion.DECODER_SUPPORT_FALLBACK_MIMETYPE
+import com.google.android.exoplayer2.RendererCapabilities.Companion.DECODER_SUPPORT_PRIMARY
+import com.google.android.exoplayer2.RendererCapabilities.Companion.HARDWARE_ACCELERATION_NOT_SUPPORTED
+import com.google.android.exoplayer2.RendererCapabilities.Companion.HARDWARE_ACCELERATION_SUPPORTED
+import com.google.android.exoplayer2.RendererCapabilities.Companion.TUNNELING_NOT_SUPPORTED
+import com.google.android.exoplayer2.RendererCapabilities.Companion.TUNNELING_SUPPORTED
+import com.google.android.exoplayer2.decoder.DecoderInputBuffer
+import com.google.android.exoplayer2.decoder.DecoderReuseEvaluation
+import com.google.android.exoplayer2.decoder.DecoderReuseEvaluation.Companion.DISCARD_REASON_MAX_INPUT_SIZE_EXCEEDED
+import com.google.android.exoplayer2.decoder.DecoderReuseEvaluation.Companion.DISCARD_REASON_VIDEO_MAX_RESOLUTION_EXCEEDED
+import com.google.android.exoplayer2.decoder.DecoderReuseEvaluation.Companion.REUSE_RESULT_NO
+import com.google.android.exoplayer2.drm.DrmInitData
+import com.google.android.exoplayer2.mediacodec.MediaCodecAdapter
+import com.google.android.exoplayer2.mediacodec.MediaCodecDecoderException
+import com.google.android.exoplayer2.mediacodec.MediaCodecInfo
+import com.google.android.exoplayer2.mediacodec.MediaCodecRenderer
+import com.google.android.exoplayer2.mediacodec.MediaCodecSelector
+import com.google.android.exoplayer2.mediacodec.MediaCodecUtil
+import com.google.android.exoplayer2.mediacodec.MediaCodecUtil.DecoderQueryException
+import com.google.android.exoplayer2.util.Assertions.checkNotNull
+import com.google.android.exoplayer2.util.Assertions.checkState
+import com.google.android.exoplayer2.util.Log
+import com.google.android.exoplayer2.util.MediaFormatUtil
+import com.google.android.exoplayer2.util.MimeTypes
+import com.google.android.exoplayer2.util.TraceUtil
+import com.google.android.exoplayer2.util.Util
+import com.google.android.exoplayer2.video.VideoRendererEventListener.EventDispatcher
+import com.google.common.collect.ImmutableList
+import java.nio.ByteBuffer
+import kotlin.math.max
+import kotlin.math.min
 
 /**
- * Decodes and renders video using {@link MediaCodec}.
+ * Decodes and renders video using [MediaCodec].
  *
- * <p>This renderer accepts the following messages sent via {@link ExoPlayer#createMessage(Target)}
+ * <p>This renderer accepts the following messages sent via [ExoPlayer.createMessage]
  * on the playback thread:
  *
  * <ul>
- *   <li>Message with type {@link #MSG_SET_VIDEO_OUTPUT} to set the output. The message payload
- *       should be the target {@link Surface}, or null to clear the output. Other non-null payloads
+ *   <li>Message with type [Renderer.MSG_SET_VIDEO_OUTPUT] to set the output. The message payload
+ *       should be the target [Surface], or null to clear the output. Other non-null payloads
  *       have the effect of clearing the output.
- *   <li>Message with type {@link #MSG_SET_SCALING_MODE} to set the video scaling mode. The message
- *       payload should be one of the integer scaling modes in {@link C.VideoScalingMode}. Note that
- *       the scaling mode only applies if the {@link Surface} targeted by this renderer is owned by
- *       a {@link android.view.SurfaceView}.
- *   <li>Message with type {@link #MSG_SET_CHANGE_FRAME_RATE_STRATEGY} to set the strategy used to
- *       call {@link Surface#setFrameRate}.
- *   <li>Message with type {@link #MSG_SET_VIDEO_FRAME_METADATA_LISTENER} to set a listener for
- *       metadata associated with frames being rendered. The message payload should be the {@link
- *       VideoFrameMetadataListener}, or null.
+ *   <li>Message with type [Renderer.MSG_SET_SCALING_MODE] to set the video scaling mode. The message
+ *       payload should be one of the integer scaling modes in [C.VideoScalingMode]. Note that
+ *       the scaling mode only applies if the [Surface] targeted by this renderer is owned by
+ *       a [android.view.SurfaceView].
+ *   <li>Message with type [Renderer.MSG_SET_CHANGE_FRAME_RATE_STRATEGY] to set the strategy used to
+ *       call [Surface.setFrameRate].
+ *   <li>Message with type [Renderer.MSG_SET_VIDEO_FRAME_METADATA_LISTENER] to set a listener for
+ *       metadata associated with frames being rendered. The message payload should be the [ ] or null.
  * </ul>
  */
-public class MediaCodecVideoRenderer extends MediaCodecRenderer {
+open class MediaCodecVideoRenderer : MediaCodecRenderer {
 
-  private static final String TAG = "MediaCodecVideoRenderer";
-  private static final String KEY_CROP_LEFT = "crop-left";
-  private static final String KEY_CROP_RIGHT = "crop-right";
-  private static final String KEY_CROP_BOTTOM = "crop-bottom";
-  private static final String KEY_CROP_TOP = "crop-top";
+  private val context: Context
+  private val frameReleaseHelper: VideoFrameReleaseHelper
+  private val eventDispatcher: EventDispatcher
+  private val allowedJoiningTimeMs: Long
+  private val maxDroppedFramesToNotify: Int
+  private val deviceNeedsNoPostProcessWorkaround: Boolean
 
-  // Long edge length in pixels for standard video formats, in decreasing in order.
-  private static final int[] STANDARD_LONG_EDGE_VIDEO_PX =
-      new int[] {1920, 1600, 1440, 1280, 960, 854, 640, 540, 480};
+  private var codecMaxValues: CodecMaxValues? = null
+  private var codecNeedsSetOutputSurfaceWorkaround: Boolean = false
+  private var codecHandlesHdr10PlusOutOfBandMetadata: Boolean = false
 
-  /**
-   * Scale factor for the initial maximum input size used to configure the codec in non-adaptive
-   * playbacks. See {@link #getCodecMaxValues(MediaCodecInfo, Format, Format[])}.
-   */
-  private static final float INITIAL_FORMAT_MAX_INPUT_SIZE_SCALE_FACTOR = 1.5f;
+  private var surface: Surface? = null
+  private var placeholderSurface: PlaceholderSurface? = null
+  private var haveReportedFirstFrameRenderedForCurrentSurface: Boolean = false
+  @C.VideoScalingMode private var scalingMode: Int = C.VIDEO_SCALING_MODE_DEFAULT
+  private var renderedFirstFrameAfterReset: Boolean = false
+  private var mayRenderFirstFrameAfterEnableIfNotStarted: Boolean = false
+  private var renderedFirstFrameAfterEnable: Boolean = false
+  private var initialPositionUs: Long = C.TIME_UNSET
+  private var joiningDeadlineMs: Long = C.TIME_UNSET
+  private var droppedFrameAccumulationStartTimeMs: Long = 0
+  private var droppedFrames: Int = 0
+  private var consecutiveDroppedFrameCount: Int = 0
+  private var buffersInCodecCount: Int = 0
+  private var lastBufferPresentationTimeUs: Long = C.TIME_UNSET
+  private var lastRenderRealtimeUs: Long = 0
+  private var totalVideoFrameProcessingOffsetUs: Long = 0
+  private var videoFrameProcessingOffsetCount: Int = 0
 
-  /** Magic frame render timestamp that indicates the EOS in tunneling mode. */
-  private static final long TUNNELING_EOS_PRESENTATION_TIME_US = Long.MAX_VALUE;
+  private var currentWidth: Int = Format.NO_VALUE
+  private var currentHeight: Int = Format.NO_VALUE
+  private var currentUnappliedRotationDegrees: Int = 0
+  private var currentPixelWidthHeightRatio: Float = Format.NO_VALUE.toFloat()
+  private var reportedVideoSize: VideoSize? = null
 
-  /** The minimum input buffer size for HEVC. */
-  private static final int HEVC_MAX_INPUT_SIZE_THRESHOLD = 2 * 1024 * 1024;
-
-  private static boolean evaluatedDeviceNeedsSetOutputSurfaceWorkaround;
-  private static boolean deviceNeedsSetOutputSurfaceWorkaround;
-
-  private final Context context;
-  private final VideoFrameReleaseHelper frameReleaseHelper;
-  private final EventDispatcher eventDispatcher;
-  private final long allowedJoiningTimeMs;
-  private final int maxDroppedFramesToNotify;
-  private final boolean deviceNeedsNoPostProcessWorkaround;
-
-  private CodecMaxValues codecMaxValues;
-  private boolean codecNeedsSetOutputSurfaceWorkaround;
-  private boolean codecHandlesHdr10PlusOutOfBandMetadata;
-
-  @Nullable private Surface surface;
-  @Nullable private PlaceholderSurface placeholderSurface;
-  private boolean haveReportedFirstFrameRenderedForCurrentSurface;
-  private @C.VideoScalingMode int scalingMode;
-  private boolean renderedFirstFrameAfterReset;
-  private boolean mayRenderFirstFrameAfterEnableIfNotStarted;
-  private boolean renderedFirstFrameAfterEnable;
-  private long initialPositionUs;
-  private long joiningDeadlineMs;
-  private long droppedFrameAccumulationStartTimeMs;
-  private int droppedFrames;
-  private int consecutiveDroppedFrameCount;
-  private int buffersInCodecCount;
-  private long lastBufferPresentationTimeUs;
-  private long lastRenderRealtimeUs;
-  private long totalVideoFrameProcessingOffsetUs;
-  private int videoFrameProcessingOffsetCount;
-
-  private int currentWidth;
-  private int currentHeight;
-  private int currentUnappliedRotationDegrees;
-  private float currentPixelWidthHeightRatio;
-  @Nullable private VideoSize reportedVideoSize;
-
-  private boolean tunneling;
-  private int tunnelingAudioSessionId;
-  /* package */ @Nullable OnFrameRenderedListenerV23 tunnelingOnFrameRenderedListener;
-  @Nullable private VideoFrameMetadataListener frameMetadataListener;
+  private var tunneling: Boolean = false
+  private var tunnelingAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+  /* package */ internal var tunnelingOnFrameRenderedListener: OnFrameRenderedListenerV23? = null
+  private var frameMetadataListener: VideoFrameMetadataListener? = null
 
   /**
    * @param context A context.
    * @param mediaCodecSelector A decoder selector.
    */
-  public MediaCodecVideoRenderer(Context context, MediaCodecSelector mediaCodecSelector) {
-    this(context, mediaCodecSelector, 0);
-  }
+  constructor(context: Context, mediaCodecSelector: MediaCodecSelector) : this(
+    context, mediaCodecSelector, 0
+  )
 
   /**
    * @param context A context.
@@ -176,46 +151,48 @@ public class MediaCodecVideoRenderer extends MediaCodecRenderer {
    * @param allowedJoiningTimeMs The maximum duration in milliseconds for which this video renderer
    *     can attempt to seamlessly join an ongoing playback.
    */
-  public MediaCodecVideoRenderer(
-      Context context, MediaCodecSelector mediaCodecSelector, long allowedJoiningTimeMs) {
-    this(
-        context,
-        mediaCodecSelector,
-        allowedJoiningTimeMs,
-        /* eventHandler= */ null,
-        /* eventListener= */ null,
-        /* maxDroppedFramesToNotify= */ 0);
-  }
+  constructor(
+    context: Context,
+    mediaCodecSelector: MediaCodecSelector,
+    allowedJoiningTimeMs: Long
+  ) : this(
+    context,
+    mediaCodecSelector,
+    allowedJoiningTimeMs,
+    /* eventHandler= */ null,
+    /* eventListener= */ null,
+    /* maxDroppedFramesToNotify= */ 0
+  )
 
   /**
    * @param context A context.
    * @param mediaCodecSelector A decoder selector.
    * @param allowedJoiningTimeMs The maximum duration in milliseconds for which this video renderer
    *     can attempt to seamlessly join an ongoing playback.
-   * @param eventHandler A handler to use when delivering events to {@code eventListener}. May be
+   * @param eventHandler A handler to use when delivering events to `eventListener`. May be
    *     null if delivery of events is not required.
    * @param eventListener A listener of events. May be null if delivery of events is not required.
    * @param maxDroppedFramesToNotify The maximum number of frames that can be dropped between
-   *     invocations of {@link VideoRendererEventListener#onDroppedFrames(int, long)}.
+   *     invocations of [VideoRendererEventListener.onDroppedFrames].
    */
-  public MediaCodecVideoRenderer(
-      Context context,
-      MediaCodecSelector mediaCodecSelector,
-      long allowedJoiningTimeMs,
-      @Nullable Handler eventHandler,
-      @Nullable VideoRendererEventListener eventListener,
-      int maxDroppedFramesToNotify) {
-    this(
-        context,
-        MediaCodecAdapter.Factory.DEFAULT,
-        mediaCodecSelector,
-        allowedJoiningTimeMs,
-        /* enableDecoderFallback= */ false,
-        eventHandler,
-        eventListener,
-        maxDroppedFramesToNotify,
-        /* assumedMinimumCodecOperatingRate= */ 30);
-  }
+  constructor(
+    context: Context,
+    mediaCodecSelector: MediaCodecSelector,
+    allowedJoiningTimeMs: Long,
+    eventHandler: Handler?,
+    eventListener: VideoRendererEventListener?,
+    maxDroppedFramesToNotify: Int
+  ) : this(
+    context,
+    MediaCodecAdapter.Factory.DEFAULT,
+    mediaCodecSelector,
+    allowedJoiningTimeMs,
+    /* enableDecoderFallback= */ false,
+    eventHandler,
+    eventListener,
+    maxDroppedFramesToNotify,
+    /* assumedMinimumCodecOperatingRate= */ 30f
+  )
 
   /**
    * @param context A context.
@@ -225,910 +202,757 @@ public class MediaCodecVideoRenderer extends MediaCodecRenderer {
    * @param enableDecoderFallback Whether to enable fallback to lower-priority decoders if decoder
    *     initialization fails. This may result in using a decoder that is slower/less efficient than
    *     the primary decoder.
-   * @param eventHandler A handler to use when delivering events to {@code eventListener}. May be
+   * @param eventHandler A handler to use when delivering events to `eventListener`. May be
    *     null if delivery of events is not required.
    * @param eventListener A listener of events. May be null if delivery of events is not required.
    * @param maxDroppedFramesToNotify The maximum number of frames that can be dropped between
-   *     invocations of {@link VideoRendererEventListener#onDroppedFrames(int, long)}.
+   *     invocations of [VideoRendererEventListener.onDroppedFrames].
    */
-  public MediaCodecVideoRenderer(
-      Context context,
-      MediaCodecSelector mediaCodecSelector,
-      long allowedJoiningTimeMs,
-      boolean enableDecoderFallback,
-      @Nullable Handler eventHandler,
-      @Nullable VideoRendererEventListener eventListener,
-      int maxDroppedFramesToNotify) {
-    this(
-        context,
-        MediaCodecAdapter.Factory.DEFAULT,
-        mediaCodecSelector,
-        allowedJoiningTimeMs,
-        enableDecoderFallback,
-        eventHandler,
-        eventListener,
-        maxDroppedFramesToNotify,
-        /* assumedMinimumCodecOperatingRate= */ 30);
-  }
+  constructor(
+    context: Context,
+    mediaCodecSelector: MediaCodecSelector,
+    allowedJoiningTimeMs: Long,
+    enableDecoderFallback: Boolean,
+    eventHandler: Handler?,
+    eventListener: VideoRendererEventListener?,
+    maxDroppedFramesToNotify: Int
+  ) : this(
+    context,
+    MediaCodecAdapter.Factory.DEFAULT,
+    mediaCodecSelector,
+    allowedJoiningTimeMs,
+    enableDecoderFallback,
+    eventHandler,
+    eventListener,
+    maxDroppedFramesToNotify,
+    /* assumedMinimumCodecOperatingRate= */ 30f
+  )
 
   /**
    * @param context A context.
-   * @param codecAdapterFactory The {@link MediaCodecAdapter.Factory} used to create {@link
-   *     MediaCodecAdapter} instances.
+   * @param codecAdapterFactory The [MediaCodecAdapter.Factory] used to create [MediaCodecAdapter] instances.
    * @param mediaCodecSelector A decoder selector.
    * @param allowedJoiningTimeMs The maximum duration in milliseconds for which this video renderer
    *     can attempt to seamlessly join an ongoing playback.
    * @param enableDecoderFallback Whether to enable fallback to lower-priority decoders if decoder
    *     initialization fails. This may result in using a decoder that is slower/less efficient than
    *     the primary decoder.
-   * @param eventHandler A handler to use when delivering events to {@code eventListener}. May be
+   * @param eventHandler A handler to use when delivering events to `eventListener`. May be
    *     null if delivery of events is not required.
    * @param eventListener A listener of events. May be null if delivery of events is not required.
    * @param maxDroppedFramesToNotify The maximum number of frames that can be dropped between
-   *     invocations of {@link VideoRendererEventListener#onDroppedFrames(int, long)}.
+   *     invocations of [VideoRendererEventListener.onDroppedFrames].
    */
-  public MediaCodecVideoRenderer(
-      Context context,
-      MediaCodecAdapter.Factory codecAdapterFactory,
-      MediaCodecSelector mediaCodecSelector,
-      long allowedJoiningTimeMs,
-      boolean enableDecoderFallback,
-      @Nullable Handler eventHandler,
-      @Nullable VideoRendererEventListener eventListener,
-      int maxDroppedFramesToNotify) {
-
-    this(
-        context,
-        codecAdapterFactory,
-        mediaCodecSelector,
-        allowedJoiningTimeMs,
-        enableDecoderFallback,
-        eventHandler,
-        eventListener,
-        maxDroppedFramesToNotify,
-        /* assumedMinimumCodecOperatingRate= */ 30);
-  }
+  constructor(
+    context: Context,
+    codecAdapterFactory: MediaCodecAdapter.Factory,
+    mediaCodecSelector: MediaCodecSelector,
+    allowedJoiningTimeMs: Long,
+    enableDecoderFallback: Boolean,
+    eventHandler: Handler?,
+    eventListener: VideoRendererEventListener?,
+    maxDroppedFramesToNotify: Int
+  ) : this(
+    context,
+    codecAdapterFactory,
+    mediaCodecSelector,
+    allowedJoiningTimeMs,
+    enableDecoderFallback,
+    eventHandler,
+    eventListener,
+    maxDroppedFramesToNotify,
+    /* assumedMinimumCodecOperatingRate= */ 30f
+  )
 
   /**
    * Creates a new instance.
    *
    * @param context A context.
-   * @param codecAdapterFactory The {@link MediaCodecAdapter.Factory} used to create {@link
-   *     MediaCodecAdapter} instances.
+   * @param codecAdapterFactory The [MediaCodecAdapter.Factory] used to create [MediaCodecAdapter] instances.
    * @param mediaCodecSelector A decoder selector.
    * @param allowedJoiningTimeMs The maximum duration in milliseconds for which this video renderer
    *     can attempt to seamlessly join an ongoing playback.
    * @param enableDecoderFallback Whether to enable fallback to lower-priority decoders if decoder
    *     initialization fails. This may result in using a decoder that is slower/less efficient than
    *     the primary decoder.
-   * @param eventHandler A handler to use when delivering events to {@code eventListener}. May be
+   * @param eventHandler A handler to use when delivering events to `eventListener`. May be
    *     null if delivery of events is not required.
    * @param eventListener A listener of events. May be null if delivery of events is not required.
    * @param maxDroppedFramesToNotify The maximum number of frames that can be dropped between
-   *     invocations of {@link VideoRendererEventListener#onDroppedFrames(int, long)}.
+   *     invocations of [VideoRendererEventListener.onDroppedFrames].
    * @param assumedMinimumCodecOperatingRate A codec operating rate that all codecs instantiated by
    *     this renderer are assumed to meet implicitly (i.e. without the operating rate being set
-   *     explicitly using {@link MediaFormat#KEY_OPERATING_RATE}).
+   *     explicitly using [MediaFormat.KEY_OPERATING_RATE]).
    */
-  public MediaCodecVideoRenderer(
-      Context context,
-      MediaCodecAdapter.Factory codecAdapterFactory,
-      MediaCodecSelector mediaCodecSelector,
-      long allowedJoiningTimeMs,
-      boolean enableDecoderFallback,
-      @Nullable Handler eventHandler,
-      @Nullable VideoRendererEventListener eventListener,
-      int maxDroppedFramesToNotify,
-      float assumedMinimumCodecOperatingRate) {
-    super(
-        C.TRACK_TYPE_VIDEO,
-        codecAdapterFactory,
-        mediaCodecSelector,
-        enableDecoderFallback,
-        assumedMinimumCodecOperatingRate);
-    this.allowedJoiningTimeMs = allowedJoiningTimeMs;
-    this.maxDroppedFramesToNotify = maxDroppedFramesToNotify;
-    this.context = context.getApplicationContext();
-    frameReleaseHelper = new VideoFrameReleaseHelper(this.context);
-    eventDispatcher = new EventDispatcher(eventHandler, eventListener);
-    deviceNeedsNoPostProcessWorkaround = deviceNeedsNoPostProcessWorkaround();
-    joiningDeadlineMs = C.TIME_UNSET;
-    currentWidth = Format.NO_VALUE;
-    currentHeight = Format.NO_VALUE;
-    currentPixelWidthHeightRatio = Format.NO_VALUE;
-    scalingMode = C.VIDEO_SCALING_MODE_DEFAULT;
-    tunnelingAudioSessionId = C.AUDIO_SESSION_ID_UNSET;
-    clearReportedVideoSize();
+  constructor(
+    context: Context,
+    codecAdapterFactory: MediaCodecAdapter.Factory,
+    mediaCodecSelector: MediaCodecSelector,
+    allowedJoiningTimeMs: Long,
+    enableDecoderFallback: Boolean,
+    eventHandler: Handler?,
+    eventListener: VideoRendererEventListener?,
+    maxDroppedFramesToNotify: Int,
+    assumedMinimumCodecOperatingRate: Float
+  ) : super(
+    C.TRACK_TYPE_VIDEO,
+    codecAdapterFactory,
+    mediaCodecSelector,
+    enableDecoderFallback,
+    assumedMinimumCodecOperatingRate
+  ) {
+    this.allowedJoiningTimeMs = allowedJoiningTimeMs
+    this.maxDroppedFramesToNotify = maxDroppedFramesToNotify
+    this.context = context.applicationContext
+    frameReleaseHelper = VideoFrameReleaseHelper(this.context)
+    eventDispatcher = EventDispatcher(eventHandler, eventListener)
+    deviceNeedsNoPostProcessWorkaround = deviceNeedsNoPostProcessWorkaround()
+    joiningDeadlineMs = C.TIME_UNSET
+    currentWidth = Format.NO_VALUE
+    currentHeight = Format.NO_VALUE
+    currentPixelWidthHeightRatio = Format.NO_VALUE.toFloat()
+    scalingMode = C.VIDEO_SCALING_MODE_DEFAULT
+    tunnelingAudioSessionId = C.AUDIO_SESSION_ID_UNSET
+    clearReportedVideoSize()
   }
 
-  @Override
-  public String getName() {
-    return TAG;
+  override fun getName(): String {
+    return TAG
   }
 
-  @Override
-  protected @Capabilities int supportsFormat(MediaCodecSelector mediaCodecSelector, Format format)
-      throws DecoderQueryException {
-    String mimeType = format.sampleMimeType;
+  @SuppressLint("NewApi")
+  @Throws(DecoderQueryException::class)
+  override fun supportsFormat(
+    mediaCodecSelector: MediaCodecSelector,
+    format: Format
+  ): Int {
+    val mimeType = format.sampleMimeType
     if (!MimeTypes.isVideo(mimeType)) {
-      return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_TYPE);
+      return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_TYPE)
     }
-    @Nullable DrmInitData drmInitData = format.drmInitData;
+    val drmInitData = format.drmInitData
     // Assume encrypted content requires secure decoders.
-    boolean requiresSecureDecryption = drmInitData != null;
-    List<MediaCodecInfo> decoderInfos =
-        getDecoderInfos(
-            context,
-            mediaCodecSelector,
-            format,
-            requiresSecureDecryption,
-            /* requiresTunnelingDecoder= */ false);
+    val requiresSecureDecryption = drmInitData != null
+    var decoderInfos = getDecoderInfosForFormat(
+      context,
+      mediaCodecSelector,
+      format,
+      requiresSecureDecryption,
+      /* requiresTunnelingDecoder= */ false
+    )
     if (requiresSecureDecryption && decoderInfos.isEmpty()) {
       // No secure decoders are available. Fall back to non-secure decoders.
-      decoderInfos =
-          getDecoderInfos(
-              context,
-              mediaCodecSelector,
-              format,
-              /* requiresSecureDecoder= */ false,
-              /* requiresTunnelingDecoder= */ false);
+      decoderInfos = getDecoderInfosForFormat(
+        context,
+        mediaCodecSelector,
+        format,
+        /* requiresSecureDecoder= */ false,
+        /* requiresTunnelingDecoder= */ false
+      )
     }
     if (decoderInfos.isEmpty()) {
-      return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE);
+      return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)
     }
     if (!supportsFormatDrm(format)) {
-      return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_DRM);
+      return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_DRM)
     }
     // Check whether the first decoder supports the format. This is the preferred decoder for the
     // format's MIME type, according to the MediaCodecSelector.
-    MediaCodecInfo decoderInfo = decoderInfos.get(0);
-    boolean isFormatSupported = decoderInfo.isFormatSupported(format);
-    boolean isPreferredDecoder = true;
+    var decoderInfo = decoderInfos[0]
+    var isFormatSupported = decoderInfo.isFormatSupported(format)
+    var isPreferredDecoder = true
     if (!isFormatSupported) {
       // Check whether any of the other decoders support the format.
-      for (int i = 1; i < decoderInfos.size(); i++) {
-        MediaCodecInfo otherDecoderInfo = decoderInfos.get(i);
+      for (i in 1 until decoderInfos.size) {
+        val otherDecoderInfo = decoderInfos[i]
         if (otherDecoderInfo.isFormatSupported(format)) {
-          decoderInfo = otherDecoderInfo;
-          isFormatSupported = true;
-          isPreferredDecoder = false;
-          break;
+          decoderInfo = otherDecoderInfo
+          isFormatSupported = true
+          isPreferredDecoder = false
+          break
         }
       }
     }
-    @C.FormatSupport
-    int formatSupport = isFormatSupported ? C.FORMAT_HANDLED : C.FORMAT_EXCEEDS_CAPABILITIES;
-    @AdaptiveSupport
-    int adaptiveSupport =
-        decoderInfo.isSeamlessAdaptationSupported(format)
-            ? ADAPTIVE_SEAMLESS
-            : ADAPTIVE_NOT_SEAMLESS;
-    @HardwareAccelerationSupport
-    int hardwareAccelerationSupport =
-        decoderInfo.hardwareAccelerated
-            ? HARDWARE_ACCELERATION_SUPPORTED
-            : HARDWARE_ACCELERATION_NOT_SUPPORTED;
-    @DecoderSupport
-    int decoderSupport = isPreferredDecoder ? DECODER_SUPPORT_PRIMARY : DECODER_SUPPORT_FALLBACK;
+    val formatSupport = if (isFormatSupported) C.FORMAT_HANDLED else C.FORMAT_EXCEEDS_CAPABILITIES
+    val adaptiveSupport =
+      if (decoderInfo.isSeamlessAdaptationSupported(format)) {
+        ADAPTIVE_SEAMLESS
+      } else {
+        ADAPTIVE_NOT_SEAMLESS
+      }
+    val hardwareAccelerationSupport =
+      if (decoderInfo.hardwareAccelerated) {
+        HARDWARE_ACCELERATION_SUPPORTED
+      } else {
+        HARDWARE_ACCELERATION_NOT_SUPPORTED
+      }
+    var decoderSupport =
+      if (isPreferredDecoder) DECODER_SUPPORT_PRIMARY else DECODER_SUPPORT_FALLBACK
 
-    if (Util.SDK_INT >= 26
-        && MimeTypes.VIDEO_DOLBY_VISION.equals(format.sampleMimeType)
-        && !Api26.doesDisplaySupportDolbyVision(context)) {
-      decoderSupport = DECODER_SUPPORT_FALLBACK_MIMETYPE;
+    if (Util.SDK_INT >= 26 &&
+      MimeTypes.VIDEO_DOLBY_VISION == format.sampleMimeType &&
+      !Api26.doesDisplaySupportDolbyVision(context)
+    ) {
+      decoderSupport = DECODER_SUPPORT_FALLBACK_MIMETYPE
     }
 
-    @TunnelingSupport int tunnelingSupport = TUNNELING_NOT_SUPPORTED;
+    var tunnelingSupport = TUNNELING_NOT_SUPPORTED
     if (isFormatSupported) {
-      List<MediaCodecInfo> tunnelingDecoderInfos =
-          getDecoderInfos(
-              context,
-              mediaCodecSelector,
-              format,
-              requiresSecureDecryption,
-              /* requiresTunnelingDecoder= */ true);
-      if (!tunnelingDecoderInfos.isEmpty()) {
-        MediaCodecInfo tunnelingDecoderInfo =
-            MediaCodecUtil.getDecoderInfosSortedByFormatSupport(tunnelingDecoderInfos, format)
-                .get(0);
-        if (tunnelingDecoderInfo.isFormatSupported(format)
-            && tunnelingDecoderInfo.isSeamlessAdaptationSupported(format)) {
-          tunnelingSupport = TUNNELING_SUPPORTED;
+      val tunnelingDecoderInfos = getDecoderInfosForFormat(
+        context,
+        mediaCodecSelector,
+        format,
+        requiresSecureDecryption,
+        /* requiresTunnelingDecoder= */ true
+      )
+      if (tunnelingDecoderInfos.isNotEmpty()) {
+        val tunnelingDecoderInfo =
+          MediaCodecUtil.getDecoderInfosSortedByFormatSupport(tunnelingDecoderInfos, format)[0]
+        if (tunnelingDecoderInfo.isFormatSupported(format) &&
+          tunnelingDecoderInfo.isSeamlessAdaptationSupported(format)
+        ) {
+          tunnelingSupport = TUNNELING_SUPPORTED
         }
       }
     }
 
     return RendererCapabilities.create(
-        formatSupport,
-        adaptiveSupport,
-        tunnelingSupport,
-        hardwareAccelerationSupport,
-        decoderSupport);
+      formatSupport,
+      adaptiveSupport,
+      tunnelingSupport,
+      hardwareAccelerationSupport,
+      decoderSupport
+    )
   }
 
-  @Override
-  protected List<MediaCodecInfo> getDecoderInfos(
-      MediaCodecSelector mediaCodecSelector, Format format, boolean requiresSecureDecoder)
-      throws DecoderQueryException {
+  @Throws(DecoderQueryException::class)
+  override fun getDecoderInfos(
+    mediaCodecSelector: MediaCodecSelector,
+    format: Format,
+    requiresSecureDecoder: Boolean
+  ): List<MediaCodecInfo> {
     return MediaCodecUtil.getDecoderInfosSortedByFormatSupport(
-        getDecoderInfos(context, mediaCodecSelector, format, requiresSecureDecoder, tunneling),
-        format);
+      getDecoderInfosForFormat(context, mediaCodecSelector, format, requiresSecureDecoder, tunneling),
+      format
+    )
   }
 
-  /**
-   * Returns a list of decoders that can decode media in the specified format, in the priority order
-   * specified by the {@link MediaCodecSelector}. Note that since the {@link MediaCodecSelector}
-   * only has access to {@link Format#sampleMimeType}, the list is not ordered to account for
-   * whether each decoder supports the details of the format (e.g., taking into account the format's
-   * profile, level, resolution and so on). {@link
-   * MediaCodecUtil#getDecoderInfosSortedByFormatSupport} can be used to further sort the list into
-   * an order where decoders that fully support the format come first.
-   *
-   * @param mediaCodecSelector The decoder selector.
-   * @param format The {@link Format} for which a decoder is required.
-   * @param requiresSecureDecoder Whether a secure decoder is required.
-   * @param requiresTunnelingDecoder Whether a tunneling decoder is required.
-   * @return A list of {@link MediaCodecInfo}s corresponding to decoders. May be empty.
-   * @throws DecoderQueryException Thrown if there was an error querying decoders.
-   */
-  private static List<MediaCodecInfo> getDecoderInfos(
-      Context context,
-      MediaCodecSelector mediaCodecSelector,
-      Format format,
-      boolean requiresSecureDecoder,
-      boolean requiresTunnelingDecoder)
-      throws DecoderQueryException {
-    @Nullable String mimeType = format.sampleMimeType;
-    if (mimeType == null) {
-      return ImmutableList.of();
-    }
-    List<MediaCodecInfo> decoderInfos =
-        mediaCodecSelector.getDecoderInfos(
-            mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
-    @Nullable String alternativeMimeType = MediaCodecUtil.getAlternativeCodecMimeType(format);
-    if (alternativeMimeType == null) {
-      return ImmutableList.copyOf(decoderInfos);
-    }
-    List<MediaCodecInfo> alternativeDecoderInfos =
-        mediaCodecSelector.getDecoderInfos(
-            alternativeMimeType, requiresSecureDecoder, requiresTunnelingDecoder);
-    if (Util.SDK_INT >= 26
-        && MimeTypes.VIDEO_DOLBY_VISION.equals(format.sampleMimeType)
-        && !alternativeDecoderInfos.isEmpty()
-        && !Api26.doesDisplaySupportDolbyVision(context)) {
-      return ImmutableList.copyOf(alternativeDecoderInfos);
-    }
-    return ImmutableList.<MediaCodecInfo>builder()
-        .addAll(decoderInfos)
-        .addAll(alternativeDecoderInfos)
-        .build();
-  }
-
-  @RequiresApi(26)
-  private static final class Api26 {
-    @DoNotInline
-    public static boolean doesDisplaySupportDolbyVision(Context context) {
-      boolean supportsDolbyVision = false;
-      DisplayManager displayManager =
-          (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
-      Display display =
-          (displayManager != null) ? displayManager.getDisplay(DEFAULT_DISPLAY) : null;
-      if (display != null && display.isHdr()) {
-        int[] supportedHdrTypes = display.getHdrCapabilities().getSupportedHdrTypes();
-        for (int hdrType : supportedHdrTypes) {
-          if (hdrType == Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION) {
-            supportsDolbyVision = true;
-            break;
-          }
-        }
-      }
-      return supportsDolbyVision;
-    }
-  }
-
-  @Override
-  protected void onEnabled(boolean joining, boolean mayRenderStartOfStream)
-      throws ExoPlaybackException {
-    super.onEnabled(joining, mayRenderStartOfStream);
-    boolean tunneling = getConfiguration().tunneling;
-    checkState(!tunneling || tunnelingAudioSessionId != C.AUDIO_SESSION_ID_UNSET);
+  @Throws(ExoPlaybackException::class)
+  override fun onEnabled(joining: Boolean, mayRenderStartOfStream: Boolean) {
+    super.onEnabled(joining, mayRenderStartOfStream)
+    val tunneling = getConfiguration().tunneling
+    checkState(!tunneling || tunnelingAudioSessionId != C.AUDIO_SESSION_ID_UNSET)
     if (this.tunneling != tunneling) {
-      this.tunneling = tunneling;
-      releaseCodec();
+      this.tunneling = tunneling
+      releaseCodec()
     }
-    eventDispatcher.enabled(decoderCounters);
-    mayRenderFirstFrameAfterEnableIfNotStarted = mayRenderStartOfStream;
-    renderedFirstFrameAfterEnable = false;
+    eventDispatcher.enabled(decoderCounters)
+    mayRenderFirstFrameAfterEnableIfNotStarted = mayRenderStartOfStream
+    renderedFirstFrameAfterEnable = false
   }
 
-  @Override
-  protected void onPositionReset(long positionUs, boolean joining) throws ExoPlaybackException {
-    super.onPositionReset(positionUs, joining);
-    clearRenderedFirstFrame();
-    frameReleaseHelper.onPositionReset();
-    lastBufferPresentationTimeUs = C.TIME_UNSET;
-    initialPositionUs = C.TIME_UNSET;
-    consecutiveDroppedFrameCount = 0;
+  @Throws(ExoPlaybackException::class)
+  override fun onPositionReset(positionUs: Long, joining: Boolean) {
+    super.onPositionReset(positionUs, joining)
+    clearRenderedFirstFrame()
+    frameReleaseHelper.onPositionReset()
+    lastBufferPresentationTimeUs = C.TIME_UNSET
+    initialPositionUs = C.TIME_UNSET
+    consecutiveDroppedFrameCount = 0
     if (joining) {
-      setJoiningDeadlineMs();
+      setJoiningDeadlineMs()
     } else {
-      joiningDeadlineMs = C.TIME_UNSET;
+      joiningDeadlineMs = C.TIME_UNSET
     }
   }
 
-  @Override
-  public boolean isReady() {
-    if (super.isReady()
-        && (renderedFirstFrameAfterReset
-            || (placeholderSurface != null && surface == placeholderSurface)
-            || getCodec() == null
-            || tunneling)) {
+  override fun isReady(): Boolean {
+    if (super.isReady() &&
+      (renderedFirstFrameAfterReset ||
+        (placeholderSurface != null && surface == placeholderSurface) ||
+        getCodec() == null ||
+        tunneling)
+    ) {
       // Ready. If we were joining then we've now joined, so clear the joining deadline.
-      joiningDeadlineMs = C.TIME_UNSET;
-      return true;
+      joiningDeadlineMs = C.TIME_UNSET
+      return true
     } else if (joiningDeadlineMs == C.TIME_UNSET) {
       // Not joining.
-      return false;
+      return false
     } else if (SystemClock.elapsedRealtime() < joiningDeadlineMs) {
       // Joining and still within the joining deadline.
-      return true;
+      return true
     } else {
       // The joining deadline has been exceeded. Give up and clear the deadline.
-      joiningDeadlineMs = C.TIME_UNSET;
-      return false;
+      joiningDeadlineMs = C.TIME_UNSET
+      return false
     }
   }
 
-  @Override
-  protected void onStarted() {
-    super.onStarted();
-    droppedFrames = 0;
-    droppedFrameAccumulationStartTimeMs = SystemClock.elapsedRealtime();
-    lastRenderRealtimeUs = SystemClock.elapsedRealtime() * 1000;
-    totalVideoFrameProcessingOffsetUs = 0;
-    videoFrameProcessingOffsetCount = 0;
-    frameReleaseHelper.onStarted();
+  override fun onStarted() {
+    super.onStarted()
+    droppedFrames = 0
+    droppedFrameAccumulationStartTimeMs = SystemClock.elapsedRealtime()
+    lastRenderRealtimeUs = SystemClock.elapsedRealtime() * 1000
+    totalVideoFrameProcessingOffsetUs = 0
+    videoFrameProcessingOffsetCount = 0
+    frameReleaseHelper.onStarted()
   }
 
-  @Override
-  protected void onStopped() {
-    joiningDeadlineMs = C.TIME_UNSET;
-    maybeNotifyDroppedFrames();
-    maybeNotifyVideoFrameProcessingOffset();
-    frameReleaseHelper.onStopped();
-    super.onStopped();
+  override fun onStopped() {
+    joiningDeadlineMs = C.TIME_UNSET
+    maybeNotifyDroppedFrames()
+    maybeNotifyVideoFrameProcessingOffset()
+    frameReleaseHelper.onStopped()
+    super.onStopped()
   }
 
-  @Override
-  protected void onDisabled() {
-    clearReportedVideoSize();
-    clearRenderedFirstFrame();
-    haveReportedFirstFrameRenderedForCurrentSurface = false;
-    tunnelingOnFrameRenderedListener = null;
+  override fun onDisabled() {
+    clearReportedVideoSize()
+    clearRenderedFirstFrame()
+    haveReportedFirstFrameRenderedForCurrentSurface = false
+    tunnelingOnFrameRenderedListener = null
     try {
-      super.onDisabled();
+      super.onDisabled()
     } finally {
-      eventDispatcher.disabled(decoderCounters);
+      eventDispatcher.disabled(decoderCounters)
     }
   }
 
-  @TargetApi(17) // Needed for placeholderSurface usage, as it is always null on API level 16.
-  @Override
-  protected void onReset() {
+  override fun onReset() {
     try {
-      super.onReset();
+      super.onReset()
     } finally {
       if (placeholderSurface != null) {
-        releasePlaceholderSurface();
+        releasePlaceholderSurface()
       }
     }
   }
 
-  @Override
-  public void handleMessage(@MessageType int messageType, @Nullable Object message)
-      throws ExoPlaybackException {
-    switch (messageType) {
-      case MSG_SET_VIDEO_OUTPUT:
-        setOutput(message);
-        break;
-      case MSG_SET_SCALING_MODE:
-        scalingMode = (Integer) message;
-        @Nullable MediaCodecAdapter codec = getCodec();
+  @Throws(ExoPlaybackException::class)
+  override fun handleMessage(messageType: Int, message: Any?) {
+    when (messageType) {
+      Renderer.MSG_SET_VIDEO_OUTPUT -> setOutput(message)
+      Renderer.MSG_SET_SCALING_MODE -> {
+        scalingMode = message as Int
+        val codec = getCodec()
         if (codec != null) {
-          codec.setVideoScalingMode(scalingMode);
+          codec.setVideoScalingMode(scalingMode)
         }
-        break;
-      case MSG_SET_CHANGE_FRAME_RATE_STRATEGY:
-        frameReleaseHelper.setChangeFrameRateStrategy((int) message);
-        break;
-      case MSG_SET_VIDEO_FRAME_METADATA_LISTENER:
-        frameMetadataListener = (VideoFrameMetadataListener) message;
-        break;
-      case MSG_SET_AUDIO_SESSION_ID:
-        int tunnelingAudioSessionId = (int) message;
+      }
+      Renderer.MSG_SET_CHANGE_FRAME_RATE_STRATEGY -> {
+        frameReleaseHelper.setChangeFrameRateStrategy(message as Int)
+      }
+      Renderer.MSG_SET_VIDEO_FRAME_METADATA_LISTENER -> {
+        frameMetadataListener = message as VideoFrameMetadataListener?
+      }
+      Renderer.MSG_SET_AUDIO_SESSION_ID -> {
+        val tunnelingAudioSessionId = message as Int
         if (this.tunnelingAudioSessionId != tunnelingAudioSessionId) {
-          this.tunnelingAudioSessionId = tunnelingAudioSessionId;
+          this.tunnelingAudioSessionId = tunnelingAudioSessionId
           if (tunneling) {
-            releaseCodec();
+            releaseCodec()
           }
         }
-        break;
-      case MSG_SET_AUDIO_ATTRIBUTES:
-      case MSG_SET_AUX_EFFECT_INFO:
-      case MSG_SET_CAMERA_MOTION_LISTENER:
-      case MSG_SET_SKIP_SILENCE_ENABLED:
-      case MSG_SET_VOLUME:
-      case MSG_SET_WAKEUP_LISTENER:
-      default:
-        super.handleMessage(messageType, message);
+      }
+      else -> super.handleMessage(messageType, message)
     }
   }
 
-  private void setOutput(@Nullable Object output) throws ExoPlaybackException {
+  @Throws(ExoPlaybackException::class)
+  private fun setOutput(output: Any?) {
     // Handle unsupported (i.e., non-Surface) outputs by clearing the surface.
-    @Nullable Surface surface = output instanceof Surface ? (Surface) output : null;
+    var surface = if (output is Surface) output else null
 
     if (surface == null) {
       // Use a placeholder surface if possible.
       if (placeholderSurface != null) {
-        surface = placeholderSurface;
+        surface = placeholderSurface
       } else {
-        MediaCodecInfo codecInfo = getCodecInfo();
+        val codecInfo = getCodecInfo()
         if (codecInfo != null && shouldUsePlaceholderSurface(codecInfo)) {
-          placeholderSurface = PlaceholderSurface.newInstanceV17(context, codecInfo.secure);
-          surface = placeholderSurface;
+          placeholderSurface = PlaceholderSurface.newInstanceV17(context, codecInfo.secure)
+          surface = placeholderSurface
         }
       }
     }
 
     // We only need to update the codec if the surface has changed.
     if (this.surface != surface) {
-      this.surface = surface;
-      frameReleaseHelper.onSurfaceChanged(surface);
-      haveReportedFirstFrameRenderedForCurrentSurface = false;
+      this.surface = surface
+      frameReleaseHelper.onSurfaceChanged(surface)
+      haveReportedFirstFrameRenderedForCurrentSurface = false
 
-      @State int state = getState();
-      @Nullable MediaCodecAdapter codec = getCodec();
+      val state = getState()
+      val codec = getCodec()
       if (codec != null) {
         if (Util.SDK_INT >= 23 && surface != null && !codecNeedsSetOutputSurfaceWorkaround) {
-          setOutputSurfaceV23(codec, surface);
+          setOutputSurfaceV23(codec, surface)
         } else {
-          releaseCodec();
-          maybeInitCodecOrBypass();
+          releaseCodec()
+          maybeInitCodecOrBypass()
         }
       }
       if (surface != null && surface != placeholderSurface) {
         // If we know the video size, report it again immediately.
-        maybeRenotifyVideoSizeChanged();
+        maybeRenotifyVideoSizeChanged()
         // We haven't rendered to the new surface yet.
-        clearRenderedFirstFrame();
-        if (state == STATE_STARTED) {
-          setJoiningDeadlineMs();
+        clearRenderedFirstFrame()
+        if (state == Renderer.STATE_STARTED) {
+          setJoiningDeadlineMs()
         }
       } else {
         // The surface has been removed.
-        clearReportedVideoSize();
-        clearRenderedFirstFrame();
+        clearReportedVideoSize()
+        clearRenderedFirstFrame()
       }
     } else if (surface != null && surface != placeholderSurface) {
       // The surface is set and unchanged. If we know the video size and/or have already rendered to
       // the surface, report these again immediately.
-      maybeRenotifyVideoSizeChanged();
-      maybeRenotifyRenderedFirstFrame();
+      maybeRenotifyVideoSizeChanged()
+      maybeRenotifyRenderedFirstFrame()
     }
   }
 
-  @Override
-  protected boolean shouldInitCodec(MediaCodecInfo codecInfo) {
-    return surface != null || shouldUsePlaceholderSurface(codecInfo);
+  override fun shouldInitCodec(codecInfo: MediaCodecInfo): Boolean {
+    return surface != null || shouldUsePlaceholderSurface(codecInfo)
   }
 
-  @Override
-  protected boolean getCodecNeedsEosPropagation() {
+  override fun getCodecNeedsEosPropagation(): Boolean {
     // Since API 23, onFrameRenderedListener allows for detection of the renderer EOS.
-    return tunneling && Util.SDK_INT < 23;
+    return tunneling && Util.SDK_INT < 23
   }
 
-  @TargetApi(17) // Needed for placeHolderSurface usage, as it is always null on API level 16.
-  @Override
-  protected MediaCodecAdapter.Configuration getMediaCodecConfiguration(
-      MediaCodecInfo codecInfo,
-      Format format,
-      @Nullable MediaCrypto crypto,
-      float codecOperatingRate) {
-    if (placeholderSurface != null && placeholderSurface.secure != codecInfo.secure) {
+  override fun getMediaCodecConfiguration(
+    codecInfo: MediaCodecInfo,
+    format: Format,
+    crypto: MediaCrypto?,
+    codecOperatingRate: Float
+  ): MediaCodecAdapter.Configuration {
+    val currentPlaceholderSurface = placeholderSurface
+    if (currentPlaceholderSurface != null && currentPlaceholderSurface.secure != codecInfo.secure) {
       // We can't re-use the current DummySurface instance with the new decoder.
-      releasePlaceholderSurface();
+      releasePlaceholderSurface()
     }
-    String codecMimeType = codecInfo.codecMimeType;
-    codecMaxValues = getCodecMaxValues(codecInfo, format, getStreamFormats());
-    MediaFormat mediaFormat =
-        getMediaFormat(
-            format,
-            codecMimeType,
-            codecMaxValues,
-            codecOperatingRate,
-            deviceNeedsNoPostProcessWorkaround,
-            tunneling ? tunnelingAudioSessionId : C.AUDIO_SESSION_ID_UNSET);
+    val codecMimeType = codecInfo.codecMimeType
+    val maxValues = getCodecMaxValues(codecInfo, format, getStreamFormats())
+    codecMaxValues = maxValues
+    val mediaFormat = getMediaFormat(
+      format,
+      codecMimeType,
+      maxValues,
+      codecOperatingRate,
+      deviceNeedsNoPostProcessWorkaround,
+      if (tunneling) tunnelingAudioSessionId else C.AUDIO_SESSION_ID_UNSET
+    )
     if (surface == null) {
       if (!shouldUsePlaceholderSurface(codecInfo)) {
-        throw new IllegalStateException();
+        throw IllegalStateException()
       }
       if (placeholderSurface == null) {
-        placeholderSurface = PlaceholderSurface.newInstanceV17(context, codecInfo.secure);
+        placeholderSurface = PlaceholderSurface.newInstanceV17(context, codecInfo.secure)
       }
-      surface = placeholderSurface;
+      surface = placeholderSurface
     }
     return MediaCodecAdapter.Configuration.createForVideoDecoding(
-        codecInfo, mediaFormat, format, surface, crypto);
+      codecInfo, mediaFormat, format, surface, crypto
+    )
   }
 
-  @Override
-  protected DecoderReuseEvaluation canReuseCodec(
-      MediaCodecInfo codecInfo, Format oldFormat, Format newFormat) {
-    DecoderReuseEvaluation evaluation = codecInfo.canReuseCodec(oldFormat, newFormat);
+  override fun canReuseCodec(
+    codecInfo: MediaCodecInfo,
+    oldFormat: Format,
+    newFormat: Format
+  ): DecoderReuseEvaluation {
+    val evaluation = codecInfo.canReuseCodec(oldFormat, newFormat)
+    val maxValues = codecMaxValues!!
 
-    @DecoderDiscardReasons int discardReasons = evaluation.discardReasons;
-    if (newFormat.width > codecMaxValues.width || newFormat.height > codecMaxValues.height) {
-      discardReasons |= DISCARD_REASON_VIDEO_MAX_RESOLUTION_EXCEEDED;
+    var discardReasons = evaluation.discardReasons
+    if (newFormat.width > maxValues.width || newFormat.height > maxValues.height) {
+      discardReasons = discardReasons or DISCARD_REASON_VIDEO_MAX_RESOLUTION_EXCEEDED
     }
-    if (getMaxInputSize(codecInfo, newFormat) > codecMaxValues.inputSize) {
-      discardReasons |= DISCARD_REASON_MAX_INPUT_SIZE_EXCEEDED;
+    if (getMaxInputSize(codecInfo, newFormat) > maxValues.inputSize) {
+      discardReasons = discardReasons or DISCARD_REASON_MAX_INPUT_SIZE_EXCEEDED
     }
 
-    return new DecoderReuseEvaluation(
-        codecInfo.name,
-        oldFormat,
-        newFormat,
-        discardReasons != 0 ? REUSE_RESULT_NO : evaluation.result,
-        discardReasons);
+    return DecoderReuseEvaluation(
+      codecInfo.name,
+      oldFormat,
+      newFormat,
+      if (discardReasons != 0) REUSE_RESULT_NO else evaluation.result,
+      discardReasons
+    )
   }
 
   @CallSuper
-  @Override
-  protected void resetCodecStateForFlush() {
-    super.resetCodecStateForFlush();
-    buffersInCodecCount = 0;
+  override fun resetCodecStateForFlush() {
+    super.resetCodecStateForFlush()
+    buffersInCodecCount = 0
   }
 
-  @Override
-  public void setPlaybackSpeed(float currentPlaybackSpeed, float targetPlaybackSpeed)
-      throws ExoPlaybackException {
-    super.setPlaybackSpeed(currentPlaybackSpeed, targetPlaybackSpeed);
-    frameReleaseHelper.onPlaybackSpeed(currentPlaybackSpeed);
+  @Throws(ExoPlaybackException::class)
+  override fun setPlaybackSpeed(currentPlaybackSpeed: Float, targetPlaybackSpeed: Float) {
+    super.setPlaybackSpeed(currentPlaybackSpeed, targetPlaybackSpeed)
+    frameReleaseHelper.onPlaybackSpeed(currentPlaybackSpeed)
   }
 
-  /**
-   * Returns a maximum input size for a given codec and format.
-   *
-   * @param codecInfo Information about the {@link MediaCodec} being configured.
-   * @param format The format.
-   * @return A maximum input size in bytes, or {@link Format#NO_VALUE} if a maximum could not be
-   *     determined.
-   */
-  public static int getCodecMaxInputSize(MediaCodecInfo codecInfo, Format format) {
-    int width = format.width;
-    int height = format.height;
-    if (width == Format.NO_VALUE || height == Format.NO_VALUE) {
-      // We can't infer a maximum input size without video dimensions.
-      return Format.NO_VALUE;
-    }
-
-    String sampleMimeType = format.sampleMimeType;
-    if (MimeTypes.VIDEO_DOLBY_VISION.equals(sampleMimeType)) {
-      // Dolby vision can be a wrapper around H264 or H265. We assume it's wrapping H265 by default
-      // because it's the common case, and because some devices may fail to allocate the codec when
-      // the larger buffer size required for H264 is requested. We size buffers for H264 only if the
-      // format contains sufficient information for us to determine unambiguously that it's a H264
-      // profile.
-      sampleMimeType = MimeTypes.VIDEO_H265;
-      @Nullable
-      Pair<Integer, Integer> codecProfileAndLevel = MediaCodecUtil.getCodecProfileAndLevel(format);
-      if (codecProfileAndLevel != null) {
-        int profile = codecProfileAndLevel.first;
-        if (profile == CodecProfileLevel.DolbyVisionProfileDvavSe
-            || profile == CodecProfileLevel.DolbyVisionProfileDvavPer
-            || profile == CodecProfileLevel.DolbyVisionProfileDvavPen) {
-          sampleMimeType = MimeTypes.VIDEO_H264;
-        }
-      }
-    }
-
-    // Attempt to infer a maximum input size from the format.
-    switch (sampleMimeType) {
-      case MimeTypes.VIDEO_H263:
-      case MimeTypes.VIDEO_MP4V:
-      case MimeTypes.VIDEO_AV1:
-        // Assume a min compression of 2 similar to the platform's C2SoftAomDec.cpp.
-      case MimeTypes.VIDEO_VP8:
-        // Assume a min compression of 2 similar to the platform's SoftVPX.cpp.
-        return getMaxSampleSize(/* pixelCount= */ width * height, /* minCompressionRatio= */ 2);
-      case MimeTypes.VIDEO_H265:
-        // Assume a min compression of 2 similar to the platform's C2SoftHevcDec.cpp, but restrict
-        // the minimum size.
-        return max(
-            HEVC_MAX_INPUT_SIZE_THRESHOLD,
-            getMaxSampleSize(/* pixelCount= */ width * height, /* minCompressionRatio= */ 2));
-      case MimeTypes.VIDEO_H264:
-        if ("BRAVIA 4K 2015".equals(Util.MODEL) // Sony Bravia 4K
-            || ("Amazon".equals(Util.MANUFACTURER)
-                && ("KFSOWI".equals(Util.MODEL) // Kindle Soho
-                    || ("AFTS".equals(Util.MODEL) && codecInfo.secure)))) { // Fire TV Gen 2
-          // Use the default value for cases where platform limitations may prevent buffers of the
-          // calculated maximum input size from being allocated.
-          return Format.NO_VALUE;
-        }
-        // Round up width/height to an integer number of macroblocks.
-        int maxPixels = Util.ceilDivide(width, 16) * Util.ceilDivide(height, 16) * 16 * 16;
-        return getMaxSampleSize(maxPixels, /* minCompressionRatio= */ 2);
-      case MimeTypes.VIDEO_VP9:
-        return getMaxSampleSize(/* pixelCount= */ width * height, /* minCompressionRatio= */ 4);
-      default:
-        // Leave the default max input size.
-        return Format.NO_VALUE;
-    }
-  }
-
-  @Override
-  protected float getCodecOperatingRateV23(
-      float targetPlaybackSpeed, Format format, Format[] streamFormats) {
+  override fun getCodecOperatingRateV23(
+    targetPlaybackSpeed: Float,
+    format: Format,
+    streamFormats: Array<out Format>
+  ): Float {
     // Use the highest known stream frame-rate up front, to avoid having to reconfigure the codec
     // should an adaptive switch to that stream occur.
-    float maxFrameRate = -1;
-    for (Format streamFormat : streamFormats) {
-      float streamFrameRate = streamFormat.frameRate;
-      if (streamFrameRate != Format.NO_VALUE) {
-        maxFrameRate = max(maxFrameRate, streamFrameRate);
+    var maxFrameRate = -1f
+    for (streamFormat in streamFormats) {
+      val streamFrameRate = streamFormat.frameRate
+      if (streamFrameRate != Format.NO_VALUE.toFloat()) {
+        maxFrameRate = max(maxFrameRate, streamFrameRate)
       }
     }
-    return maxFrameRate == -1 ? CODEC_OPERATING_RATE_UNSET : (maxFrameRate * targetPlaybackSpeed);
+    return if (maxFrameRate == -1f) CODEC_OPERATING_RATE_UNSET else maxFrameRate * targetPlaybackSpeed
   }
 
-  @Override
-  protected void onCodecInitialized(
-      String name,
-      MediaCodecAdapter.Configuration configuration,
-      long initializedTimestampMs,
-      long initializationDurationMs) {
-    eventDispatcher.decoderInitialized(name, initializedTimestampMs, initializationDurationMs);
-    codecNeedsSetOutputSurfaceWorkaround = codecNeedsSetOutputSurfaceWorkaround(name);
+  override fun onCodecInitialized(
+    name: String,
+    configuration: MediaCodecAdapter.Configuration,
+    initializedTimestampMs: Long,
+    initializationDurationMs: Long
+  ) {
+    eventDispatcher.decoderInitialized(name, initializedTimestampMs, initializationDurationMs)
+    codecNeedsSetOutputSurfaceWorkaround = codecNeedsSetOutputSurfaceWorkaround(name)
     codecHandlesHdr10PlusOutOfBandMetadata =
-        checkNotNull(getCodecInfo()).isHdr10PlusOutOfBandMetadataSupported();
+      checkNotNull(getCodecInfo())!!.isHdr10PlusOutOfBandMetadataSupported()
     if (Util.SDK_INT >= 23 && tunneling) {
-      tunnelingOnFrameRenderedListener = new OnFrameRenderedListenerV23(checkNotNull(getCodec()));
+      tunnelingOnFrameRenderedListener = OnFrameRenderedListenerV23(checkNotNull(getCodec())!!)
     }
   }
 
-  @Override
-  protected void onCodecReleased(String name) {
-    eventDispatcher.decoderReleased(name);
+  override fun onCodecReleased(name: String) {
+    eventDispatcher.decoderReleased(name)
   }
 
-  @Override
-  protected void onCodecError(Exception codecError) {
-    Log.e(TAG, "Video codec error", codecError);
-    eventDispatcher.videoCodecError(codecError);
+  override fun onCodecError(codecError: Exception) {
+    Log.e(TAG, "Video codec error", codecError)
+    eventDispatcher.videoCodecError(codecError)
   }
 
-  @Override
-  @Nullable
-  protected DecoderReuseEvaluation onInputFormatChanged(FormatHolder formatHolder)
-      throws ExoPlaybackException {
-    @Nullable DecoderReuseEvaluation evaluation = super.onInputFormatChanged(formatHolder);
-    eventDispatcher.inputFormatChanged(formatHolder.format, evaluation);
-    return evaluation;
+  @Throws(ExoPlaybackException::class)
+  override fun onInputFormatChanged(formatHolder: FormatHolder): DecoderReuseEvaluation? {
+    val evaluation = super.onInputFormatChanged(formatHolder)
+    eventDispatcher.inputFormatChanged(formatHolder.format!!, evaluation)
+    return evaluation
   }
 
-  /**
-   * Called immediately before an input buffer is queued into the codec.
-   *
-   * <p>In tunneling mode for pre Marshmallow, the buffer is treated as if immediately output.
-   *
-   * @param buffer The buffer to be queued.
-   * @throws ExoPlaybackException Thrown if an error occurs handling the input buffer.
-   */
   @CallSuper
-  @Override
-  protected void onQueueInputBuffer(DecoderInputBuffer buffer) throws ExoPlaybackException {
+  @Throws(ExoPlaybackException::class)
+  override fun onQueueInputBuffer(buffer: DecoderInputBuffer) {
     // In tunneling mode the device may do frame rate conversion, so in general we can't keep track
     // of the number of buffers in the codec.
     if (!tunneling) {
-      buffersInCodecCount++;
+      buffersInCodecCount++
     }
     if (Util.SDK_INT < 23 && tunneling) {
       // In tunneled mode before API 23 we don't have a way to know when the buffer is output, so
       // treat it as if it were output immediately.
-      onProcessedTunneledBuffer(buffer.timeUs);
+      onProcessedTunneledBuffer(buffer.timeUs)
     }
   }
 
-  @Override
-  protected void onOutputFormatChanged(Format format, @Nullable MediaFormat mediaFormat) {
-    @Nullable MediaCodecAdapter codec = getCodec();
+  override fun onOutputFormatChanged(format: Format, mediaFormat: MediaFormat?) {
+    val codec = getCodec()
     if (codec != null) {
       // Must be applied each time the output format changes.
-      codec.setVideoScalingMode(scalingMode);
+      codec.setVideoScalingMode(scalingMode)
     }
     if (tunneling) {
-      currentWidth = format.width;
-      currentHeight = format.height;
+      currentWidth = format.width
+      currentHeight = format.height
     } else {
-      checkNotNull(mediaFormat);
-      boolean hasCrop =
-          mediaFormat.containsKey(KEY_CROP_RIGHT)
-              && mediaFormat.containsKey(KEY_CROP_LEFT)
-              && mediaFormat.containsKey(KEY_CROP_BOTTOM)
-              && mediaFormat.containsKey(KEY_CROP_TOP);
+      checkNotNull(mediaFormat)
+      val hasCrop =
+        mediaFormat!!.containsKey(KEY_CROP_RIGHT) &&
+          mediaFormat.containsKey(KEY_CROP_LEFT) &&
+          mediaFormat.containsKey(KEY_CROP_BOTTOM) &&
+          mediaFormat.containsKey(KEY_CROP_TOP)
       currentWidth =
-          hasCrop
-              ? mediaFormat.getInteger(KEY_CROP_RIGHT) - mediaFormat.getInteger(KEY_CROP_LEFT) + 1
-              : mediaFormat.getInteger(MediaFormat.KEY_WIDTH);
+        if (hasCrop) {
+          mediaFormat.getInteger(KEY_CROP_RIGHT) - mediaFormat.getInteger(KEY_CROP_LEFT) + 1
+        } else {
+          mediaFormat.getInteger(MediaFormat.KEY_WIDTH)
+        }
       currentHeight =
-          hasCrop
-              ? mediaFormat.getInteger(KEY_CROP_BOTTOM) - mediaFormat.getInteger(KEY_CROP_TOP) + 1
-              : mediaFormat.getInteger(MediaFormat.KEY_HEIGHT);
+        if (hasCrop) {
+          mediaFormat.getInteger(KEY_CROP_BOTTOM) - mediaFormat.getInteger(KEY_CROP_TOP) + 1
+        } else {
+          mediaFormat.getInteger(MediaFormat.KEY_HEIGHT)
+        }
     }
-    currentPixelWidthHeightRatio = format.pixelWidthHeightRatio;
+    currentPixelWidthHeightRatio = format.pixelWidthHeightRatio
     if (Util.SDK_INT >= 21) {
       // On API level 21 and above the decoder applies the rotation when rendering to the surface.
       // Hence currentUnappliedRotation should always be 0. For 90 and 270 degree rotations, we need
       // to flip the width, height and pixel aspect ratio to reflect the rotation that was applied.
       if (format.rotationDegrees == 90 || format.rotationDegrees == 270) {
-        int rotatedHeight = currentWidth;
-        currentWidth = currentHeight;
-        currentHeight = rotatedHeight;
-        currentPixelWidthHeightRatio = 1 / currentPixelWidthHeightRatio;
+        val rotatedHeight = currentWidth
+        currentWidth = currentHeight
+        currentHeight = rotatedHeight
+        currentPixelWidthHeightRatio = 1 / currentPixelWidthHeightRatio
       }
     } else {
       // On API level 20 and below the decoder does not apply the rotation.
-      currentUnappliedRotationDegrees = format.rotationDegrees;
+      currentUnappliedRotationDegrees = format.rotationDegrees
     }
-    frameReleaseHelper.onFormatChanged(format.frameRate);
+    frameReleaseHelper.onFormatChanged(format.frameRate)
   }
 
-  @Override
-  @TargetApi(29) // codecHandlesHdr10PlusOutOfBandMetadata is false if Util.SDK_INT < 29
-  protected void handleInputBufferSupplementalData(DecoderInputBuffer buffer)
-      throws ExoPlaybackException {
+  @Throws(ExoPlaybackException::class)
+  override fun handleInputBufferSupplementalData(buffer: DecoderInputBuffer) {
     if (!codecHandlesHdr10PlusOutOfBandMetadata) {
-      return;
+      return
     }
-    ByteBuffer data = checkNotNull(buffer.supplementalData);
+    val data = checkNotNull(buffer.supplementalData)!!
     if (data.remaining() >= 7) {
       // Check for HDR10+ out-of-band metadata. See User_data_registered_itu_t_t35 in ST 2094-40.
-      byte ituTT35CountryCode = data.get();
-      int ituTT35TerminalProviderCode = data.getShort();
-      int ituTT35TerminalProviderOrientedCode = data.getShort();
-      byte applicationIdentifier = data.get();
-      byte applicationVersion = data.get();
-      data.position(0);
-      if (ituTT35CountryCode == (byte) 0xB5
-          && ituTT35TerminalProviderCode == 0x003C
-          && ituTT35TerminalProviderOrientedCode == 0x0001
-          && applicationIdentifier == 4
-          && (applicationVersion == 0 || applicationVersion == 1)) {
+      val ituTT35CountryCode = data.get()
+      val ituTT35TerminalProviderCode = data.short
+      val ituTT35TerminalProviderOrientedCode = data.short
+      val applicationIdentifier = data.get()
+      val applicationVersion = data.get()
+      data.position(0)
+      if (ituTT35CountryCode == 0xB5.toByte() &&
+        ituTT35TerminalProviderCode.toInt() == 0x003C &&
+        ituTT35TerminalProviderOrientedCode.toInt() == 0x0001 &&
+        applicationIdentifier.toInt() == 4 &&
+        (applicationVersion.toInt() == 0 || applicationVersion.toInt() == 1)
+      ) {
         // The metadata size may vary so allocate a new array every time. This is not too
         // inefficient because the metadata is only a few tens of bytes.
-        byte[] hdr10PlusInfo = new byte[data.remaining()];
-        data.get(hdr10PlusInfo);
-        data.position(0);
-        setHdr10PlusInfoV29(getCodec(), hdr10PlusInfo);
+        val hdr10PlusInfo = ByteArray(data.remaining())
+        data.get(hdr10PlusInfo)
+        data.position(0)
+        setHdr10PlusInfoV29(getCodec()!!, hdr10PlusInfo)
       }
     }
   }
 
-  @Override
-  protected boolean processOutputBuffer(
-      long positionUs,
-      long elapsedRealtimeUs,
-      @Nullable MediaCodecAdapter codec,
-      @Nullable ByteBuffer buffer,
-      int bufferIndex,
-      int bufferFlags,
-      int sampleCount,
-      long bufferPresentationTimeUs,
-      boolean isDecodeOnlyBuffer,
-      boolean isLastBuffer,
-      Format format)
-      throws ExoPlaybackException {
-    checkNotNull(codec); // Can not render video without codec
+  @Throws(ExoPlaybackException::class)
+  override fun processOutputBuffer(
+    positionUs: Long,
+    elapsedRealtimeUs: Long,
+    codec: MediaCodecAdapter?,
+    buffer: ByteBuffer?,
+    bufferIndex: Int,
+    bufferFlags: Int,
+    sampleCount: Int,
+    bufferPresentationTimeUs: Long,
+    isDecodeOnlyBuffer: Boolean,
+    isLastBuffer: Boolean,
+    format: Format?
+  ): Boolean {
+    val codecAdapter: MediaCodecAdapter = checkNotNull(codec)!! // Can not render video without codec
+    val formatFormat: Format = checkNotNull(format)!!
 
     if (initialPositionUs == C.TIME_UNSET) {
-      initialPositionUs = positionUs;
+      initialPositionUs = positionUs
     }
 
     if (bufferPresentationTimeUs != lastBufferPresentationTimeUs) {
-      frameReleaseHelper.onNextFrame(bufferPresentationTimeUs);
-      this.lastBufferPresentationTimeUs = bufferPresentationTimeUs;
+      frameReleaseHelper.onNextFrame(bufferPresentationTimeUs)
+      lastBufferPresentationTimeUs = bufferPresentationTimeUs
     }
 
-    long outputStreamOffsetUs = getOutputStreamOffsetUs();
-    long presentationTimeUs = bufferPresentationTimeUs - outputStreamOffsetUs;
+    val outputStreamOffsetUs = getOutputStreamOffsetUs()
+    val presentationTimeUs = bufferPresentationTimeUs - outputStreamOffsetUs
 
     if (isDecodeOnlyBuffer && !isLastBuffer) {
-      skipOutputBuffer(codec, bufferIndex, presentationTimeUs);
-      return true;
+      skipOutputBuffer(codecAdapter, bufferIndex, presentationTimeUs)
+      return true
     }
 
     // Note: Use of double rather than float is intentional for accuracy in the calculations below.
-    double playbackSpeed = getPlaybackSpeed();
-    boolean isStarted = getState() == STATE_STARTED;
-    long elapsedRealtimeNowUs = SystemClock.elapsedRealtime() * 1000;
+    val playbackSpeed = getPlaybackSpeed().toDouble()
+    val isStarted = getState() == Renderer.STATE_STARTED
+    val elapsedRealtimeNowUs = SystemClock.elapsedRealtime() * 1000
 
     // Calculate how early we are. In other words, the realtime duration that needs to elapse whilst
     // the renderer is started before the frame should be rendered. A negative value means that
     // we're already late.
-    long earlyUs = (long) ((bufferPresentationTimeUs - positionUs) / playbackSpeed);
+    var earlyUs = ((bufferPresentationTimeUs - positionUs) / playbackSpeed).toLong()
     if (isStarted) {
       // Account for the elapsed time since the start of this iteration of the rendering loop.
-      earlyUs -= elapsedRealtimeNowUs - elapsedRealtimeUs;
+      earlyUs -= elapsedRealtimeNowUs - elapsedRealtimeUs
     }
 
     if (surface == placeholderSurface) {
       // Skip frames in sync with playback, so we'll be at the right frame if the mode changes.
       if (isBufferLate(earlyUs)) {
-        skipOutputBuffer(codec, bufferIndex, presentationTimeUs);
-        updateVideoFrameProcessingOffsetCounters(earlyUs);
-        return true;
+        skipOutputBuffer(codecAdapter, bufferIndex, presentationTimeUs)
+        updateVideoFrameProcessingOffsetCounters(earlyUs)
+        return true
       }
-      return false;
+      return false
     }
 
-    long elapsedSinceLastRenderUs = elapsedRealtimeNowUs - lastRenderRealtimeUs;
-    boolean shouldRenderFirstFrame =
-        !renderedFirstFrameAfterEnable
-            ? (isStarted || mayRenderFirstFrameAfterEnableIfNotStarted)
-            : !renderedFirstFrameAfterReset;
-    // Don't force output until we joined and the position reached the current stream.
-    boolean forceRenderOutputBuffer =
-        joiningDeadlineMs == C.TIME_UNSET
-            && positionUs >= outputStreamOffsetUs
-            && (shouldRenderFirstFrame
-                || (isStarted && shouldForceRenderOutputBuffer(earlyUs, elapsedSinceLastRenderUs)));
-    if (forceRenderOutputBuffer) {
-      long releaseTimeNs = System.nanoTime();
-      notifyFrameMetadataListener(presentationTimeUs, releaseTimeNs, format);
-      if (Util.SDK_INT >= 21) {
-        renderOutputBufferV21(codec, bufferIndex, presentationTimeUs, releaseTimeNs);
+    val elapsedSinceLastRenderUs = elapsedRealtimeNowUs - lastRenderRealtimeUs
+    val shouldRenderFirstFrame =
+      if (!renderedFirstFrameAfterEnable) {
+        isStarted || mayRenderFirstFrameAfterEnableIfNotStarted
       } else {
-        renderOutputBuffer(codec, bufferIndex, presentationTimeUs);
+        !renderedFirstFrameAfterReset
       }
-      updateVideoFrameProcessingOffsetCounters(earlyUs);
-      return true;
+    // Don't force output until we joined and the position reached the current stream.
+    val forceRenderOutputBuffer =
+      joiningDeadlineMs == C.TIME_UNSET &&
+        positionUs >= outputStreamOffsetUs &&
+        (shouldRenderFirstFrame ||
+          (isStarted && shouldForceRenderOutputBuffer(earlyUs, elapsedSinceLastRenderUs)))
+    if (forceRenderOutputBuffer) {
+      val releaseTimeNs = System.nanoTime()
+      notifyFrameMetadataListener(presentationTimeUs, releaseTimeNs, formatFormat)
+      if (Util.SDK_INT >= 21) {
+        renderOutputBufferV21(codecAdapter, bufferIndex, presentationTimeUs, releaseTimeNs)
+      } else {
+        renderOutputBuffer(codecAdapter, bufferIndex, presentationTimeUs)
+      }
+      updateVideoFrameProcessingOffsetCounters(earlyUs)
+      return true
     }
 
     if (!isStarted || positionUs == initialPositionUs) {
-      return false;
+      return false
     }
 
     // Compute the buffer's desired release time in nanoseconds.
-    long systemTimeNs = System.nanoTime();
-    long unadjustedFrameReleaseTimeNs = systemTimeNs + (earlyUs * 1000);
+    val systemTimeNs = System.nanoTime()
+    val unadjustedFrameReleaseTimeNs = systemTimeNs + earlyUs * 1000
 
     // Apply a timestamp adjustment, if there is one.
-    long adjustedReleaseTimeNs = frameReleaseHelper.adjustReleaseTime(unadjustedFrameReleaseTimeNs);
-    earlyUs = (adjustedReleaseTimeNs - systemTimeNs) / 1000;
+    val adjustedReleaseTimeNs = frameReleaseHelper.adjustReleaseTime(unadjustedFrameReleaseTimeNs)
+    earlyUs = (adjustedReleaseTimeNs - systemTimeNs) / 1000
 
-    boolean treatDroppedBuffersAsSkipped = joiningDeadlineMs != C.TIME_UNSET;
-    if (shouldDropBuffersToKeyframe(earlyUs, elapsedRealtimeUs, isLastBuffer)
-        && maybeDropBuffersToKeyframe(positionUs, treatDroppedBuffersAsSkipped)) {
-      return false;
+    val treatDroppedBuffersAsSkipped = joiningDeadlineMs != C.TIME_UNSET
+    if (shouldDropBuffersToKeyframe(earlyUs, elapsedRealtimeUs, isLastBuffer) &&
+      maybeDropBuffersToKeyframe(positionUs, treatDroppedBuffersAsSkipped)
+    ) {
+      return false
     } else if (shouldDropOutputBuffer(earlyUs, elapsedRealtimeUs, isLastBuffer)) {
       if (treatDroppedBuffersAsSkipped) {
-        skipOutputBuffer(codec, bufferIndex, presentationTimeUs);
+        skipOutputBuffer(codecAdapter, bufferIndex, presentationTimeUs)
       } else {
-        dropOutputBuffer(codec, bufferIndex, presentationTimeUs);
+        dropOutputBuffer(codecAdapter, bufferIndex, presentationTimeUs)
       }
-      updateVideoFrameProcessingOffsetCounters(earlyUs);
-      return true;
+      updateVideoFrameProcessingOffsetCounters(earlyUs)
+      return true
     }
 
     if (Util.SDK_INT >= 21) {
       // Let the underlying framework time the release.
       if (earlyUs < 50000) {
-        notifyFrameMetadataListener(presentationTimeUs, adjustedReleaseTimeNs, format);
-        renderOutputBufferV21(codec, bufferIndex, presentationTimeUs, adjustedReleaseTimeNs);
-        updateVideoFrameProcessingOffsetCounters(earlyUs);
-        return true;
+        notifyFrameMetadataListener(presentationTimeUs, adjustedReleaseTimeNs, formatFormat)
+        renderOutputBufferV21(codecAdapter, bufferIndex, presentationTimeUs, adjustedReleaseTimeNs)
+        updateVideoFrameProcessingOffsetCounters(earlyUs)
+        return true
       }
     } else {
       // We need to time the release ourselves.
@@ -1138,58 +962,57 @@ public class MediaCodecVideoRenderer extends MediaCodecRenderer {
           // Note: The 11ms threshold was chosen fairly arbitrarily.
           try {
             // Subtracting 10000 rather than 11000 ensures the sleep time will be at least 1ms.
-            Thread.sleep((earlyUs - 10000) / 1000);
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return false;
+            Thread.sleep((earlyUs - 10000) / 1000)
+          } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return false
           }
         }
-        notifyFrameMetadataListener(presentationTimeUs, adjustedReleaseTimeNs, format);
-        renderOutputBuffer(codec, bufferIndex, presentationTimeUs);
-        updateVideoFrameProcessingOffsetCounters(earlyUs);
-        return true;
+        notifyFrameMetadataListener(presentationTimeUs, adjustedReleaseTimeNs, formatFormat)
+        renderOutputBuffer(codecAdapter, bufferIndex, presentationTimeUs)
+        updateVideoFrameProcessingOffsetCounters(earlyUs)
+        return true
       }
     }
 
     // We're either not playing, or it's not time to render the frame yet.
-    return false;
+    return false
   }
 
-  private void notifyFrameMetadataListener(
-      long presentationTimeUs, long releaseTimeNs, Format format) {
-    if (frameMetadataListener != null) {
-      frameMetadataListener.onVideoFrameAboutToBeRendered(
-          presentationTimeUs, releaseTimeNs, format, getCodecOutputMediaFormat());
-    }
+  private fun notifyFrameMetadataListener(
+    presentationTimeUs: Long, releaseTimeNs: Long, format: Format
+  ) {
+    frameMetadataListener?.onVideoFrameAboutToBeRendered(
+      presentationTimeUs, releaseTimeNs, format, getCodecOutputMediaFormat()
+    )
   }
 
   /** Called when a buffer was processed in tunneling mode. */
-  protected void onProcessedTunneledBuffer(long presentationTimeUs) throws ExoPlaybackException {
-    updateOutputFormatForTime(presentationTimeUs);
-    maybeNotifyVideoSizeChanged();
-    decoderCounters.renderedOutputBufferCount++;
-    maybeNotifyRenderedFirstFrame();
-    onProcessedOutputBuffer(presentationTimeUs);
+  @Throws(ExoPlaybackException::class)
+  protected fun onProcessedTunneledBuffer(presentationTimeUs: Long) {
+    updateOutputFormatForTime(presentationTimeUs)
+    maybeNotifyVideoSizeChanged()
+    decoderCounters.renderedOutputBufferCount++
+    maybeNotifyRenderedFirstFrame()
+    onProcessedOutputBuffer(presentationTimeUs)
   }
 
   /** Called when a output EOS was received in tunneling mode. */
-  private void onProcessedTunneledEndOfStream() {
-    setPendingOutputEndOfStream();
+  private fun onProcessedTunneledEndOfStream() {
+    setPendingOutputEndOfStream()
   }
 
   @CallSuper
-  @Override
-  protected void onProcessedOutputBuffer(long presentationTimeUs) {
-    super.onProcessedOutputBuffer(presentationTimeUs);
+  override fun onProcessedOutputBuffer(presentationTimeUs: Long) {
+    super.onProcessedOutputBuffer(presentationTimeUs)
     if (!tunneling) {
-      buffersInCodecCount--;
+      buffersInCodecCount--
     }
   }
 
-  @Override
-  protected void onProcessedStreamChange() {
-    super.onProcessedStreamChange();
-    clearRenderedFirstFrame();
+  override fun onProcessedStreamChange() {
+    super.onProcessedStreamChange()
+    clearRenderedFirstFrame()
   }
 
   /**
@@ -1197,13 +1020,14 @@ public class MediaCodecVideoRenderer extends MediaCodecRenderer {
    *
    * @param earlyUs The time until the buffer should be presented in microseconds. A negative value
    *     indicates that the buffer is late.
-   * @param elapsedRealtimeUs {@link android.os.SystemClock#elapsedRealtime()} in microseconds,
+   * @param elapsedRealtimeUs [android.os.SystemClock.elapsedRealtime] in microseconds,
    *     measured at the start of the current iteration of the rendering loop.
    * @param isLastBuffer Whether the buffer is the last buffer in the current stream.
    */
-  protected boolean shouldDropOutputBuffer(
-      long earlyUs, long elapsedRealtimeUs, boolean isLastBuffer) {
-    return isBufferLate(earlyUs) && !isLastBuffer;
+  protected open fun shouldDropOutputBuffer(
+    earlyUs: Long, elapsedRealtimeUs: Long, isLastBuffer: Boolean
+  ): Boolean {
+    return isBufferLate(earlyUs) && !isLastBuffer
   }
 
   /**
@@ -1212,13 +1036,14 @@ public class MediaCodecVideoRenderer extends MediaCodecRenderer {
    *
    * @param earlyUs The time until the current buffer should be presented in microseconds. A
    *     negative value indicates that the buffer is late.
-   * @param elapsedRealtimeUs {@link android.os.SystemClock#elapsedRealtime()} in microseconds,
+   * @param elapsedRealtimeUs [android.os.SystemClock.elapsedRealtime] in microseconds,
    *     measured at the start of the current iteration of the rendering loop.
    * @param isLastBuffer Whether the buffer is the last buffer in the current stream.
    */
-  protected boolean shouldDropBuffersToKeyframe(
-      long earlyUs, long elapsedRealtimeUs, boolean isLastBuffer) {
-    return isBufferVeryLate(earlyUs) && !isLastBuffer;
+  protected open fun shouldDropBuffersToKeyframe(
+    earlyUs: Long, elapsedRealtimeUs: Long, isLastBuffer: Boolean
+  ): Boolean {
+    return isBufferVeryLate(earlyUs) && !isLastBuffer
   }
 
   /**
@@ -1230,9 +1055,9 @@ public class MediaCodecVideoRenderer extends MediaCodecRenderer {
    *     microseconds.
    * @return Returns whether to force rendering an output buffer.
    */
-  protected boolean shouldForceRenderOutputBuffer(long earlyUs, long elapsedSinceLastRenderUs) {
+  protected open fun shouldForceRenderOutputBuffer(earlyUs: Long, elapsedSinceLastRenderUs: Long): Boolean {
     // Force render late buffers every 100ms to avoid frozen video effect.
-    return isBufferLate(earlyUs) && elapsedSinceLastRenderUs > 100000;
+    return isBufferLate(earlyUs) && elapsedSinceLastRenderUs > 100000
   }
 
   /**
@@ -1242,11 +1067,11 @@ public class MediaCodecVideoRenderer extends MediaCodecRenderer {
    * @param index The index of the output buffer to skip.
    * @param presentationTimeUs The presentation time of the output buffer, in microseconds.
    */
-  protected void skipOutputBuffer(MediaCodecAdapter codec, int index, long presentationTimeUs) {
-    TraceUtil.beginSection("skipVideoBuffer");
-    codec.releaseOutputBuffer(index, false);
-    TraceUtil.endSection();
-    decoderCounters.skippedOutputBufferCount++;
+  protected open fun skipOutputBuffer(codec: MediaCodecAdapter, index: Int, presentationTimeUs: Long) {
+    TraceUtil.beginSection("skipVideoBuffer")
+    codec.releaseOutputBuffer(index, false)
+    TraceUtil.endSection()
+    decoderCounters.skippedOutputBufferCount++
   }
 
   /**
@@ -1256,18 +1081,19 @@ public class MediaCodecVideoRenderer extends MediaCodecRenderer {
    * @param index The index of the output buffer to drop.
    * @param presentationTimeUs The presentation time of the output buffer, in microseconds.
    */
-  protected void dropOutputBuffer(MediaCodecAdapter codec, int index, long presentationTimeUs) {
-    TraceUtil.beginSection("dropVideoBuffer");
-    codec.releaseOutputBuffer(index, false);
-    TraceUtil.endSection();
+  protected open fun dropOutputBuffer(codec: MediaCodecAdapter, index: Int, presentationTimeUs: Long) {
+    TraceUtil.beginSection("dropVideoBuffer")
+    codec.releaseOutputBuffer(index, false)
+    TraceUtil.endSection()
     updateDroppedBufferCounters(
-        /* droppedInputBufferCount= */ 0, /* droppedDecoderBufferCount= */ 1);
+      /* droppedInputBufferCount= */ 0, /* droppedDecoderBufferCount= */ 1
+    )
   }
 
   /**
    * Drops frames from the current output buffer to the next keyframe at or before the playback
    * position. If no such keyframe exists, as the playback position is inside the same group of
-   * pictures as the buffer being processed, returns {@code false}. Returns {@code true} otherwise.
+   * pictures as the buffer being processed, returns `false`. Returns `true` otherwise.
    *
    * @param positionUs The current playback position, in microseconds.
    * @param treatDroppedBuffersAsSkipped Whether dropped buffers should be treated as intentionally
@@ -1275,57 +1101,61 @@ public class MediaCodecVideoRenderer extends MediaCodecRenderer {
    * @return Whether any buffers were dropped.
    * @throws ExoPlaybackException If an error occurs flushing the codec.
    */
-  protected boolean maybeDropBuffersToKeyframe(
-      long positionUs, boolean treatDroppedBuffersAsSkipped) throws ExoPlaybackException {
-    int droppedSourceBufferCount = skipSource(positionUs);
+  @Throws(ExoPlaybackException::class)
+  protected open fun maybeDropBuffersToKeyframe(
+    positionUs: Long, treatDroppedBuffersAsSkipped: Boolean
+  ): Boolean {
+    val droppedSourceBufferCount = skipSource(positionUs)
     if (droppedSourceBufferCount == 0) {
-      return false;
+      return false
     }
     // We dropped some buffers to catch up, so update the decoder counters and flush the codec,
     // which releases all pending buffers buffers including the current output buffer.
     if (treatDroppedBuffersAsSkipped) {
-      decoderCounters.skippedInputBufferCount += droppedSourceBufferCount;
-      decoderCounters.skippedOutputBufferCount += buffersInCodecCount;
+      decoderCounters.skippedInputBufferCount += droppedSourceBufferCount
+      decoderCounters.skippedOutputBufferCount += buffersInCodecCount
     } else {
-      decoderCounters.droppedToKeyframeCount++;
+      decoderCounters.droppedToKeyframeCount++
       updateDroppedBufferCounters(
-          droppedSourceBufferCount, /* droppedDecoderBufferCount= */ buffersInCodecCount);
+        droppedSourceBufferCount, /* droppedDecoderBufferCount= */ buffersInCodecCount
+      )
     }
-    flushOrReinitializeCodec();
-    return true;
+    flushOrReinitializeCodec()
+    return true
   }
 
   /**
-   * Updates local counters and {@link #decoderCounters} to reflect that buffers were dropped.
+   * Updates local counters and [decoderCounters] to reflect that buffers were dropped.
    *
    * @param droppedInputBufferCount The number of buffers dropped from the source before being
    *     passed to the decoder.
    * @param droppedDecoderBufferCount The number of buffers dropped after being passed to the
    *     decoder.
    */
-  protected void updateDroppedBufferCounters(
-      int droppedInputBufferCount, int droppedDecoderBufferCount) {
-    decoderCounters.droppedInputBufferCount += droppedInputBufferCount;
-    int totalDroppedBufferCount = droppedInputBufferCount + droppedDecoderBufferCount;
-    decoderCounters.droppedBufferCount += totalDroppedBufferCount;
-    droppedFrames += totalDroppedBufferCount;
-    consecutiveDroppedFrameCount += totalDroppedBufferCount;
+  protected open fun updateDroppedBufferCounters(
+    droppedInputBufferCount: Int, droppedDecoderBufferCount: Int
+  ) {
+    decoderCounters.droppedInputBufferCount += droppedInputBufferCount
+    val totalDroppedBufferCount = droppedInputBufferCount + droppedDecoderBufferCount
+    decoderCounters.droppedBufferCount += totalDroppedBufferCount
+    droppedFrames += totalDroppedBufferCount
+    consecutiveDroppedFrameCount += totalDroppedBufferCount
     decoderCounters.maxConsecutiveDroppedBufferCount =
-        max(consecutiveDroppedFrameCount, decoderCounters.maxConsecutiveDroppedBufferCount);
+      max(consecutiveDroppedFrameCount, decoderCounters.maxConsecutiveDroppedBufferCount)
     if (maxDroppedFramesToNotify > 0 && droppedFrames >= maxDroppedFramesToNotify) {
-      maybeNotifyDroppedFrames();
+      maybeNotifyDroppedFrames()
     }
   }
 
   /**
-   * Updates local counters and {@link DecoderCounters} with a new video frame processing offset.
+   * Updates local counters and [DecoderCounters] with a new video frame processing offset.
    *
    * @param processingOffsetUs The video frame processing offset.
    */
-  protected void updateVideoFrameProcessingOffsetCounters(long processingOffsetUs) {
-    decoderCounters.addVideoFrameProcessingOffset(processingOffsetUs);
-    totalVideoFrameProcessingOffsetUs += processingOffsetUs;
-    videoFrameProcessingOffsetCount++;
+  protected open fun updateVideoFrameProcessingOffsetCounters(processingOffsetUs: Long) {
+    decoderCounters.addVideoFrameProcessingOffset(processingOffsetUs)
+    totalVideoFrameProcessingOffsetUs += processingOffsetUs
+    videoFrameProcessingOffsetCount++
   }
 
   /**
@@ -1336,15 +1166,15 @@ public class MediaCodecVideoRenderer extends MediaCodecRenderer {
    * @param index The index of the output buffer to drop.
    * @param presentationTimeUs The presentation time of the output buffer, in microseconds.
    */
-  protected void renderOutputBuffer(MediaCodecAdapter codec, int index, long presentationTimeUs) {
-    maybeNotifyVideoSizeChanged();
-    TraceUtil.beginSection("releaseOutputBuffer");
-    codec.releaseOutputBuffer(index, true);
-    TraceUtil.endSection();
-    lastRenderRealtimeUs = SystemClock.elapsedRealtime() * 1000;
-    decoderCounters.renderedOutputBufferCount++;
-    consecutiveDroppedFrameCount = 0;
-    maybeNotifyRenderedFirstFrame();
+  protected open fun renderOutputBuffer(codec: MediaCodecAdapter, index: Int, presentationTimeUs: Long) {
+    maybeNotifyVideoSizeChanged()
+    TraceUtil.beginSection("releaseOutputBuffer")
+    codec.releaseOutputBuffer(index, true)
+    TraceUtil.endSection()
+    lastRenderRealtimeUs = SystemClock.elapsedRealtime() * 1000
+    decoderCounters.renderedOutputBufferCount++
+    consecutiveDroppedFrameCount = 0
+    maybeNotifyRenderedFirstFrame()
   }
 
   /**
@@ -1357,709 +1187,614 @@ public class MediaCodecVideoRenderer extends MediaCodecRenderer {
    * @param releaseTimeNs The wallclock time at which the frame should be displayed, in nanoseconds.
    */
   @RequiresApi(21)
-  protected void renderOutputBufferV21(
-      MediaCodecAdapter codec, int index, long presentationTimeUs, long releaseTimeNs) {
-    maybeNotifyVideoSizeChanged();
-    TraceUtil.beginSection("releaseOutputBuffer");
-    codec.releaseOutputBuffer(index, releaseTimeNs);
-    TraceUtil.endSection();
-    lastRenderRealtimeUs = SystemClock.elapsedRealtime() * 1000;
-    decoderCounters.renderedOutputBufferCount++;
-    consecutiveDroppedFrameCount = 0;
-    maybeNotifyRenderedFirstFrame();
+  protected open fun renderOutputBufferV21(
+    codec: MediaCodecAdapter, index: Int, presentationTimeUs: Long, releaseTimeNs: Long
+  ) {
+    maybeNotifyVideoSizeChanged()
+    TraceUtil.beginSection("releaseOutputBuffer")
+    codec.releaseOutputBuffer(index, releaseTimeNs)
+    TraceUtil.endSection()
+    lastRenderRealtimeUs = SystemClock.elapsedRealtime() * 1000
+    decoderCounters.renderedOutputBufferCount++
+    consecutiveDroppedFrameCount = 0
+    maybeNotifyRenderedFirstFrame()
   }
 
-  private boolean shouldUsePlaceholderSurface(MediaCodecInfo codecInfo) {
-    return Util.SDK_INT >= 23
-        && !tunneling
-        && !codecNeedsSetOutputSurfaceWorkaround(codecInfo.name)
-        && (!codecInfo.secure || PlaceholderSurface.isSecureSupported(context));
+  private fun shouldUsePlaceholderSurface(codecInfo: MediaCodecInfo): Boolean {
+    return Util.SDK_INT >= 23 &&
+      !tunneling &&
+      !codecNeedsSetOutputSurfaceWorkaround(codecInfo.name) &&
+      (!codecInfo.secure || PlaceholderSurface.isSecureSupported(context))
   }
 
-  @RequiresApi(17)
-  private void releasePlaceholderSurface() {
+  private fun releasePlaceholderSurface() {
     if (surface == placeholderSurface) {
-      surface = null;
+      surface = null
     }
-    placeholderSurface.release();
-    placeholderSurface = null;
+    placeholderSurface!!.release()
+    placeholderSurface = null
   }
 
-  private void setJoiningDeadlineMs() {
+  private fun setJoiningDeadlineMs() {
     joiningDeadlineMs =
-        allowedJoiningTimeMs > 0
-            ? (SystemClock.elapsedRealtime() + allowedJoiningTimeMs)
-            : C.TIME_UNSET;
+      if (allowedJoiningTimeMs > 0) {
+        SystemClock.elapsedRealtime() + allowedJoiningTimeMs
+      } else {
+        C.TIME_UNSET
+      }
   }
 
-  private void clearRenderedFirstFrame() {
-    renderedFirstFrameAfterReset = false;
+  private fun clearRenderedFirstFrame() {
+    renderedFirstFrameAfterReset = false
     // The first frame notification is triggered by renderOutputBuffer or renderOutputBufferV21 for
     // non-tunneled playback, onQueueInputBuffer for tunneled playback prior to API level 23, and
     // OnFrameRenderedListenerV23.onFrameRenderedListener for tunneled playback on API level 23 and
     // above.
     if (Util.SDK_INT >= 23 && tunneling) {
-      @Nullable MediaCodecAdapter codec = getCodec();
+      val codec = getCodec()
       // If codec is null then the listener will be instantiated in configureCodec.
       if (codec != null) {
-        tunnelingOnFrameRenderedListener = new OnFrameRenderedListenerV23(codec);
+        tunnelingOnFrameRenderedListener = OnFrameRenderedListenerV23(codec)
       }
     }
   }
 
-  /* package */ void maybeNotifyRenderedFirstFrame() {
-    renderedFirstFrameAfterEnable = true;
+  /* package */ internal fun maybeNotifyRenderedFirstFrame() {
+    renderedFirstFrameAfterEnable = true
     if (!renderedFirstFrameAfterReset) {
-      renderedFirstFrameAfterReset = true;
-      eventDispatcher.renderedFirstFrame(surface);
-      haveReportedFirstFrameRenderedForCurrentSurface = true;
+      renderedFirstFrameAfterReset = true
+      eventDispatcher.renderedFirstFrame(surface)
+      haveReportedFirstFrameRenderedForCurrentSurface = true
     }
   }
 
-  private void maybeRenotifyRenderedFirstFrame() {
+  private fun maybeRenotifyRenderedFirstFrame() {
     if (haveReportedFirstFrameRenderedForCurrentSurface) {
-      eventDispatcher.renderedFirstFrame(surface);
+      eventDispatcher.renderedFirstFrame(surface)
     }
   }
 
-  private void clearReportedVideoSize() {
-    reportedVideoSize = null;
+  private fun clearReportedVideoSize() {
+    reportedVideoSize = null
   }
 
-  private void maybeNotifyVideoSizeChanged() {
-    if ((currentWidth != Format.NO_VALUE || currentHeight != Format.NO_VALUE)
-        && (reportedVideoSize == null
-            || reportedVideoSize.width != currentWidth
-            || reportedVideoSize.height != currentHeight
-            || reportedVideoSize.unappliedRotationDegrees != currentUnappliedRotationDegrees
-            || reportedVideoSize.pixelWidthHeightRatio != currentPixelWidthHeightRatio)) {
-      reportedVideoSize =
-          new VideoSize(
-              currentWidth,
-              currentHeight,
-              currentUnappliedRotationDegrees,
-              currentPixelWidthHeightRatio);
-      eventDispatcher.videoSizeChanged(reportedVideoSize);
+  private fun maybeNotifyVideoSizeChanged() {
+    val currentReportedVideoSize = reportedVideoSize
+    if ((currentWidth != Format.NO_VALUE || currentHeight != Format.NO_VALUE) &&
+      (currentReportedVideoSize == null ||
+        currentReportedVideoSize.width != currentWidth ||
+        currentReportedVideoSize.height != currentHeight ||
+        currentReportedVideoSize.unappliedRotationDegrees != currentUnappliedRotationDegrees ||
+        currentReportedVideoSize.pixelWidthHeightRatio != currentPixelWidthHeightRatio)
+    ) {
+      val newVideoSize = VideoSize(
+        currentWidth,
+        currentHeight,
+        currentUnappliedRotationDegrees,
+        currentPixelWidthHeightRatio
+      )
+      reportedVideoSize = newVideoSize
+      eventDispatcher.videoSizeChanged(newVideoSize)
     }
   }
 
-  private void maybeRenotifyVideoSizeChanged() {
-    if (reportedVideoSize != null) {
-      eventDispatcher.videoSizeChanged(reportedVideoSize);
+  private fun maybeRenotifyVideoSizeChanged() {
+    val currentReportedVideoSize = reportedVideoSize
+    if (currentReportedVideoSize != null) {
+      eventDispatcher.videoSizeChanged(currentReportedVideoSize)
     }
   }
 
-  private void maybeNotifyDroppedFrames() {
+  private fun maybeNotifyDroppedFrames() {
     if (droppedFrames > 0) {
-      long now = SystemClock.elapsedRealtime();
-      long elapsedMs = now - droppedFrameAccumulationStartTimeMs;
-      eventDispatcher.droppedFrames(droppedFrames, elapsedMs);
-      droppedFrames = 0;
-      droppedFrameAccumulationStartTimeMs = now;
+      val now = SystemClock.elapsedRealtime()
+      val elapsedMs = now - droppedFrameAccumulationStartTimeMs
+      eventDispatcher.droppedFrames(droppedFrames, elapsedMs)
+      droppedFrames = 0
+      droppedFrameAccumulationStartTimeMs = now
     }
   }
 
-  private void maybeNotifyVideoFrameProcessingOffset() {
+  private fun maybeNotifyVideoFrameProcessingOffset() {
     if (videoFrameProcessingOffsetCount != 0) {
       eventDispatcher.reportVideoFrameProcessingOffset(
-          totalVideoFrameProcessingOffsetUs, videoFrameProcessingOffsetCount);
-      totalVideoFrameProcessingOffsetUs = 0;
-      videoFrameProcessingOffsetCount = 0;
+        totalVideoFrameProcessingOffsetUs, videoFrameProcessingOffsetCount
+      )
+      totalVideoFrameProcessingOffsetUs = 0
+      videoFrameProcessingOffsetCount = 0
     }
-  }
-
-  private static boolean isBufferLate(long earlyUs) {
-    // Class a buffer as late if it should have been presented more than 30 ms ago.
-    return earlyUs < -30000;
-  }
-
-  private static boolean isBufferVeryLate(long earlyUs) {
-    // Class a buffer as very late if it should have been presented more than 500 ms ago.
-    return earlyUs < -500000;
-  }
-
-  @RequiresApi(29)
-  private static void setHdr10PlusInfoV29(MediaCodecAdapter codec, byte[] hdr10PlusInfo) {
-    Bundle codecParameters = new Bundle();
-    codecParameters.putByteArray(MediaCodec.PARAMETER_KEY_HDR10_PLUS_INFO, hdr10PlusInfo);
-    codec.setParameters(codecParameters);
   }
 
   @RequiresApi(23)
-  protected void setOutputSurfaceV23(MediaCodecAdapter codec, Surface surface) {
-    codec.setOutputSurface(surface);
-  }
-
-  @RequiresApi(21)
-  private static void configureTunnelingV21(MediaFormat mediaFormat, int tunnelingAudioSessionId) {
-    mediaFormat.setFeatureEnabled(CodecCapabilities.FEATURE_TunneledPlayback, true);
-    mediaFormat.setInteger(MediaFormat.KEY_AUDIO_SESSION_ID, tunnelingAudioSessionId);
+  protected open fun setOutputSurfaceV23(codec: MediaCodecAdapter, surface: Surface) {
+    codec.setOutputSurface(surface)
   }
 
   /**
-   * Returns the framework {@link MediaFormat} that should be used to configure the decoder.
+   * Returns the framework [MediaFormat] that should be used to configure the decoder.
    *
-   * @param format The {@link Format} of media.
+   * @param format The [Format] of media.
    * @param codecMimeType The MIME type handled by the codec.
    * @param codecMaxValues Codec max values that should be used when configuring the decoder.
-   * @param codecOperatingRate The codec operating rate, or {@link #CODEC_OPERATING_RATE_UNSET} if
+   * @param codecOperatingRate The codec operating rate, or [CODEC_OPERATING_RATE_UNSET] if
    *     no codec operating rate should be set.
    * @param deviceNeedsNoPostProcessWorkaround Whether the device is known to do post processing by
    *     default that isn't compatible with ExoPlayer.
-   * @param tunnelingAudioSessionId The audio session id to use for tunneling, or {@link
-   *     C#AUDIO_SESSION_ID_UNSET} if tunneling should not be enabled.
-   * @return The framework {@link MediaFormat} that should be used to configure the decoder.
+   * @param tunnelingAudioSessionId The audio session id to use for tunneling, or [C.AUDIO_SESSION_ID_UNSET]
+   *     if tunneling should not be enabled.
+   * @return The framework [MediaFormat] that should be used to configure the decoder.
    */
   @SuppressLint("InlinedApi")
-  @TargetApi(21) // tunnelingAudioSessionId is unset if Util.SDK_INT < 21
-  protected MediaFormat getMediaFormat(
-      Format format,
-      String codecMimeType,
-      CodecMaxValues codecMaxValues,
-      float codecOperatingRate,
-      boolean deviceNeedsNoPostProcessWorkaround,
-      int tunnelingAudioSessionId) {
-    MediaFormat mediaFormat = new MediaFormat();
+  protected open fun getMediaFormat(
+    format: Format,
+    codecMimeType: String,
+    codecMaxValues: CodecMaxValues,
+    codecOperatingRate: Float,
+    deviceNeedsNoPostProcessWorkaround: Boolean,
+    tunnelingAudioSessionId: Int
+  ): MediaFormat {
+    val mediaFormat = MediaFormat()
     // Set format parameters that should always be set.
-    mediaFormat.setString(MediaFormat.KEY_MIME, codecMimeType);
-    mediaFormat.setInteger(MediaFormat.KEY_WIDTH, format.width);
-    mediaFormat.setInteger(MediaFormat.KEY_HEIGHT, format.height);
-    MediaFormatUtil.setCsdBuffers(mediaFormat, format.initializationData);
+    mediaFormat.setString(MediaFormat.KEY_MIME, codecMimeType)
+    mediaFormat.setInteger(MediaFormat.KEY_WIDTH, format.width)
+    mediaFormat.setInteger(MediaFormat.KEY_HEIGHT, format.height)
+    MediaFormatUtil.setCsdBuffers(mediaFormat, format.initializationData)
     // Set format parameters that may be unset.
-    MediaFormatUtil.maybeSetFloat(mediaFormat, MediaFormat.KEY_FRAME_RATE, format.frameRate);
-    MediaFormatUtil.maybeSetInteger(mediaFormat, MediaFormat.KEY_ROTATION, format.rotationDegrees);
-    MediaFormatUtil.maybeSetColorInfo(mediaFormat, format.colorInfo);
-    if (MimeTypes.VIDEO_DOLBY_VISION.equals(format.sampleMimeType)) {
+    MediaFormatUtil.maybeSetFloat(mediaFormat, MediaFormat.KEY_FRAME_RATE, format.frameRate)
+    MediaFormatUtil.maybeSetInteger(mediaFormat, MediaFormat.KEY_ROTATION, format.rotationDegrees)
+    MediaFormatUtil.maybeSetColorInfo(mediaFormat, format.colorInfo)
+    if (MimeTypes.VIDEO_DOLBY_VISION == format.sampleMimeType) {
       // Some phones require the profile to be set on the codec.
       // See https://github.com/google/ExoPlayer/pull/5438.
-      Pair<Integer, Integer> codecProfileAndLevel = MediaCodecUtil.getCodecProfileAndLevel(format);
+      val codecProfileAndLevel = MediaCodecUtil.getCodecProfileAndLevel(format)
       if (codecProfileAndLevel != null) {
         MediaFormatUtil.maybeSetInteger(
-            mediaFormat, MediaFormat.KEY_PROFILE, codecProfileAndLevel.first);
+          mediaFormat, MediaFormat.KEY_PROFILE, codecProfileAndLevel.first
+        )
       }
     }
     // Set codec max values.
-    mediaFormat.setInteger(MediaFormat.KEY_MAX_WIDTH, codecMaxValues.width);
-    mediaFormat.setInteger(MediaFormat.KEY_MAX_HEIGHT, codecMaxValues.height);
+    mediaFormat.setInteger(MediaFormat.KEY_MAX_WIDTH, codecMaxValues.width)
+    mediaFormat.setInteger(MediaFormat.KEY_MAX_HEIGHT, codecMaxValues.height)
     MediaFormatUtil.maybeSetInteger(
-        mediaFormat, MediaFormat.KEY_MAX_INPUT_SIZE, codecMaxValues.inputSize);
+      mediaFormat, MediaFormat.KEY_MAX_INPUT_SIZE, codecMaxValues.inputSize
+    )
     // Set codec configuration values.
     if (Util.SDK_INT >= 23) {
-      mediaFormat.setInteger(MediaFormat.KEY_PRIORITY, 0 /* realtime priority */);
+      mediaFormat.setInteger(MediaFormat.KEY_PRIORITY, 0 /* realtime priority */)
       if (codecOperatingRate != CODEC_OPERATING_RATE_UNSET) {
-        mediaFormat.setFloat(MediaFormat.KEY_OPERATING_RATE, codecOperatingRate);
+        mediaFormat.setFloat(MediaFormat.KEY_OPERATING_RATE, codecOperatingRate)
       }
     }
     if (deviceNeedsNoPostProcessWorkaround) {
-      mediaFormat.setInteger("no-post-process", 1);
-      mediaFormat.setInteger("auto-frc", 0);
+      mediaFormat.setInteger("no-post-process", 1)
+      mediaFormat.setInteger("auto-frc", 0)
     }
     if (tunnelingAudioSessionId != C.AUDIO_SESSION_ID_UNSET) {
-      configureTunnelingV21(mediaFormat, tunnelingAudioSessionId);
+      configureTunnelingV21(mediaFormat, tunnelingAudioSessionId)
     }
-    return mediaFormat;
+    return mediaFormat
   }
 
   /**
-   * Returns {@link CodecMaxValues} suitable for configuring a codec for {@code format} in a way
-   * that will allow possible adaptation to other compatible formats in {@code streamFormats}.
+   * Returns [CodecMaxValues] suitable for configuring a codec for `format` in a way
+   * that will allow possible adaptation to other compatible formats in `streamFormats`.
    *
-   * @param codecInfo Information about the {@link MediaCodec} being configured.
-   * @param format The {@link Format} for which the codec is being configured.
+   * @param codecInfo Information about the [MediaCodec] being configured.
+   * @param format The [Format] for which the codec is being configured.
    * @param streamFormats The possible stream formats.
-   * @return Suitable {@link CodecMaxValues}.
+   * @return Suitable [CodecMaxValues].
    */
-  protected CodecMaxValues getCodecMaxValues(
-      MediaCodecInfo codecInfo, Format format, Format[] streamFormats) {
-    int maxWidth = format.width;
-    int maxHeight = format.height;
-    int maxInputSize = getMaxInputSize(codecInfo, format);
-    if (streamFormats.length == 1) {
+  protected open fun getCodecMaxValues(
+    codecInfo: MediaCodecInfo, format: Format, streamFormats: Array<out Format>
+  ): CodecMaxValues {
+    var maxWidth = format.width
+    var maxHeight = format.height
+    var maxInputSize = getMaxInputSize(codecInfo, format)
+    if (streamFormats.size == 1) {
       // The single entry in streamFormats must correspond to the format for which the codec is
       // being configured.
       if (maxInputSize != Format.NO_VALUE) {
-        int codecMaxInputSize = getCodecMaxInputSize(codecInfo, format);
+        val codecMaxInputSize = getCodecMaxInputSize(codecInfo, format)
         if (codecMaxInputSize != Format.NO_VALUE) {
           // Scale up the initial video decoder maximum input size so playlist item transitions with
           // small increases in maximum sample size don't require reinitialization. This only makes
           // a difference if the exact maximum sample sizes are known from the container.
-          int scaledMaxInputSize =
-              (int) (maxInputSize * INITIAL_FORMAT_MAX_INPUT_SIZE_SCALE_FACTOR);
+          val scaledMaxInputSize =
+            (maxInputSize * INITIAL_FORMAT_MAX_INPUT_SIZE_SCALE_FACTOR).toInt()
           // Avoid exceeding the maximum expected for the codec.
-          maxInputSize = min(scaledMaxInputSize, codecMaxInputSize);
+          maxInputSize = min(scaledMaxInputSize, codecMaxInputSize)
         }
       }
-      return new CodecMaxValues(maxWidth, maxHeight, maxInputSize);
+      return CodecMaxValues(maxWidth, maxHeight, maxInputSize)
     }
-    boolean haveUnknownDimensions = false;
-    for (Format streamFormat : streamFormats) {
-      if (format.colorInfo != null && streamFormat.colorInfo == null) {
-        // streamFormat likely has incomplete color information. Copy the complete color information
+    var haveUnknownDimensions = false
+    for (streamFormat in streamFormats) {
+      var formatToUse = streamFormat
+      if (format.colorInfo != null && formatToUse.colorInfo == null) {
+        // formatToUse likely has incomplete color information. Copy the complete color information
         // from format to avoid codec re-use being ruled out for only this reason.
-        streamFormat = streamFormat.buildUpon().setColorInfo(format.colorInfo).build();
+        formatToUse = formatToUse.buildUpon().setColorInfo(format.colorInfo).build()
       }
-      if (codecInfo.canReuseCodec(format, streamFormat).result != REUSE_RESULT_NO) {
-        haveUnknownDimensions |=
-            (streamFormat.width == Format.NO_VALUE || streamFormat.height == Format.NO_VALUE);
-        maxWidth = max(maxWidth, streamFormat.width);
-        maxHeight = max(maxHeight, streamFormat.height);
-        maxInputSize = max(maxInputSize, getMaxInputSize(codecInfo, streamFormat));
+      if (codecInfo.canReuseCodec(format, formatToUse).result != REUSE_RESULT_NO) {
+        haveUnknownDimensions = haveUnknownDimensions or
+          (formatToUse.width == Format.NO_VALUE || formatToUse.height == Format.NO_VALUE)
+        maxWidth = max(maxWidth, formatToUse.width)
+        maxHeight = max(maxHeight, formatToUse.height)
+        maxInputSize = max(maxInputSize, getMaxInputSize(codecInfo, formatToUse))
       }
     }
     if (haveUnknownDimensions) {
-      Log.w(TAG, "Resolutions unknown. Codec max resolution: " + maxWidth + "x" + maxHeight);
-      @Nullable Point codecMaxSize = getCodecMaxSize(codecInfo, format);
+      Log.w(TAG, "Resolutions unknown. Codec max resolution: " + maxWidth + "x" + maxHeight)
+      val codecMaxSize = getCodecMaxSize(codecInfo, format)
       if (codecMaxSize != null) {
-        maxWidth = max(maxWidth, codecMaxSize.x);
-        maxHeight = max(maxHeight, codecMaxSize.y);
-        maxInputSize =
-            max(
-                maxInputSize,
-                getCodecMaxInputSize(
-                    codecInfo, format.buildUpon().setWidth(maxWidth).setHeight(maxHeight).build()));
-        Log.w(TAG, "Codec max resolution adjusted to: " + maxWidth + "x" + maxHeight);
+        maxWidth = max(maxWidth, codecMaxSize.x)
+        maxHeight = max(maxHeight, codecMaxSize.y)
+        maxInputSize = max(
+          maxInputSize,
+          getCodecMaxInputSize(
+            codecInfo, format.buildUpon().setWidth(maxWidth).setHeight(maxHeight).build()
+          )
+        )
+        Log.w(TAG, "Codec max resolution adjusted to: " + maxWidth + "x" + maxHeight)
       }
     }
-    return new CodecMaxValues(maxWidth, maxHeight, maxInputSize);
+    return CodecMaxValues(maxWidth, maxHeight, maxInputSize)
   }
 
-  @Override
-  protected MediaCodecDecoderException createDecoderException(
-      Throwable cause, @Nullable MediaCodecInfo codecInfo) {
-    return new MediaCodecVideoDecoderException(cause, codecInfo, surface);
-  }
-
-  /**
-   * Returns a maximum video size to use when configuring a codec for {@code format} in a way that
-   * will allow possible adaptation to other compatible formats that are expected to have the same
-   * aspect ratio, but whose sizes are unknown.
-   *
-   * @param codecInfo Information about the {@link MediaCodec} being configured.
-   * @param format The {@link Format} for which the codec is being configured.
-   * @return The maximum video size to use, or {@code null} if the size of {@code format} should be
-   *     used.
-   */
-  @Nullable
-  private static Point getCodecMaxSize(MediaCodecInfo codecInfo, Format format) {
-    boolean isVerticalVideo = format.height > format.width;
-    int formatLongEdgePx = isVerticalVideo ? format.height : format.width;
-    int formatShortEdgePx = isVerticalVideo ? format.width : format.height;
-    float aspectRatio = (float) formatShortEdgePx / formatLongEdgePx;
-    for (int longEdgePx : STANDARD_LONG_EDGE_VIDEO_PX) {
-      int shortEdgePx = (int) (longEdgePx * aspectRatio);
-      if (longEdgePx <= formatLongEdgePx || shortEdgePx <= formatShortEdgePx) {
-        // Don't return a size not larger than the format for which the codec is being configured.
-        return null;
-      } else if (Util.SDK_INT >= 21) {
-        Point alignedSize =
-            codecInfo.alignVideoSizeV21(
-                isVerticalVideo ? shortEdgePx : longEdgePx,
-                isVerticalVideo ? longEdgePx : shortEdgePx);
-        float frameRate = format.frameRate;
-        if (codecInfo.isVideoSizeAndRateSupportedV21(alignedSize.x, alignedSize.y, frameRate)) {
-          return alignedSize;
-        }
-      } else {
-        try {
-          // Conservatively assume the codec requires 16px width and height alignment.
-          longEdgePx = Util.ceilDivide(longEdgePx, 16) * 16;
-          shortEdgePx = Util.ceilDivide(shortEdgePx, 16) * 16;
-          if (longEdgePx * shortEdgePx <= MediaCodecUtil.maxH264DecodableFrameSize()) {
-            return new Point(
-                isVerticalVideo ? shortEdgePx : longEdgePx,
-                isVerticalVideo ? longEdgePx : shortEdgePx);
-          }
-        } catch (DecoderQueryException e) {
-          // We tried our best. Give up!
-          return null;
-        }
-      }
-    }
-    return null;
+  override fun createDecoderException(
+    cause: Throwable, codecInfo: MediaCodecInfo?
+  ): MediaCodecDecoderException {
+    return MediaCodecVideoDecoderException(cause, codecInfo, surface)
   }
 
   /**
-   * Returns a maximum input buffer size for a given {@link MediaCodec} and {@link Format}.
-   *
-   * @param codecInfo Information about the {@link MediaCodec} being configured.
-   * @param format The format.
-   * @return A maximum input buffer size in bytes, or {@link Format#NO_VALUE} if a maximum could not
-   *     be determined.
-   */
-  protected static int getMaxInputSize(MediaCodecInfo codecInfo, Format format) {
-    if (format.maxInputSize != Format.NO_VALUE) {
-      // The format defines an explicit maximum input size. Add the total size of initialization
-      // data buffers, as they may need to be queued in the same input buffer as the largest sample.
-      int totalInitializationDataSize = 0;
-      int initializationDataCount = format.initializationData.size();
-      for (int i = 0; i < initializationDataCount; i++) {
-        totalInitializationDataSize += format.initializationData.get(i).length;
-      }
-      return format.maxInputSize + totalInitializationDataSize;
-    } else {
-      return getCodecMaxInputSize(codecInfo, format);
-    }
-  }
-
-  /**
-   * Returns whether the device is known to do post processing by default that isn't compatible with
-   * ExoPlayer.
-   *
-   * @return Whether the device is known to do post processing by default that isn't compatible with
-   *     ExoPlayer.
-   */
-  private static boolean deviceNeedsNoPostProcessWorkaround() {
-    // Nvidia devices prior to M try to adjust the playback rate to better map the frame-rate of
-    // content to the refresh rate of the display. For example playback of 23.976fps content is
-    // adjusted to play at 1.001x speed when the output display is 60Hz. Unfortunately the
-    // implementation causes ExoPlayer's reported playback position to drift out of sync. Captions
-    // also lose sync [Internal: b/26453592]. Even after M, the devices may apply post processing
-    // operations that can modify frame output timestamps, which is incompatible with ExoPlayer's
-    // logic for skipping decode-only frames.
-    return "NVIDIA".equals(Util.MANUFACTURER);
-  }
-
-  /*
-   * TODO:
-   *
-   * 1. Validate that Android device certification now ensures correct behavior, and add a
-   *    corresponding SDK_INT upper bound for applying the workaround (probably SDK_INT < 26).
-   * 2. Determine a complete list of affected devices.
-   * 3. Some of the devices in this list only fail to support setOutputSurface when switching from
-   *    a SurfaceView provided Surface to a Surface of another type (e.g. TextureView/DummySurface),
-   *    and vice versa. One hypothesis is that setOutputSurface fails when the surfaces have
-   *    different pixel formats. If we can find a way to query the Surface instances to determine
-   *    whether this case applies, then we'll be able to provide a more targeted workaround.
-   */
-  /**
-   * Returns whether the codec is known to implement {@link MediaCodec#setOutputSurface(Surface)}
+   * Returns whether the codec is known to implement [MediaCodec.setOutputSurface]
    * incorrectly.
    *
    * <p>If true is returned then we fall back to releasing and re-instantiating the codec instead.
    *
    * @param name The name of the codec.
-   * @return True if the device is known to implement {@link MediaCodec#setOutputSurface(Surface)}
+   * @return True if the device is known to implement [MediaCodec.setOutputSurface]
    *     incorrectly.
    */
-  protected boolean codecNeedsSetOutputSurfaceWorkaround(String name) {
+  protected open fun codecNeedsSetOutputSurfaceWorkaround(name: String): Boolean {
     if (name.startsWith("OMX.google")) {
       // Google OMX decoders are not known to have this issue on any API level.
-      return false;
+      return false
     }
-    synchronized (MediaCodecVideoRenderer.class) {
+    synchronized(MediaCodecVideoRenderer::class.java) {
       if (!evaluatedDeviceNeedsSetOutputSurfaceWorkaround) {
-        deviceNeedsSetOutputSurfaceWorkaround = evaluateDeviceNeedsSetOutputSurfaceWorkaround();
-        evaluatedDeviceNeedsSetOutputSurfaceWorkaround = true;
+        deviceNeedsSetOutputSurfaceWorkaround = evaluateDeviceNeedsSetOutputSurfaceWorkaround()
+        evaluatedDeviceNeedsSetOutputSurfaceWorkaround = true
       }
     }
-    return deviceNeedsSetOutputSurfaceWorkaround;
+    return deviceNeedsSetOutputSurfaceWorkaround
   }
 
-  protected Surface getSurface() {
-    return surface;
+  protected fun getSurface(): Surface? {
+    return surface
   }
 
-  protected static final class CodecMaxValues {
-
-    public final int width;
-    public final int height;
-    public final int inputSize;
-
-    public CodecMaxValues(int width, int height, int inputSize) {
-      this.width = width;
-      this.height = height;
-      this.inputSize = inputSize;
-    }
-  }
-
-  /**
-   * Returns the maximum sample size assuming three channel 4:2:0 subsampled input frames with the
-   * specified {@code minCompressionRatio}
-   *
-   * @param pixelCount The number of pixels
-   * @param minCompressionRatio The minimum compression ratio
-   */
-  private static int getMaxSampleSize(int pixelCount, int minCompressionRatio) {
-    return (pixelCount * 3) / (2 * minCompressionRatio);
-  }
-
-  private static boolean evaluateDeviceNeedsSetOutputSurfaceWorkaround() {
-    if (Util.SDK_INT <= 28) {
-      // Workaround for MiTV and MiBox devices which have been observed broken up to API 28.
-      // https://github.com/google/ExoPlayer/issues/5169,
-      // https://github.com/google/ExoPlayer/issues/6899.
-      // https://github.com/google/ExoPlayer/issues/8014.
-      // https://github.com/google/ExoPlayer/issues/8329.
-      // https://github.com/google/ExoPlayer/issues/9710.
-      switch (Util.DEVICE) {
-        case "aquaman":
-        case "dangal":
-        case "dangalUHD":
-        case "dangalFHD":
-        case "magnolia":
-        case "machuca":
-        case "once":
-        case "oneday":
-          return true;
-        default:
-          break; // Do nothing.
-      }
-    }
-    if (Util.SDK_INT <= 27 && "HWEML".equals(Util.DEVICE)) {
-      // Workaround for Huawei P20:
-      // https://github.com/google/ExoPlayer/issues/4468#issuecomment-459291645.
-      return true;
-    }
-    switch (Util.MODEL) {
-        // Workaround for some Fire OS devices.
-      case "AFTA":
-      case "AFTN":
-      case "AFTR":
-      case "AFTEU011":
-      case "AFTEU014":
-      case "AFTEUFF014":
-      case "AFTJMST12":
-      case "AFTKMST12":
-      case "AFTSO001":
-        return true;
-      default:
-        break; // Do nothing.
-    }
-    if (Util.SDK_INT <= 26) {
-      // In general, devices running API level 27 or later should be unaffected unless observed
-      // otherwise. Enable the workaround on a per-device basis. Works around:
-      // https://github.com/google/ExoPlayer/issues/3236,
-      // https://github.com/google/ExoPlayer/issues/3355,
-      // https://github.com/google/ExoPlayer/issues/3439,
-      // https://github.com/google/ExoPlayer/issues/3724,
-      // https://github.com/google/ExoPlayer/issues/3835,
-      // https://github.com/google/ExoPlayer/issues/4006,
-      // https://github.com/google/ExoPlayer/issues/4084,
-      // https://github.com/google/ExoPlayer/issues/4104,
-      // https://github.com/google/ExoPlayer/issues/4134,
-      // https://github.com/google/ExoPlayer/issues/4315,
-      // https://github.com/google/ExoPlayer/issues/4419,
-      // https://github.com/google/ExoPlayer/issues/4460,
-      // https://github.com/google/ExoPlayer/issues/4468,
-      // https://github.com/google/ExoPlayer/issues/5312,
-      // https://github.com/google/ExoPlayer/issues/6503.
-      // https://github.com/google/ExoPlayer/issues/8014,
-      // https://github.com/google/ExoPlayer/pull/8030.
-      switch (Util.DEVICE) {
-        case "1601":
-        case "1713":
-        case "1714":
-        case "601LV":
-        case "602LV":
-        case "A10-70F":
-        case "A10-70L":
-        case "A1601":
-        case "A2016a40":
-        case "A7000-a":
-        case "A7000plus":
-        case "A7010a48":
-        case "A7020a48":
-        case "AquaPowerM":
-        case "ASUS_X00AD_2":
-        case "Aura_Note_2":
-        case "b5":
-        case "BLACK-1X":
-        case "BRAVIA_ATV2":
-        case "BRAVIA_ATV3_4K":
-        case "C1":
-        case "ComioS1":
-        case "CP8676_I02":
-        case "CPH1609":
-        case "CPH1715":
-        case "CPY83_I00":
-        case "cv1":
-        case "cv3":
-        case "deb":
-        case "DM-01K":
-        case "E5643":
-        case "ELUGA_A3_Pro":
-        case "ELUGA_Note":
-        case "ELUGA_Prim":
-        case "ELUGA_Ray_X":
-        case "EverStar_S":
-        case "F01H":
-        case "F01J":
-        case "F02H":
-        case "F03H":
-        case "F04H":
-        case "F04J":
-        case "F3111":
-        case "F3113":
-        case "F3116":
-        case "F3211":
-        case "F3213":
-        case "F3215":
-        case "F3311":
-        case "flo":
-        case "fugu":
-        case "GiONEE_CBL7513":
-        case "GiONEE_GBL7319":
-        case "GIONEE_GBL7360":
-        case "GIONEE_SWW1609":
-        case "GIONEE_SWW1627":
-        case "GIONEE_SWW1631":
-        case "GIONEE_WBL5708":
-        case "GIONEE_WBL7365":
-        case "GIONEE_WBL7519":
-        case "griffin":
-        case "htc_e56ml_dtul":
-        case "hwALE-H":
-        case "HWBLN-H":
-        case "HWCAM-H":
-        case "HWVNS-H":
-        case "HWWAS-H":
-        case "i9031":
-        case "iball8735_9806":
-        case "Infinix-X572":
-        case "iris60":
-        case "itel_S41":
-        case "j2xlteins":
-        case "JGZ":
-        case "K50a40":
-        case "kate":
-        case "l5460":
-        case "le_x6":
-        case "LS-5017":
-        case "M04":
-        case "M5c":
-        case "manning":
-        case "marino_f":
-        case "MEIZU_M5":
-        case "mh":
-        case "mido":
-        case "MX6":
-        case "namath":
-        case "nicklaus_f":
-        case "NX541J":
-        case "NX573J":
-        case "OnePlus5T":
-        case "p212":
-        case "P681":
-        case "P85":
-        case "pacificrim":
-        case "panell_d":
-        case "panell_dl":
-        case "panell_ds":
-        case "panell_dt":
-        case "PB2-670M":
-        case "PGN528":
-        case "PGN610":
-        case "PGN611":
-        case "Phantom6":
-        case "Pixi4-7_3G":
-        case "Pixi5-10_4G":
-        case "PLE":
-        case "PRO7S":
-        case "Q350":
-        case "Q4260":
-        case "Q427":
-        case "Q4310":
-        case "Q5":
-        case "QM16XE_U":
-        case "QX1":
-        case "RAIJIN":
-        case "santoni":
-        case "Slate_Pro":
-        case "SVP-DTV15":
-        case "s905x018":
-        case "taido_row":
-        case "TB3-730F":
-        case "TB3-730X":
-        case "TB3-850F":
-        case "TB3-850M":
-        case "tcl_eu":
-        case "V1":
-        case "V23GB":
-        case "V5":
-        case "vernee_M5":
-        case "watson":
-        case "whyred":
-        case "woods_f":
-        case "woods_fn":
-        case "X3_HK":
-        case "XE2X":
-        case "XT1663":
-        case "Z12_PRO":
-        case "Z80":
-          return true;
-        default:
-          break; // Do nothing.
-      }
-      switch (Util.MODEL) {
-        case "JSN-L21":
-          return true;
-        default:
-          break; // Do nothing.
-      }
-    }
-    return false;
-  }
+  protected class CodecMaxValues(
+    @JvmField val width: Int,
+    @JvmField val height: Int,
+    @JvmField val inputSize: Int
+  )
 
   @RequiresApi(23)
-  private final class OnFrameRenderedListenerV23
-      implements MediaCodecAdapter.OnFrameRenderedListener, Handler.Callback {
+  internal inner class OnFrameRenderedListenerV23(codec: MediaCodecAdapter) :
+    MediaCodecAdapter.OnFrameRenderedListener, Handler.Callback {
 
-    private static final int HANDLE_FRAME_RENDERED = 0;
+    private val handler: Handler = Util.createHandlerForCurrentLooper(/* callback= */ this)
 
-    private final Handler handler;
-
-    public OnFrameRenderedListenerV23(MediaCodecAdapter codec) {
-      handler = Util.createHandlerForCurrentLooper(/* callback= */ this);
-      codec.setOnFrameRenderedListener(/* listener= */ this, handler);
+    init {
+      codec.setOnFrameRenderedListener(/* listener= */ this, handler)
     }
 
-    @Override
-    public void onFrameRendered(MediaCodecAdapter codec, long presentationTimeUs, long nanoTime) {
-      // Workaround bug in MediaCodec that causes deadlock if you call directly back into the
-      // MediaCodec from this listener method.
-      // Deadlock occurs because MediaCodec calls this listener method holding a lock,
-      // which may also be required by calls made back into the MediaCodec.
-      // This was fixed in https://android-review.googlesource.com/1156807.
-      //
-      // The workaround queues the event for subsequent processing, where the lock will not be held.
+    override fun onFrameRendered(codec: MediaCodecAdapter?, presentationTimeUs: Long, nanoTime: Long) {
       if (Util.SDK_INT < 30) {
-        Message message =
-            Message.obtain(
-                handler,
-                /* what= */ HANDLE_FRAME_RENDERED,
-                /* arg1= */ (int) (presentationTimeUs >> 32),
-                /* arg2= */ (int) presentationTimeUs);
-        handler.sendMessageAtFrontOfQueue(message);
+        val message = Message.obtain(
+          handler,
+          /* what= */ HANDLE_FRAME_RENDERED,
+          /* arg1= */ (presentationTimeUs ushr 32).toInt(),
+          /* arg2= */ presentationTimeUs.toInt()
+        )
+        handler.sendMessageAtFrontOfQueue(message)
       } else {
-        handleFrameRendered(presentationTimeUs);
+        handleFrameRendered(presentationTimeUs)
       }
     }
 
-    @Override
-    public boolean handleMessage(Message message) {
-      switch (message.what) {
-        case HANDLE_FRAME_RENDERED:
-          handleFrameRendered(Util.toLong(message.arg1, message.arg2));
-          return true;
-        default:
-          return false;
+    override fun handleMessage(message: Message): Boolean {
+      return when (message.what) {
+        HANDLE_FRAME_RENDERED -> {
+          handleFrameRendered(Util.toLong(message.arg1, message.arg2))
+          true
+        }
+        else -> false
       }
     }
 
-    private void handleFrameRendered(long presentationTimeUs) {
+    private fun handleFrameRendered(presentationTimeUs: Long) {
       if (this != tunnelingOnFrameRenderedListener) {
         // Stale event.
-        return;
+        return
       }
       if (presentationTimeUs == TUNNELING_EOS_PRESENTATION_TIME_US) {
-        onProcessedTunneledEndOfStream();
+        onProcessedTunneledEndOfStream()
       } else {
         try {
-          onProcessedTunneledBuffer(presentationTimeUs);
-        } catch (ExoPlaybackException e) {
-          setPendingPlaybackException(e);
+          onProcessedTunneledBuffer(presentationTimeUs)
+        } catch (e: ExoPlaybackException) {
+          setPendingPlaybackException(e)
         }
       }
+    }
+  }
+
+  @RequiresApi(26)
+  private object Api26 {
+    @DoNotInline
+    fun doesDisplaySupportDolbyVision(context: Context): Boolean {
+      var supportsDolbyVision = false
+      val displayManager =
+        context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager?
+      val display =
+        displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
+      if (display != null && display.isHdr) {
+        val supportedHdrTypes = display.hdrCapabilities.supportedHdrTypes
+        for (hdrType in supportedHdrTypes) {
+          if (hdrType == Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION) {
+            supportsDolbyVision = true
+            break
+          }
+        }
+      }
+      return supportsDolbyVision
+    }
+  }
+
+  companion object {
+    private const val TAG = "MediaCodecVideoRenderer"
+    private const val KEY_CROP_LEFT = "crop-left"
+    private const val KEY_CROP_RIGHT = "crop-right"
+    private const val KEY_CROP_BOTTOM = "crop-bottom"
+    private const val KEY_CROP_TOP = "crop-top"
+
+    // Long edge length in pixels for standard video formats, in decreasing in order.
+    private val STANDARD_LONG_EDGE_VIDEO_PX = intArrayOf(1920, 1600, 1440, 1280, 960, 854, 640, 540, 480)
+
+    private const val INITIAL_FORMAT_MAX_INPUT_SIZE_SCALE_FACTOR = 1.5f
+    private const val TUNNELING_EOS_PRESENTATION_TIME_US = Long.MAX_VALUE
+    private const val HEVC_MAX_INPUT_SIZE_THRESHOLD = 2 * 1024 * 1024
+
+    private var evaluatedDeviceNeedsSetOutputSurfaceWorkaround = false
+    private var deviceNeedsSetOutputSurfaceWorkaround = false
+
+    private const val HANDLE_FRAME_RENDERED = 0
+
+    /**
+     * Returns a maximum input size for a given codec and format.
+     *
+     * @param codecInfo Information about the [MediaCodec] being configured.
+     * @param format The format.
+     * @return A maximum input size in bytes, or [Format.NO_VALUE] if a maximum could not be
+     *     determined.
+     */
+    @JvmStatic
+    fun getCodecMaxInputSize(codecInfo: MediaCodecInfo, format: Format): Int {
+      val width = format.width
+      val height = format.height
+      if (width == Format.NO_VALUE || height == Format.NO_VALUE) {
+        // We can't infer a maximum input size without video dimensions.
+        return Format.NO_VALUE
+      }
+
+      var sampleMimeType = format.sampleMimeType
+      if (MimeTypes.VIDEO_DOLBY_VISION == sampleMimeType) {
+        sampleMimeType = MimeTypes.VIDEO_H265
+        val codecProfileAndLevel = MediaCodecUtil.getCodecProfileAndLevel(format)
+        if (codecProfileAndLevel != null) {
+          val profile = codecProfileAndLevel.first
+          if (profile == CodecProfileLevel.DolbyVisionProfileDvavSe ||
+            profile == CodecProfileLevel.DolbyVisionProfileDvavPer ||
+            profile == CodecProfileLevel.DolbyVisionProfileDvavPen
+          ) {
+            sampleMimeType = MimeTypes.VIDEO_H264
+          }
+        }
+      }
+
+      // Attempt to infer a maximum input size from the format.
+      return when (sampleMimeType) {
+        MimeTypes.VIDEO_H263, MimeTypes.VIDEO_MP4V, MimeTypes.VIDEO_AV1, MimeTypes.VIDEO_VP8 ->
+          getMaxSampleSize(/* pixelCount= */ width * height, /* minCompressionRatio= */ 2)
+        MimeTypes.VIDEO_H265 ->
+          max(
+            HEVC_MAX_INPUT_SIZE_THRESHOLD,
+            getMaxSampleSize(/* pixelCount= */ width * height, /* minCompressionRatio= */ 2)
+          )
+        MimeTypes.VIDEO_H264 -> {
+          if ("BRAVIA 4K 2015" == Util.MODEL ||
+            ("Amazon" == Util.MANUFACTURER &&
+              ("KFSOWI" == Util.MODEL || ("AFTS" == Util.MODEL && codecInfo.secure)))
+          ) {
+            return Format.NO_VALUE
+          }
+          val maxPixels = Util.ceilDivide(width, 16) * Util.ceilDivide(height, 16) * 16 * 16
+          getMaxSampleSize(maxPixels, /* minCompressionRatio= */ 2)
+        }
+        MimeTypes.VIDEO_VP9 ->
+          getMaxSampleSize(/* pixelCount= */ width * height, /* minCompressionRatio= */ 4)
+        else -> Format.NO_VALUE
+      }
+    }
+
+    @Throws(DecoderQueryException::class)
+    private fun getDecoderInfosForFormat(
+      context: Context,
+      mediaCodecSelector: MediaCodecSelector,
+      format: Format,
+      requiresSecureDecoder: Boolean,
+      requiresTunnelingDecoder: Boolean
+    ): List<MediaCodecInfo> {
+      val mimeType = format.sampleMimeType ?: return ImmutableList.of()
+      val decoderInfos =
+        mediaCodecSelector.getDecoderInfos(
+          mimeType, requiresSecureDecoder, requiresTunnelingDecoder
+        )?.filterNotNull() ?: emptyList()
+      val alternativeMimeType = MediaCodecUtil.getAlternativeCodecMimeType(format)
+        ?: return ImmutableList.copyOf(decoderInfos)
+      val alternativeDecoderInfos =
+        mediaCodecSelector.getDecoderInfos(
+          alternativeMimeType, requiresSecureDecoder, requiresTunnelingDecoder
+        )?.filterNotNull() ?: emptyList()
+      if (Util.SDK_INT >= 26 &&
+        MimeTypes.VIDEO_DOLBY_VISION == format.sampleMimeType &&
+        alternativeDecoderInfos.isNotEmpty() &&
+        !Api26.doesDisplaySupportDolbyVision(context)
+      ) {
+        return ImmutableList.copyOf(alternativeDecoderInfos)
+      }
+      return ImmutableList.builder<MediaCodecInfo>()
+        .addAll(decoderInfos)
+        .addAll(alternativeDecoderInfos)
+        .build()
+    }
+
+    /**
+     * Returns a maximum input buffer size for a given [MediaCodec] and [Format].
+     *
+     * @param codecInfo Information about the [MediaCodec] being configured.
+     * @param format The format.
+     * @return A maximum input buffer size in bytes, or [Format.NO_VALUE] if a maximum could not
+     *     be determined.
+     */
+    @JvmStatic
+    protected fun getMaxInputSize(codecInfo: MediaCodecInfo, format: Format): Int {
+      if (format.maxInputSize != Format.NO_VALUE) {
+        var totalInitializationDataSize = 0
+        val initializationDataCount = format.initializationData.size
+        for (i in 0 until initializationDataCount) {
+          totalInitializationDataSize += format.initializationData[i].size
+        }
+        return format.maxInputSize + totalInitializationDataSize
+      } else {
+        return getCodecMaxInputSize(codecInfo, format)
+      }
+    }
+
+    private fun getCodecMaxSize(codecInfo: MediaCodecInfo, format: Format): Point? {
+      val isVerticalVideo = format.height > format.width
+      val formatLongEdgePx = if (isVerticalVideo) format.height else format.width
+      val formatShortEdgePx = if (isVerticalVideo) format.width else format.height
+      val aspectRatio = formatShortEdgePx.toFloat() / formatLongEdgePx
+      for (longEdgePxVal in STANDARD_LONG_EDGE_VIDEO_PX) {
+        var longEdgePx = longEdgePxVal
+        var shortEdgePx = (longEdgePx * aspectRatio).toInt()
+        if (longEdgePx <= formatLongEdgePx || shortEdgePx <= formatShortEdgePx) {
+          return null
+        } else if (Util.SDK_INT >= 21) {
+          val alignedSize = codecInfo.alignVideoSizeV21(
+            if (isVerticalVideo) shortEdgePx else longEdgePx,
+            if (isVerticalVideo) longEdgePx else shortEdgePx
+          )
+          val frameRate = format.frameRate
+          if (alignedSize != null && codecInfo.isVideoSizeAndRateSupportedV21(alignedSize.x, alignedSize.y, frameRate.toDouble())) {
+            return alignedSize
+          }
+        } else {
+          try {
+            longEdgePx = Util.ceilDivide(longEdgePx, 16) * 16
+            shortEdgePx = Util.ceilDivide(shortEdgePx, 16) * 16
+            if (longEdgePx * shortEdgePx <= MediaCodecUtil.maxH264DecodableFrameSize()) {
+              return Point(
+                if (isVerticalVideo) shortEdgePx else longEdgePx,
+                if (isVerticalVideo) longEdgePx else shortEdgePx
+              )
+            }
+          } catch (e: DecoderQueryException) {
+            return null
+          }
+        }
+      }
+      return null
+    }
+
+    private fun deviceNeedsNoPostProcessWorkaround(): Boolean {
+      return "NVIDIA" == Util.MANUFACTURER
+    }
+
+    private fun getMaxSampleSize(pixelCount: Int, minCompressionRatio: Int): Int {
+      return (pixelCount * 3) / (2 * minCompressionRatio)
+    }
+
+    private fun evaluateDeviceNeedsSetOutputSurfaceWorkaround(): Boolean {
+      if (Util.SDK_INT <= 28) {
+        when (Util.DEVICE) {
+          "aquaman", "dangal", "dangalUHD", "dangalFHD", "magnolia", "machuca", "once", "oneday" -> return true
+          else -> {}
+        }
+      }
+      if (Util.SDK_INT <= 27 && "HWEML" == Util.DEVICE) {
+        return true
+      }
+      when (Util.MODEL) {
+        "AFTA", "AFTN", "AFTR", "AFTEU011", "AFTEU014", "AFTEUFF014", "AFTJMST12", "AFTKMST12", "AFTSO001" -> return true
+        else -> {}
+      }
+      if (Util.SDK_INT <= 26) {
+        when (Util.DEVICE) {
+          "1601", "1713", "1714", "601LV", "602LV", "A10-70F", "A10-70L", "A1601", "A2016a40",
+          "A7000-a", "A7000plus", "A7010a48", "A7020a48", "AquaPowerM", "ASUS_X00AD_2", "Aura_Note_2",
+          "b5", "BLACK-1X", "BRAVIA_ATV2", "BRAVIA_ATV3_4K", "C1", "ComioS1", "CP8676_I02",
+          "CPH1609", "CPH1715", "CPY83_I00", "cv1", "cv3", "deb", "DM-01K", "E5643", "ELUGA_A3_Pro",
+          "ELUGA_Note", "ELUGA_Prim", "ELUGA_Ray_X", "EverStar_S", "F01H", "F01J", "F02H", "F03H",
+          "F04H", "F04J", "F3111", "F3113", "F3116", "F3211", "F3213", "F3215", "F3311", "flo",
+          "fugu", "GiONEE_CBL7513", "GiONEE_GBL7319", "GIONEE_GBL7360", "GIONEE_SWW1609", "GIONEE_SWW1627",
+          "GIONEE_SWW1631", "GIONEE_WBL5708", "GIONEE_WBL7365", "GIONEE_WBL7519", "griffin",
+          "htc_e56ml_dtul", "hwALE-H", "HWBLN-H", "HWCAM-H", "HWVNS-H", "HWWAS-H", "i9031",
+          "iball8735_9806", "Infinix-X572", "iris60", "itel_S41", "j2xlteins", "JGZ", "K50a40",
+          "kate", "l5460", "le_x6", "LS-5017", "M04", "M5c", "manning", "marino_f", "MEIZU_M5",
+          "mh", "mido", "MX6", "namath", "nicklaus_f", "NX541J", "NX573J", "OnePlus5T", "p212",
+          "P681", "P85", "pacificrim", "panell_d", "panell_dl", "panell_ds", "panell_dt", "PB2-670M",
+          "PGN528", "PGN610", "PGN611", "Phantom6", "Pixi4-7_3G", "Pixi5-10_4G", "PLE", "PRO7S",
+          "Q350", "Q4260", "Q427", "Q4310", "Q5", "QM16XE_U", "QX1", "RAIJIN", "santoni", "Slate_Pro",
+          "SVP-DTV15", "s905x018", "taido_row", "TB3-730F", "TB3-730X", "TB3-850F", "TB3-850M",
+          "tcl_eu", "V1", "V23GB", "V5", "vernee_M5", "watson", "whyred", "woods_f", "woods_fn",
+          "X3_HK", "XE2X", "XT1663", "Z12_PRO", "Z80" -> return true
+          else -> {}
+        }
+        when (Util.MODEL) {
+          "JSN-L21" -> return true
+          else -> {}
+        }
+      }
+      return false
+    }
+
+    @RequiresApi(21)
+    private fun configureTunnelingV21(mediaFormat: MediaFormat, tunnelingAudioSessionId: Int) {
+      mediaFormat.setFeatureEnabled(CodecCapabilities.FEATURE_TunneledPlayback, true)
+      mediaFormat.setInteger(MediaFormat.KEY_AUDIO_SESSION_ID, tunnelingAudioSessionId)
+    }
+
+    @RequiresApi(29)
+    private fun setHdr10PlusInfoV29(codec: MediaCodecAdapter, hdr10PlusInfo: ByteArray) {
+      val codecParameters = Bundle()
+      codecParameters.putByteArray(MediaCodec.PARAMETER_KEY_HDR10_PLUS_INFO, hdr10PlusInfo)
+      codec.setParameters(codecParameters)
+    }
+
+    private fun isBufferLate(earlyUs: Long): Boolean {
+      // Class a buffer as late if it should have been presented more than 30 ms ago.
+      return earlyUs < -30000
+    }
+
+    private fun isBufferVeryLate(earlyUs: Long): Boolean {
+      // Class a buffer as very late if it should have been presented more than 500 ms ago.
+      return earlyUs < -500000
     }
   }
 }

@@ -13,134 +13,118 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.video.spherical;
+package com.google.android.exoplayer2.video.spherical
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.BaseRenderer;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.ExoPlaybackException;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.FormatHolder;
-import com.google.android.exoplayer2.Renderer;
-import com.google.android.exoplayer2.RendererCapabilities;
-import com.google.android.exoplayer2.decoder.DecoderInputBuffer;
-import com.google.android.exoplayer2.source.SampleStream.ReadDataResult;
-import com.google.android.exoplayer2.util.MimeTypes;
-import com.google.android.exoplayer2.util.ParsableByteArray;
-import com.google.android.exoplayer2.util.Util;
-import java.nio.ByteBuffer;
+import com.google.android.exoplayer2.BaseRenderer
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.ExoPlaybackException
+import com.google.android.exoplayer2.Format
+import com.google.android.exoplayer2.Renderer
+import com.google.android.exoplayer2.RendererCapabilities
+import com.google.android.exoplayer2.decoder.DecoderInputBuffer
+import com.google.android.exoplayer2.util.MimeTypes
+import com.google.android.exoplayer2.util.ParsableByteArray
+import com.google.android.exoplayer2.util.Util.castNonNull
+import java.nio.ByteBuffer
 
-/** A {@link Renderer} that parses the camera motion track. */
-public final class CameraMotionRenderer extends BaseRenderer {
+/** A [Renderer] that parses the camera motion track. */
+class CameraMotionRenderer : BaseRenderer(C.TRACK_TYPE_CAMERA_MOTION) {
 
-  private static final String TAG = "CameraMotionRenderer";
-  // The amount of time to read samples ahead of the current time.
-  private static final int SAMPLE_WINDOW_DURATION_US = 100_000;
+  private val buffer: DecoderInputBuffer =
+    DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
+  private val scratch: ParsableByteArray = ParsableByteArray()
 
-  private final DecoderInputBuffer buffer;
-  private final ParsableByteArray scratch;
+  private var offsetUs: Long = 0
+  private var listener: CameraMotionListener? = null
+  private var lastTimestampUs: Long = 0
 
-  private long offsetUs;
-  @Nullable private CameraMotionListener listener;
-  private long lastTimestampUs;
-
-  public CameraMotionRenderer() {
-    super(C.TRACK_TYPE_CAMERA_MOTION);
-    buffer = new DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL);
-    scratch = new ParsableByteArray();
+  override fun getName(): String {
+    return TAG
   }
 
-  @Override
-  public String getName() {
-    return TAG;
-  }
-
-  @Override
-  public @Capabilities int supportsFormat(Format format) {
-    return MimeTypes.APPLICATION_CAMERA_MOTION.equals(format.sampleMimeType)
-        ? RendererCapabilities.create(C.FORMAT_HANDLED)
-        : RendererCapabilities.create(C.FORMAT_UNSUPPORTED_TYPE);
-  }
-
-  @Override
-  public void handleMessage(@MessageType int messageType, @Nullable Object message)
-      throws ExoPlaybackException {
-    if (messageType == MSG_SET_CAMERA_MOTION_LISTENER) {
-      listener = (CameraMotionListener) message;
+  override fun supportsFormat(format: Format?): Int {
+    return if (MimeTypes.APPLICATION_CAMERA_MOTION == format?.sampleMimeType) {
+      RendererCapabilities.create(C.FORMAT_HANDLED)
     } else {
-      super.handleMessage(messageType, message);
+      RendererCapabilities.create(C.FORMAT_UNSUPPORTED_TYPE)
     }
   }
 
-  @Override
-  protected void onStreamChanged(Format[] formats, long startPositionUs, long offsetUs) {
-    this.offsetUs = offsetUs;
+  @Throws(ExoPlaybackException::class)
+  override fun handleMessage(messageType: Int, message: Any?) {
+    if (messageType == Renderer.MSG_SET_CAMERA_MOTION_LISTENER) {
+      listener = message as CameraMotionListener?
+    } else {
+      super.handleMessage(messageType, message)
+    }
   }
 
-  @Override
-  protected void onPositionReset(long positionUs, boolean joining) {
-    lastTimestampUs = Long.MIN_VALUE;
-    resetListener();
+  @Throws(ExoPlaybackException::class)
+  override fun onStreamChanged(formats: Array<Format>, startPositionUs: Long, offsetUs: Long) {
+    this.offsetUs = offsetUs
   }
 
-  @Override
-  protected void onDisabled() {
-    resetListener();
+  @Throws(ExoPlaybackException::class)
+  override fun onPositionReset(positionUs: Long, joining: Boolean) {
+    lastTimestampUs = Long.MIN_VALUE
+    resetListener()
   }
 
-  @Override
-  public void render(long positionUs, long elapsedRealtimeUs) {
+  override fun onDisabled() {
+    resetListener()
+  }
+
+  @Throws(ExoPlaybackException::class)
+  override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
     // Keep reading available samples as long as the sample time is not too far into the future.
-    while (!hasReadStreamToEnd() && lastTimestampUs < positionUs + SAMPLE_WINDOW_DURATION_US) {
-      buffer.clear();
-      FormatHolder formatHolder = getFormatHolder();
-      @ReadDataResult int result = readSource(formatHolder, buffer, /* readFlags= */ 0);
-      if (result != C.RESULT_BUFFER_READ || buffer.isEndOfStream()) {
-        return;
+    while (!hasReadStreamToEnd() && (lastTimestampUs < positionUs + SAMPLE_WINDOW_DURATION_US)) {
+      buffer.clear()
+      val formatHolder = getFormatHolder()
+      val result = readSource(formatHolder, buffer, /* readFlags= */ 0)
+      if (result != C.RESULT_BUFFER_READ || buffer.isEndOfStream) {
+        return
       }
 
-      lastTimestampUs = buffer.timeUs;
-      if (listener == null || buffer.isDecodeOnly()) {
-        continue;
+      lastTimestampUs = buffer.timeUs
+      if (listener == null || buffer.isDecodeOnly) {
+        continue
       }
 
-      buffer.flip();
-      @Nullable float[] rotation = parseMetadata(Util.castNonNull(buffer.data));
-      if (rotation == null) {
-        continue;
-      }
+      buffer.flip()
+      val rotation = parseMetadata(castNonNull(buffer.data)!!) ?: continue
 
-      Util.castNonNull(listener).onCameraMotion(lastTimestampUs - offsetUs, rotation);
+      castNonNull(listener)!!.onCameraMotion(lastTimestampUs - offsetUs, rotation)
     }
   }
 
-  @Override
-  public boolean isEnded() {
-    return hasReadStreamToEnd();
+  override fun isEnded(): Boolean {
+    return hasReadStreamToEnd()
   }
 
-  @Override
-  public boolean isReady() {
-    return true;
+  override fun isReady(): Boolean {
+    return true
   }
 
-  @Nullable
-  private float[] parseMetadata(ByteBuffer data) {
+  private fun parseMetadata(data: ByteBuffer): FloatArray? {
     if (data.remaining() != 16) {
-      return null;
+      return null
     }
-    scratch.reset(data.array(), data.limit());
-    scratch.setPosition(data.arrayOffset() + 4); // skip reserved bytes too.
-    float[] result = new float[3];
-    for (int i = 0; i < 3; i++) {
-      result[i] = Float.intBitsToFloat(scratch.readLittleEndianInt());
+    scratch.reset(data.array(), data.limit())
+    scratch.setPosition(data.arrayOffset() + 4) // skip reserved bytes too.
+    val result = FloatArray(3)
+    for (i in 0..2) {
+      result[i] = Float.fromBits(scratch.readLittleEndianInt())
     }
-    return result;
+    return result
   }
 
-  private void resetListener() {
-    if (listener != null) {
-      listener.onCameraMotionReset();
-    }
+  private fun resetListener() {
+    listener?.onCameraMotionReset()
+  }
+
+  private companion object {
+    private const val TAG = "CameraMotionRenderer"
+    // The amount of time to read samples ahead of the current time.
+    private const val SAMPLE_WINDOW_DURATION_US = 100_000
   }
 }

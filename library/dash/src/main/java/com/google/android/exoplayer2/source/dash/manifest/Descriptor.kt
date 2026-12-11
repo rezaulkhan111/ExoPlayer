@@ -13,51 +13,37 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.dash.manifest;
+package com.google.android.exoplayer2.source.dash.manifest
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.util.Util;
+import com.google.android.exoplayer2.util.Util
 
 /** A descriptor, as defined by ISO 23009-1, 2nd edition, 5.8.2. */
-public final class Descriptor {
+class Descriptor(
+    /** The scheme URI. */
+    @JvmField val schemeIdUri: String,
+    /** The value, or null. */
+    @JvmField val value: String?,
+    /** The identifier, or null. */
+    @JvmField val id: String?
+) {
 
-  /** The scheme URI. */
-  public final String schemeIdUri;
-  /** The value, or null. */
-  @Nullable public final String value;
-  /** The identifier, or null. */
-  @Nullable public final String id;
-
-  /**
-   * @param schemeIdUri The scheme URI.
-   * @param value The value, or null.
-   * @param id The identifier, or null.
-   */
-  public Descriptor(String schemeIdUri, @Nullable String value, @Nullable String id) {
-    this.schemeIdUri = schemeIdUri;
-    this.value = value;
-    this.id = id;
+  override fun equals(other: Any?): Boolean {
+    if (this === other) {
+      return true
+    }
+    if (other == null || javaClass != other.javaClass) {
+      return false
+    }
+    val that = other as Descriptor
+    return Util.areEqual(schemeIdUri, that.schemeIdUri) &&
+        Util.areEqual(value, that.value) &&
+        Util.areEqual(id, that.id)
   }
 
-  @Override
-  public boolean equals(@Nullable Object obj) {
-    if (this == obj) {
-      return true;
-    }
-    if (obj == null || getClass() != obj.getClass()) {
-      return false;
-    }
-    Descriptor other = (Descriptor) obj;
-    return Util.areEqual(schemeIdUri, other.schemeIdUri)
-        && Util.areEqual(value, other.value)
-        && Util.areEqual(id, other.id);
-  }
-
-  @Override
-  public int hashCode() {
-    int result = schemeIdUri.hashCode();
-    result = 31 * result + (value != null ? value.hashCode() : 0);
-    result = 31 * result + (id != null ? id.hashCode() : 0);
-    return result;
+  override fun hashCode(): Int {
+    var result = schemeIdUri.hashCode()
+    result = 31 * result + (value?.hashCode() ?: 0)
+    result = 31 * result + (id?.hashCode() ?: 0)
+    return result
   }
 }

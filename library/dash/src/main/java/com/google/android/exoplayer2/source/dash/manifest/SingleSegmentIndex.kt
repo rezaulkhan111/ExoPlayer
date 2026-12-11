@@ -13,70 +13,51 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.dash.manifest;
+package com.google.android.exoplayer2.source.dash.manifest
 
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.source.dash.DashSegmentIndex;
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.source.dash.DashSegmentIndex
 
-/** A {@link DashSegmentIndex} that defines a single segment. */
-/* package */ final class SingleSegmentIndex implements DashSegmentIndex {
+/** A [DashSegmentIndex] that defines a single segment. */
+internal class SingleSegmentIndex(private val uri: RangedUri) : DashSegmentIndex {
 
-  private final RangedUri uri;
-
-  /**
-   * @param uri A {@link RangedUri} defining the location of the segment data.
-   */
-  public SingleSegmentIndex(RangedUri uri) {
-    this.uri = uri;
+  override fun getSegmentNum(timeUs: Long, periodDurationUs: Long): Long {
+    return 0
   }
 
-  @Override
-  public long getSegmentNum(long timeUs, long periodDurationUs) {
-    return 0;
+  override fun getTimeUs(segmentNum: Long): Long {
+    return 0
   }
 
-  @Override
-  public long getTimeUs(long segmentNum) {
-    return 0;
+  override fun getDurationUs(segmentNum: Long, periodDurationUs: Long): Long {
+    return periodDurationUs
   }
 
-  @Override
-  public long getDurationUs(long segmentNum, long periodDurationUs) {
-    return periodDurationUs;
+  override fun getSegmentUrl(segmentNum: Long): RangedUri {
+    return uri
   }
 
-  @Override
-  public RangedUri getSegmentUrl(long segmentNum) {
-    return uri;
+  override fun getFirstSegmentNum(): Long {
+    return 0
   }
 
-  @Override
-  public long getFirstSegmentNum() {
-    return 0;
+  override fun getFirstAvailableSegmentNum(periodDurationUs: Long, nowUnixTimeUs: Long): Long {
+    return 0
   }
 
-  @Override
-  public long getFirstAvailableSegmentNum(long periodDurationUs, long nowUnixTimeUs) {
-    return 0;
+  override fun getSegmentCount(periodDurationUs: Long): Long {
+    return 1
   }
 
-  @Override
-  public long getSegmentCount(long periodDurationUs) {
-    return 1;
+  override fun getAvailableSegmentCount(periodDurationUs: Long, nowUnixTimeUs: Long): Long {
+    return 1
   }
 
-  @Override
-  public long getAvailableSegmentCount(long periodDurationUs, long nowUnixTimeUs) {
-    return 1;
+  override fun getNextSegmentAvailableTimeUs(periodDurationUs: Long, nowUnixTimeUs: Long): Long {
+    return C.TIME_UNSET
   }
 
-  @Override
-  public long getNextSegmentAvailableTimeUs(long periodDurationUs, long nowUnixTimeUs) {
-    return C.TIME_UNSET;
-  }
-
-  @Override
-  public boolean isExplicit() {
-    return true;
+  override fun isExplicit(): Boolean {
+    return true
   }
 }

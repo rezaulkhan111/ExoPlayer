@@ -13,65 +13,45 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.dash.manifest;
+package com.google.android.exoplayer2.source.dash.manifest
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.util.Util;
+import com.google.android.exoplayer2.util.Util
 
 /** A parsed program information element. */
-public final class ProgramInformation {
-  /** The title for the media presentation. */
-  @Nullable public final String title;
+class ProgramInformation(
+    /** The title for the media presentation. */
+    @JvmField val title: String?,
+    /** Information about the original source of the media presentation. */
+    @JvmField val source: String?,
+    /** A copyright statement for the media presentation. */
+    @JvmField val copyright: String?,
+    /** A URL that provides more information about the media presentation. */
+    @JvmField val moreInformationURL: String?,
+    /** Declares the language code(s) for this ProgramInformation. */
+    @JvmField val lang: String?
+) {
 
-  /** Information about the original source of the media presentation. */
-  @Nullable public final String source;
-
-  /** A copyright statement for the media presentation. */
-  @Nullable public final String copyright;
-
-  /** A URL that provides more information about the media presentation. */
-  @Nullable public final String moreInformationURL;
-
-  /** Declares the language code(s) for this ProgramInformation. */
-  @Nullable public final String lang;
-
-  public ProgramInformation(
-      @Nullable String title,
-      @Nullable String source,
-      @Nullable String copyright,
-      @Nullable String moreInformationURL,
-      @Nullable String lang) {
-    this.title = title;
-    this.source = source;
-    this.copyright = copyright;
-    this.moreInformationURL = moreInformationURL;
-    this.lang = lang;
+  override fun equals(other: Any?): Boolean {
+    if (this === other) {
+      return true
+    }
+    if (other !is ProgramInformation) {
+      return false
+    }
+    return Util.areEqual(title, other.title) &&
+        Util.areEqual(source, other.source) &&
+        Util.areEqual(copyright, other.copyright) &&
+        Util.areEqual(moreInformationURL, other.moreInformationURL) &&
+        Util.areEqual(lang, other.lang)
   }
 
-  @Override
-  public boolean equals(@Nullable Object obj) {
-    if (this == obj) {
-      return true;
-    }
-    if (!(obj instanceof ProgramInformation)) {
-      return false;
-    }
-    ProgramInformation other = (ProgramInformation) obj;
-    return Util.areEqual(this.title, other.title)
-        && Util.areEqual(this.source, other.source)
-        && Util.areEqual(this.copyright, other.copyright)
-        && Util.areEqual(this.moreInformationURL, other.moreInformationURL)
-        && Util.areEqual(this.lang, other.lang);
-  }
-
-  @Override
-  public int hashCode() {
-    int result = 17;
-    result = 31 * result + (title != null ? title.hashCode() : 0);
-    result = 31 * result + (source != null ? source.hashCode() : 0);
-    result = 31 * result + (copyright != null ? copyright.hashCode() : 0);
-    result = 31 * result + (moreInformationURL != null ? moreInformationURL.hashCode() : 0);
-    result = 31 * result + (lang != null ? lang.hashCode() : 0);
-    return result;
+  override fun hashCode(): Int {
+    var result = 17
+    result = 31 * result + (title?.hashCode() ?: 0)
+    result = 31 * result + (source?.hashCode() ?: 0)
+    result = 31 * result + (copyright?.hashCode() ?: 0)
+    result = 31 * result + (moreInformationURL?.hashCode() ?: 0)
+    result = 31 * result + (lang?.hashCode() ?: 0)
+    return result
   }
 }

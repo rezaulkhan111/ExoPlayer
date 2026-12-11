@@ -13,208 +13,195 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.dash.offline;
+package com.google.android.exoplayer2.source.dash.offline
 
-import static com.google.android.exoplayer2.util.Util.castNonNull;
-
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.MediaItem;
-import com.google.android.exoplayer2.extractor.ChunkIndex;
-import com.google.android.exoplayer2.offline.DownloadException;
-import com.google.android.exoplayer2.offline.SegmentDownloader;
-import com.google.android.exoplayer2.source.dash.BaseUrlExclusionList;
-import com.google.android.exoplayer2.source.dash.DashSegmentIndex;
-import com.google.android.exoplayer2.source.dash.DashUtil;
-import com.google.android.exoplayer2.source.dash.DashWrappingSegmentIndex;
-import com.google.android.exoplayer2.source.dash.manifest.AdaptationSet;
-import com.google.android.exoplayer2.source.dash.manifest.DashManifest;
-import com.google.android.exoplayer2.source.dash.manifest.DashManifestParser;
-import com.google.android.exoplayer2.source.dash.manifest.Period;
-import com.google.android.exoplayer2.source.dash.manifest.RangedUri;
-import com.google.android.exoplayer2.source.dash.manifest.Representation;
-import com.google.android.exoplayer2.upstream.DataSource;
-import com.google.android.exoplayer2.upstream.DataSpec;
-import com.google.android.exoplayer2.upstream.ParsingLoadable.Parser;
-import com.google.android.exoplayer2.upstream.cache.CacheDataSource;
-import com.google.android.exoplayer2.util.RunnableFutureTask;
-import com.google.android.exoplayer2.util.Util;
-import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.Executor;
-import org.checkerframework.checker.nullness.compatqual.NullableType;
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.MediaItem
+import com.google.android.exoplayer2.extractor.ChunkIndex
+import com.google.android.exoplayer2.offline.DownloadException
+import com.google.android.exoplayer2.offline.SegmentDownloader
+import com.google.android.exoplayer2.source.dash.DashSegmentIndex
+import com.google.android.exoplayer2.source.dash.DashUtil
+import com.google.android.exoplayer2.source.dash.DashWrappingSegmentIndex
+import com.google.android.exoplayer2.source.dash.manifest.AdaptationSet
+import com.google.android.exoplayer2.source.dash.manifest.DashManifest
+import com.google.android.exoplayer2.source.dash.manifest.DashManifestParser
+import com.google.android.exoplayer2.source.dash.manifest.RangedUri
+import com.google.android.exoplayer2.source.dash.manifest.Representation
+import com.google.android.exoplayer2.upstream.DataSource
+import com.google.android.exoplayer2.upstream.ParsingLoadable
+import com.google.android.exoplayer2.upstream.cache.CacheDataSource
+import com.google.android.exoplayer2.util.RunnableFutureTask
+import java.io.IOException
+import java.util.ArrayList
+import java.util.concurrent.Executor
 
 /**
  * A downloader for DASH streams.
  *
  * <p>Example usage:
  *
- * <pre>{@code
+ * <pre>`
  * SimpleCache cache = new SimpleCache(downloadFolder, new NoOpCacheEvictor(), databaseProvider);
  * CacheDataSource.Factory cacheDataSourceFactory =
  *     new CacheDataSource.Factory()
  *         .setCache(cache)
  *         .setUpstreamDataSourceFactory(new DefaultHttpDataSource.Factory());
- * // Create a downloader for the first representation of the first adaptation set of the first
- * // period.
- * DashDownloader dashDownloader =
+ * // Create a downloader for the first representation of the first period.
+ * DashDownloader downloader =
  *     new DashDownloader(
  *         new MediaItem.Builder()
  *             .setUri(manifestUrl)
- *             .setStreamKeys(Collections.singletonList(new StreamKey(0, 0, 0)))
+ *             .setStreamKeys(
+ *                 Collections.singletonList(
+ *                     new StreamKey(0, 0, 0)))
  *             .build(),
  *         cacheDataSourceFactory);
  * // Perform the download.
- * dashDownloader.download(progressListener);
- * // Use the downloaded data for playback.
- * DashMediaSource mediaSource =
- *     new DashMediaSource.Factory(cacheDataSourceFactory).createMediaSource(mediaItem);
- * }</pre>
+ * downloader.download(progressListener);
+ * `</pre>
  */
-public final class DashDownloader extends SegmentDownloader<DashManifest> {
-
-  private final BaseUrlExclusionList baseUrlExclusionList;
-
-  /**
-   * Creates a new instance.
-   *
-   * @param mediaItem The {@link MediaItem} to be downloaded.
-   * @param cacheDataSourceFactory A {@link CacheDataSource.Factory} for the cache into which the
-   *     download will be written.
-   */
-  public DashDownloader(MediaItem mediaItem, CacheDataSource.Factory cacheDataSourceFactory) {
-    this(mediaItem, cacheDataSourceFactory, Runnable::run);
-  }
+class DashDownloader @JvmOverloads constructor(
+    mediaItem: MediaItem,
+    manifestParser: ParsingLoadable.Parser<DashManifest>,
+    cacheDataSourceFactory: CacheDataSource.Factory,
+    executor: Executor = Executor { it.run() }
+) : SegmentDownloader<DashManifest>(mediaItem, manifestParser, cacheDataSourceFactory, executor) {
 
   /**
    * Creates a new instance.
    *
-   * @param mediaItem The {@link MediaItem} to be downloaded.
-   * @param cacheDataSourceFactory A {@link CacheDataSource.Factory} for the cache into which the
-   *     download will be written.
-   * @param executor An {@link Executor} used to make requests for the media being downloaded.
-   *     Providing an {@link Executor} that uses multiple threads will speed up the download by
-   *     allowing parts of it to be executed in parallel.
+   * @param mediaItem The [MediaItem] to be downloaded.
+   * @param cacheDataSourceFactory A factory for [CacheDataSource] instances for the cache
+   *     into which the download will be written.
    */
-  public DashDownloader(
-      MediaItem mediaItem, CacheDataSource.Factory cacheDataSourceFactory, Executor executor) {
-    this(mediaItem, new DashManifestParser(), cacheDataSourceFactory, executor);
-  }
+  constructor(mediaItem: MediaItem, cacheDataSourceFactory: CacheDataSource.Factory) : this(
+      mediaItem, DashManifestParser(), cacheDataSourceFactory, Executor { it.run() })
 
   /**
    * Creates a new instance.
    *
-   * @param mediaItem The {@link MediaItem} to be downloaded.
-   * @param manifestParser A parser for DASH manifests.
-   * @param cacheDataSourceFactory A {@link CacheDataSource.Factory} for the cache into which the
-   *     download will be written.
-   * @param executor An {@link Executor} used to make requests for the media being downloaded.
-   *     Providing an {@link Executor} that uses multiple threads will speed up the download by
-   *     allowing parts of it to be executed in parallel.
+   * @param mediaItem The [MediaItem] to be downloaded.
+   * @param cacheDataSourceFactory A factory for [CacheDataSource] instances for the cache
+   *     into which the download will be written.
+   * @param executor An [Executor] used to make blocking calls. The executor must keep the
+   *     tasks passed to it after shutdown to avoid leaking resources.
    */
-  public DashDownloader(
-      MediaItem mediaItem,
-      Parser<DashManifest> manifestParser,
-      CacheDataSource.Factory cacheDataSourceFactory,
-      Executor executor) {
-    super(mediaItem, manifestParser, cacheDataSourceFactory, executor);
-    baseUrlExclusionList = new BaseUrlExclusionList();
-  }
+  constructor(
+      mediaItem: MediaItem,
+      cacheDataSourceFactory: CacheDataSource.Factory,
+      executor: Executor
+  ) : this(mediaItem, DashManifestParser(), cacheDataSourceFactory, executor)
 
-  @Override
-  protected List<Segment> getSegments(
-      DataSource dataSource, DashManifest manifest, boolean removing)
-      throws IOException, InterruptedException {
-    ArrayList<Segment> segments = new ArrayList<>();
-    for (int i = 0; i < manifest.getPeriodCount(); i++) {
-      Period period = manifest.getPeriod(i);
-      long periodStartUs = Util.msToUs(period.startMs);
-      long periodDurationUs = manifest.getPeriodDurationUs(i);
-      List<AdaptationSet> adaptationSets = period.adaptationSets;
-      for (int j = 0; j < adaptationSets.size(); j++) {
+  @Throws(IOException::class, InterruptedException::class)
+  override fun getSegments(
+      dataSource: DataSource,
+      manifest: DashManifest,
+      removing: Boolean
+  ): MutableList<Segment> {
+    val segments = ArrayList<Segment>()
+    for (i in 0 until manifest.periodCount) {
+      val period = manifest.getPeriod(i)
+      val startKey = period.startMs
+      val periodDurationUs = manifest.getPeriodDurationUs(i)
+      val adaptationSets = period.adaptationSets
+      for (j in adaptationSets.indices) {
         addSegmentsForAdaptationSet(
-            dataSource, adaptationSets.get(j), periodStartUs, periodDurationUs, removing, segments);
+            dataSource,
+            adaptationSets[j],
+            startKey,
+            periodDurationUs,
+            removing,
+            segments)
       }
     }
-    return segments;
+    return segments
   }
 
-  private void addSegmentsForAdaptationSet(
-      DataSource dataSource,
-      AdaptationSet adaptationSet,
-      long periodStartUs,
-      long periodDurationUs,
-      boolean removing,
-      ArrayList<Segment> out)
-      throws IOException, InterruptedException {
-    for (int i = 0; i < adaptationSet.representations.size(); i++) {
-      Representation representation = adaptationSet.representations.get(i);
-      DashSegmentIndex index;
-      try {
-        index = getSegmentIndex(dataSource, adaptationSet.type, representation, removing);
-        if (index == null) {
-          // Loading succeeded but there was no index.
-          throw new DownloadException("Missing segment index");
-        }
-      } catch (IOException e) {
-        if (!removing) {
-          throw e;
-        }
-        // Generating an incomplete segment list is allowed. Advance to the next representation.
-        continue;
-      }
-
-      long segmentCount = index.getSegmentCount(periodDurationUs);
-      if (segmentCount == DashSegmentIndex.INDEX_UNBOUNDED) {
-        throw new DownloadException("Unbounded segment index");
-      }
-
-      String baseUrl = castNonNull(baseUrlExclusionList.selectBaseUrl(representation.baseUrls)).url;
-      @Nullable RangedUri initializationUri = representation.getInitializationUri();
-      if (initializationUri != null) {
-        out.add(createSegment(representation, baseUrl, periodStartUs, initializationUri));
-      }
-      @Nullable RangedUri indexUri = representation.getIndexUri();
-      if (indexUri != null) {
-        out.add(createSegment(representation, baseUrl, periodStartUs, indexUri));
-      }
-      long firstSegmentNum = index.getFirstSegmentNum();
-      long lastSegmentNum = firstSegmentNum + segmentCount - 1;
-      for (long j = firstSegmentNum; j <= lastSegmentNum; j++) {
-        out.add(
-            createSegment(
-                representation,
-                baseUrl,
-                periodStartUs + index.getTimeUs(j),
-                index.getSegmentUrl(j)));
-      }
-    }
-  }
-
-  private Segment createSegment(
-      Representation representation, String baseUrl, long startTimeUs, RangedUri rangedUri) {
-    DataSpec dataSpec = DashUtil.buildDataSpec(representation, baseUrl, rangedUri, /* flags= */ 0);
-    return new Segment(startTimeUs, dataSpec);
-  }
-
-  @Nullable
-  private DashSegmentIndex getSegmentIndex(
-      DataSource dataSource, int trackType, Representation representation, boolean removing)
-      throws IOException, InterruptedException {
-    DashSegmentIndex index = representation.getIndex();
-    if (index != null) {
-      return index;
-    }
-    RunnableFutureTask<@NullableType ChunkIndex, IOException> runnable =
-        new RunnableFutureTask<@NullableType ChunkIndex, IOException>() {
-          @Override
-          protected @NullableType ChunkIndex doWork() throws IOException {
-            return DashUtil.loadChunkIndex(dataSource, trackType, representation);
+  @Throws(IOException::class, InterruptedException::class)
+  private fun addSegmentsForAdaptationSet(
+      dataSource: DataSource,
+      adaptationSet: AdaptationSet,
+      periodStartUs: Long,
+      periodDurationUs: Long,
+      removing: Boolean,
+      out: ArrayList<Segment>
+  ) {
+    for (i in adaptationSet.representations.indices) {
+      val representation = adaptationSet.representations[i]
+      val index: DashSegmentIndex? =
+          try {
+            getSegmentIndex(dataSource, adaptationSet.type, representation, removing)
+                ?: throw DownloadException("Missing megment index")
+          } catch (e: IOException) {
+            if (!removing) {
+              throw e
+            }
+            continue
           }
-        };
-    @Nullable ChunkIndex seekMap = execute(runnable, removing);
-    return seekMap == null
-        ? null
-        : new DashWrappingSegmentIndex(seekMap, representation.presentationTimeOffsetUs);
+
+      val segmentCount = index!!.getSegmentCount(periodDurationUs)
+      if (segmentCount == C.LENGTH_UNSET.toLong()) {
+        throw DownloadException("Unbounded segment index")
+      }
+
+      val baseUrl = representation.baseUrls[0].url
+      val initializationUri = representation.initializationUri
+      if (initializationUri != null) {
+        addSegment(representation, baseUrl, periodStartUs, initializationUri, out)
+      }
+      val indexUri = representation.indexUri
+      if (indexUri != null) {
+        addSegment(representation, baseUrl, periodStartUs, indexUri, out)
+      }
+      val firstSegmentNum = index.getFirstSegmentNum()
+      val lastSegmentNum = firstSegmentNum + segmentCount - 1
+      for (j in firstSegmentNum..lastSegmentNum) {
+        addSegment(
+            representation,
+            baseUrl,
+            periodStartUs + index.getTimeUs(j),
+            index.getSegmentUrl(j)!!,
+            out)
+      }
+    }
+  }
+
+  private fun addSegment(
+      representation: Representation,
+      baseUrl: String,
+      startTimeUs: Long,
+      rangedUri: RangedUri,
+      out: ArrayList<Segment>
+  ) {
+    val dataSpec = DashUtil.buildDataSpec(representation, baseUrl, rangedUri, /* flags= */ 0)
+    out.add(Segment(startTimeUs, dataSpec))
+  }
+
+  @Throws(IOException::class, InterruptedException::class)
+  private fun getSegmentIndex(
+      dataSource: DataSource,
+      trackType: Int,
+      representation: Representation,
+      removing: Boolean
+  ): DashSegmentIndex? {
+    val index = representation.index
+    if (index != null) {
+      return index
+    }
+    val runnable =
+        object : RunnableFutureTask<ChunkIndex, IOException>() {
+          @Throws(IOException::class)
+          override fun doWork(): ChunkIndex {
+            return DashUtil.loadChunkIndex(dataSource, trackType, representation)!!
+          }
+        }
+    execute(runnable, removing)
+    val seedChunkIndex = runnable.get()
+    return if (seedChunkIndex == null) {
+      null
+    } else {
+      DashWrappingSegmentIndex(seedChunkIndex, representation.presentationTimeOffsetUs)
+    }
   }
 }

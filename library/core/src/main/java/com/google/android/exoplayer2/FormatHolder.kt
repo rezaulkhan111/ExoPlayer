@@ -13,23 +13,22 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2;
+package com.google.android.exoplayer2
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.drm.DrmSession;
+import com.google.android.exoplayer2.drm.DrmSession
 
-/** Holds a {@link Format}. */
-public final class FormatHolder {
+/** Holds a [Format]. */
+class FormatHolder {
 
   /** An accompanying context for decrypting samples in the format. */
-  @Nullable public DrmSession drmSession;
+  @JvmField var drmSession: DrmSession? = null
 
-  /** The held {@link Format}. */
-  @Nullable public Format format;
+  /** The held [Format]. */
+  @JvmField var format: Format? = null
 
   /** Clears the holder. */
-  public void clear() {
-    drmSession = null;
-    format = null;
+  fun clear() {
+    drmSession = null
+    format = null
   }
 }

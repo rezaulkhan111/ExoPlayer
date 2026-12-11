@@ -13,48 +13,32 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.dash.manifest;
+package com.google.android.exoplayer2.source.dash.manifest
 
-import android.net.Uri;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.util.UriUtil;
+import android.net.Uri
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.util.UriUtil
 
 /** Defines a range of data located at a reference uri. */
-public final class RangedUri {
+class RangedUri(
+    referenceUri: String?,
+    /** The (zero based) index of the first byte of the range. */
+    @JvmField val start: Long,
+    /** The length of the range, or [C.LENGTH_UNSET] to indicate that the range is unbounded. */
+    @JvmField val length: Long
+) {
 
-  /** The (zero based) index of the first byte of the range. */
-  public final long start;
-
-  /** The length of the range, or {@link C#LENGTH_UNSET} to indicate that the range is unbounded. */
-  public final long length;
-
-  private final String referenceUri;
-
-  private int hashCode;
-
-  /**
-   * Constructs an ranged uri.
-   *
-   * @param referenceUri The reference uri.
-   * @param start The (zero based) index of the first byte of the range.
-   * @param length The length of the range, or {@link C#LENGTH_UNSET} to indicate that the range is
-   *     unbounded.
-   */
-  public RangedUri(@Nullable String referenceUri, long start, long length) {
-    this.referenceUri = referenceUri == null ? "" : referenceUri;
-    this.start = start;
-    this.length = length;
-  }
+  private val referenceUri: String = referenceUri ?: ""
+  private var hashCode: Int = 0
 
   /**
-   * Returns the resolved {@link Uri} represented by the instance.
+   * Returns the resolved [Uri] represented by the instance.
    *
    * @param baseUri The base Uri.
-   * @return The {@link Uri} represented by the instance.
+   * @return The [Uri] represented by the instance.
    */
-  public Uri resolveUri(String baseUri) {
-    return UriUtil.resolveToUri(baseUri, referenceUri);
+  fun resolveUri(baseUri: String): Uri {
+    return UriUtil.resolveToUri(baseUri, referenceUri)
   }
 
   /**
@@ -63,78 +47,67 @@ public final class RangedUri {
    * @param baseUri The base Uri.
    * @return The uri represented by the instance.
    */
-  public String resolveUriString(String baseUri) {
-    return UriUtil.resolve(baseUri, referenceUri);
+  fun resolveUriString(baseUri: String): String {
+    return UriUtil.resolve(baseUri, referenceUri)
   }
 
   /**
-   * Attempts to merge this {@link RangedUri} with another and an optional common base uri.
+   * Attempts to merge this [RangedUri] with another and an optional common base uri.
    *
-   * <p>A merge is successful if both instances define the same {@link Uri} after resolution with
+   * <p>A merge is successful if both instances define the same [Uri] after resolution with
    * the base uri, and if one starts the byte after the other ends, forming a contiguous region with
    * no overlap.
    *
-   * <p>If {@code other} is null then the merge is considered unsuccessful, and null is returned.
+   * <p>If `other` is null then the merge is considered unsuccessful, and null is returned.
    *
-   * @param other The {@link RangedUri} to merge.
+   * @param other The [RangedUri] to merge.
    * @param baseUri The base Uri.
-   * @return The merged {@link RangedUri} if the merge was successful. Null otherwise.
+   * @return The merged [RangedUri] if the merge was successful. Null otherwise.
    */
-  @Nullable
-  public RangedUri attemptMerge(@Nullable RangedUri other, String baseUri) {
-    final String resolvedUri = resolveUriString(baseUri);
-    if (other == null || !resolvedUri.equals(other.resolveUriString(baseUri))) {
-      return null;
-    } else if (length != C.LENGTH_UNSET && start + length == other.start) {
-      return new RangedUri(
+  fun attemptMerge(other: RangedUri?, baseUri: String): RangedUri? {
+    val resolvedUri = resolveUriString(baseUri)
+    if (other == null || resolvedUri != other.resolveUriString(baseUri)) {
+      return null
+    } else if (length != C.LENGTH_UNSET.toLong() && start + length == other.start) {
+      return RangedUri(
           resolvedUri,
           start,
-          other.length == C.LENGTH_UNSET ? C.LENGTH_UNSET : length + other.length);
-    } else if (other.length != C.LENGTH_UNSET && other.start + other.length == start) {
-      return new RangedUri(
+          if (other.length == C.LENGTH_UNSET.toLong()) C.LENGTH_UNSET.toLong() else length + other.length)
+    } else if (other.length != C.LENGTH_UNSET.toLong() && other.start + other.length == start) {
+      return RangedUri(
           resolvedUri,
           other.start,
-          length == C.LENGTH_UNSET ? C.LENGTH_UNSET : other.length + length);
+          if (length == C.LENGTH_UNSET.toLong()) C.LENGTH_UNSET.toLong() else other.length + length)
     } else {
-      return null;
+      return null
     }
   }
 
-  @Override
-  public int hashCode() {
+  override fun hashCode(): Int {
     if (hashCode == 0) {
-      int result = 17;
-      result = 31 * result + (int) start;
-      result = 31 * result + (int) length;
-      result = 31 * result + referenceUri.hashCode();
-      hashCode = result;
+      var result = 17
+      result = 31 * result + start.toInt()
+      result = 31 * result + length.toInt()
+      result = 31 * result + referenceUri.hashCode()
+      hashCode = result
     }
-    return hashCode;
+    return hashCode
   }
 
-  @Override
-  public boolean equals(@Nullable Object obj) {
-    if (this == obj) {
-      return true;
+  override fun equals(other: Any?): Boolean {
+    if (this === other) {
+      return true
     }
-    if (obj == null || getClass() != obj.getClass()) {
-      return false;
+    if (other == null || javaClass != other.javaClass) {
+      return false
     }
-    RangedUri other = (RangedUri) obj;
-    return this.start == other.start
-        && this.length == other.length
-        && referenceUri.equals(other.referenceUri);
+    val that = other as RangedUri
+    return this.start == that.start &&
+        this.length == that.length &&
+        referenceUri == that.referenceUri
   }
 
-  @Override
-  public String toString() {
-    return "RangedUri("
-        + "referenceUri="
-        + referenceUri
-        + ", start="
-        + start
-        + ", length="
-        + length
-        + ")";
+  override fun toString(): String {
+    return "RangedUri(referenceUri=$referenceUri, start=$start, length=$length)"
   }
 }

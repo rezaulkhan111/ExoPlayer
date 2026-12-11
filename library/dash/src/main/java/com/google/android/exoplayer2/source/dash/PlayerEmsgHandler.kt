@@ -13,33 +13,27 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.dash;
+package com.google.android.exoplayer2.source.dash
 
-import static com.google.android.exoplayer2.util.Util.parseXsDateTime;
-
-import android.os.Handler;
-import android.os.Message;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.FormatHolder;
-import com.google.android.exoplayer2.ParserException;
-import com.google.android.exoplayer2.extractor.TrackOutput;
-import com.google.android.exoplayer2.metadata.Metadata;
-import com.google.android.exoplayer2.metadata.MetadataInputBuffer;
-import com.google.android.exoplayer2.metadata.emsg.EventMessage;
-import com.google.android.exoplayer2.metadata.emsg.EventMessageDecoder;
-import com.google.android.exoplayer2.source.SampleQueue;
-import com.google.android.exoplayer2.source.chunk.Chunk;
-import com.google.android.exoplayer2.source.dash.manifest.DashManifest;
-import com.google.android.exoplayer2.upstream.Allocator;
-import com.google.android.exoplayer2.upstream.DataReader;
-import com.google.android.exoplayer2.util.ParsableByteArray;
-import com.google.android.exoplayer2.util.Util;
-import java.io.IOException;
-import java.util.Iterator;
-import java.util.Map;
-import java.util.TreeMap;
+import android.os.Handler
+import android.os.Message
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.Format
+import com.google.android.exoplayer2.FormatHolder
+import com.google.android.exoplayer2.ParserException
+import com.google.android.exoplayer2.extractor.TrackOutput
+import com.google.android.exoplayer2.metadata.MetadataInputBuffer
+import com.google.android.exoplayer2.metadata.emsg.EventMessage
+import com.google.android.exoplayer2.metadata.emsg.EventMessageDecoder
+import com.google.android.exoplayer2.source.SampleQueue
+import com.google.android.exoplayer2.source.chunk.Chunk
+import com.google.android.exoplayer2.source.dash.manifest.DashManifest
+import com.google.android.exoplayer2.upstream.Allocator
+import com.google.android.exoplayer2.upstream.DataReader
+import com.google.android.exoplayer2.util.ParsableByteArray
+import com.google.android.exoplayer2.util.Util
+import java.io.IOException
+import java.util.TreeMap
 
 /**
  * Handles all emsg messages from all media tracks for the player.
@@ -58,241 +52,198 @@ import java.util.TreeMap;
  *
  * In both cases, the DASH media source will be notified, and a manifest reload should be triggered.
  */
-public final class PlayerEmsgHandler implements Handler.Callback {
-
-  private static final int EMSG_MANIFEST_EXPIRED = 1;
+class PlayerEmsgHandler(
+    private var manifest: DashManifest,
+    private val playerEmsgCallback: PlayerEmsgCallback,
+    private val allocator: Allocator
+) : Handler.Callback {
 
   /** Callbacks for player emsg events encountered during DASH live stream. */
-  public interface PlayerEmsgCallback {
+  interface PlayerEmsgCallback {
 
     /** Called when the current manifest should be refreshed. */
-    void onDashManifestRefreshRequested();
+    fun onDashManifestRefreshRequested()
 
     /**
      * Called when the manifest with the publish time has been expired.
      *
      * @param expiredManifestPublishTimeUs The manifest publish time that has been expired.
      */
-    void onDashManifestPublishTimeExpired(long expiredManifestPublishTimeUs);
+    fun onDashManifestPublishTimeExpired(expiredManifestPublishTimeUs: Long)
   }
 
-  private final Allocator allocator;
-  private final PlayerEmsgCallback playerEmsgCallback;
-  private final EventMessageDecoder decoder;
-  private final Handler handler;
-  private final TreeMap<Long, Long> manifestPublishTimeToExpiryTimeUs;
+  private val decoder: EventMessageDecoder = EventMessageDecoder()
+  private val handler: Handler = Util.createHandlerForCurrentLooper(this)
+  private val manifestPublishTimeToExpiryTimeUs: TreeMap<Long, Long> = TreeMap()
 
-  private DashManifest manifest;
-
-  private long expiredManifestPublishTimeUs;
-  private boolean chunkLoadedCompletedSinceLastManifestRefreshRequest;
-  private boolean isWaitingForManifestRefresh;
-  private boolean released;
+  private var expiredManifestPublishTimeUs: Long = C.TIME_UNSET
+  private var chunkLoadedCompletedSinceLastManifestRefreshRequest: Boolean = false
+  private var isWaitingForManifestRefresh: Boolean = false
+  private var released: Boolean = false
 
   /**
-   * @param manifest The initial manifest.
-   * @param playerEmsgCallback The callback that this event handler can invoke when handling emsg
-   *     messages that generate DASH media source events.
-   * @param allocator An {@link Allocator} from which allocations can be obtained.
-   */
-  public PlayerEmsgHandler(
-      DashManifest manifest, PlayerEmsgCallback playerEmsgCallback, Allocator allocator) {
-    this.manifest = manifest;
-    this.playerEmsgCallback = playerEmsgCallback;
-    this.allocator = allocator;
-
-    manifestPublishTimeToExpiryTimeUs = new TreeMap<>();
-    handler = Util.createHandlerForCurrentLooper(/* callback= */ this);
-    decoder = new EventMessageDecoder();
-  }
-
-  /**
-   * Updates the {@link DashManifest} that this handler works on.
+   * Updates the [DashManifest] that this handler works on.
    *
    * @param newManifest The updated manifest.
    */
-  public void updateManifest(DashManifest newManifest) {
-    isWaitingForManifestRefresh = false;
-    expiredManifestPublishTimeUs = C.TIME_UNSET;
-    this.manifest = newManifest;
-    removePreviouslyExpiredManifestPublishTimeValues();
+  fun updateManifest(newManifest: DashManifest) {
+    isWaitingForManifestRefresh = false
+    expiredManifestPublishTimeUs = C.TIME_UNSET
+    this.manifest = newManifest
+    removePreviouslyExpiredManifestPublishTimeValues()
   }
 
-  /** Returns a {@link TrackOutput} that emsg messages could be written to. */
-  public PlayerTrackEmsgHandler newPlayerTrackEmsgHandler() {
-    return new PlayerTrackEmsgHandler(allocator);
+  /** Returns a [TrackOutput] that emsg messages could be written to. */
+  fun newPlayerTrackEmsgHandler(): PlayerTrackEmsgHandler {
+    return PlayerTrackEmsgHandler(allocator)
   }
 
   /** Release this emsg handler. It should not be reused after this call. */
-  public void release() {
-    released = true;
-    handler.removeCallbacksAndMessages(null);
+  fun release() {
+    released = true
+    handler.removeCallbacksAndMessages(null)
   }
 
-  @Override
-  public boolean handleMessage(Message message) {
+  override fun handleMessage(message: Message): Boolean {
     if (released) {
-      return true;
+      return true
     }
-    switch (message.what) {
-      case EMSG_MANIFEST_EXPIRED:
-        ManifestExpiryEventInfo messageObj = (ManifestExpiryEventInfo) message.obj;
+    when (message.what) {
+      EMSG_MANIFEST_EXPIRED -> {
+        val messageObj = message.obj as ManifestExpiryEventInfo
         handleManifestExpiredMessage(
-            messageObj.eventTimeUs, messageObj.manifestPublishTimeMsInEmsg);
-        return true;
-      default:
-        // Do nothing.
+            messageObj.eventTimeUs, messageObj.manifestPublishTimeMsInEmsg)
+        return true
+      }
+      else -> return false
     }
-    return false;
   }
 
   // Internal methods.
 
-  /* package */ boolean maybeRefreshManifestBeforeLoadingNextChunk(long presentationPositionUs) {
+  internal fun maybeRefreshManifestBeforeLoadingNextChunk(presentationPositionUs: Long): Boolean {
     if (!manifest.dynamic) {
-      return false;
+      return false
     }
     if (isWaitingForManifestRefresh) {
-      return true;
+      return true
     }
-    boolean manifestRefreshNeeded = false;
+    var manifestRefreshNeeded = false
     // Find the smallest publishTime (greater than or equal to the current manifest's publish time)
     // that has a corresponding expiry time.
-    Map.Entry<Long, Long> expiredEntry = ceilingExpiryEntryForPublishTime(manifest.publishTimeMs);
+    val expiredEntry = ceilingExpiryEntryForPublishTime(manifest.publishTimeMs)
     if (expiredEntry != null) {
-      long expiredPointUs = expiredEntry.getValue();
+      val expiredPointUs = expiredEntry.value
       if (expiredPointUs < presentationPositionUs) {
-        expiredManifestPublishTimeUs = expiredEntry.getKey();
-        notifyManifestPublishTimeExpired();
-        manifestRefreshNeeded = true;
+        expiredManifestPublishTimeUs = expiredEntry.key
+        notifyManifestPublishTimeExpired()
+        manifestRefreshNeeded = true
       }
     }
     if (manifestRefreshNeeded) {
-      maybeNotifyDashManifestRefreshNeeded();
+      maybeNotifyDashManifestRefreshNeeded()
     }
-    return manifestRefreshNeeded;
+    return manifestRefreshNeeded
   }
 
-  /* package */ void onChunkLoadCompleted(Chunk chunk) {
-    chunkLoadedCompletedSinceLastManifestRefreshRequest = true;
+  internal fun onChunkLoadCompleted(chunk: Chunk) {
+    chunkLoadedCompletedSinceLastManifestRefreshRequest = true
   }
 
-  /* package */ boolean onChunkLoadError(boolean isForwardSeek) {
+  internal fun onChunkLoadError(isForwardSeek: Boolean): Boolean {
     if (!manifest.dynamic) {
-      return false;
+      return false
     }
     if (isWaitingForManifestRefresh) {
-      return true;
+      return true
     }
     if (isForwardSeek) {
       // If a forward seek has occurred, there's a chance that the seek has skipped EMSGs signalling
       // end-of-stream or manifest expiration. We must assume that the manifest might need to be
       // refreshed.
-      maybeNotifyDashManifestRefreshNeeded();
-      return true;
+      maybeNotifyDashManifestRefreshNeeded()
+      return true
     }
-    return false;
+    return false
   }
 
-  private void handleManifestExpiredMessage(long eventTimeUs, long manifestPublishTimeMsInEmsg) {
-    Long previousExpiryTimeUs = manifestPublishTimeToExpiryTimeUs.get(manifestPublishTimeMsInEmsg);
-    if (previousExpiryTimeUs == null) {
-      manifestPublishTimeToExpiryTimeUs.put(manifestPublishTimeMsInEmsg, eventTimeUs);
-    } else {
-      if (previousExpiryTimeUs > eventTimeUs) {
-        manifestPublishTimeToExpiryTimeUs.put(manifestPublishTimeMsInEmsg, eventTimeUs);
-      }
+  private fun handleManifestExpiredMessage(eventTimeUs: Long, manifestPublishTimeMsInEmsg: Long) {
+    val previousExpiryTimeUs = manifestPublishTimeToExpiryTimeUs[manifestPublishTimeMsInEmsg]
+    if (previousExpiryTimeUs == null || previousExpiryTimeUs > eventTimeUs) {
+      manifestPublishTimeToExpiryTimeUs[manifestPublishTimeMsInEmsg] = eventTimeUs
     }
   }
 
-  @Nullable
-  private Map.Entry<Long, Long> ceilingExpiryEntryForPublishTime(long publishTimeMs) {
-    return manifestPublishTimeToExpiryTimeUs.ceilingEntry(publishTimeMs);
+  private fun ceilingExpiryEntryForPublishTime(publishTimeMs: Long): Map.Entry<Long, Long>? {
+    return manifestPublishTimeToExpiryTimeUs.ceilingEntry(publishTimeMs)
   }
 
-  private void removePreviouslyExpiredManifestPublishTimeValues() {
-    for (Iterator<Map.Entry<Long, Long>> it =
-            manifestPublishTimeToExpiryTimeUs.entrySet().iterator();
-        it.hasNext(); ) {
-      Map.Entry<Long, Long> entry = it.next();
-      long expiredManifestPublishTime = entry.getKey();
+  private fun removePreviouslyExpiredManifestPublishTimeValues() {
+    val it = manifestPublishTimeToExpiryTimeUs.entries.iterator()
+    while (it.hasNext()) {
+      val entry = it.next()
+      val expiredManifestPublishTime = entry.key
       if (expiredManifestPublishTime < manifest.publishTimeMs) {
-        it.remove();
+        it.remove()
       }
     }
   }
 
-  private void notifyManifestPublishTimeExpired() {
-    playerEmsgCallback.onDashManifestPublishTimeExpired(expiredManifestPublishTimeUs);
+  private fun notifyManifestPublishTimeExpired() {
+    playerEmsgCallback.onDashManifestPublishTimeExpired(expiredManifestPublishTimeUs)
   }
 
   /** Requests DASH media manifest to be refreshed if necessary. */
-  private void maybeNotifyDashManifestRefreshNeeded() {
+  private fun maybeNotifyDashManifestRefreshNeeded() {
     if (!chunkLoadedCompletedSinceLastManifestRefreshRequest) {
       // Don't request a refresh unless some progress has been made.
-      return;
+      return
     }
-    isWaitingForManifestRefresh = true;
-    chunkLoadedCompletedSinceLastManifestRefreshRequest = false;
-    playerEmsgCallback.onDashManifestRefreshRequested();
-  }
-
-  private static long getManifestPublishTimeMsInEmsg(EventMessage eventMessage) {
-    try {
-      return parseXsDateTime(Util.fromUtf8Bytes(eventMessage.messageData));
-    } catch (ParserException ignored) {
-      // if we can't parse this event, ignore
-      return C.TIME_UNSET;
-    }
-  }
-
-  /**
-   * Returns whether an event with given schemeIdUri and value is a DASH emsg event targeting the
-   * player.
-   */
-  private static boolean isPlayerEmsgEvent(String schemeIdUri, String value) {
-    return "urn:mpeg:dash:event:2012".equals(schemeIdUri)
-        && ("1".equals(value) || "2".equals(value) || "3".equals(value));
+    isWaitingForManifestRefresh = true
+    chunkLoadedCompletedSinceLastManifestRefreshRequest = false
+    playerEmsgCallback.onDashManifestRefreshRequested()
   }
 
   /** Handles emsg messages for a specific track for the player. */
-  public final class PlayerTrackEmsgHandler implements TrackOutput {
+  inner class PlayerTrackEmsgHandler internal constructor(allocator: Allocator) : TrackOutput {
 
-    private final SampleQueue sampleQueue;
-    private final FormatHolder formatHolder;
-    private final MetadataInputBuffer buffer;
+    private val sampleQueue: SampleQueue = SampleQueue.createWithoutDrm(allocator)
+    private val formatHolder: FormatHolder = FormatHolder()
+    private val buffer: MetadataInputBuffer = MetadataInputBuffer()
 
-    private long maxLoadedChunkEndTimeUs;
+    private var maxLoadedChunkEndTimeUs: Long = C.TIME_UNSET
 
-    /* package */ PlayerTrackEmsgHandler(Allocator allocator) {
-      this.sampleQueue = SampleQueue.createWithoutDrm(allocator);
-      formatHolder = new FormatHolder();
-      buffer = new MetadataInputBuffer();
-      maxLoadedChunkEndTimeUs = C.TIME_UNSET;
+    override fun format(format: Format?) {
+      sampleQueue.format(format)
     }
 
-    @Override
-    public void format(Format format) {
-      sampleQueue.format(format);
+    @Throws(IOException::class)
+    override fun sampleData(
+        input: DataReader?,
+        length: Int,
+        allowEndOfInput: Boolean,
+        sampleDataPart: Int
+    ): Int {
+      return sampleQueue.sampleData(input, length, allowEndOfInput, sampleDataPart)
     }
 
-    @Override
-    public int sampleData(
-        DataReader input, int length, boolean allowEndOfInput, @SampleDataPart int sampleDataPart)
-        throws IOException {
-      return sampleQueue.sampleData(input, length, allowEndOfInput);
+    override fun sampleData(
+        data: ParsableByteArray?,
+        length: Int,
+        sampleDataPart: Int
+    ) {
+      sampleQueue.sampleData(data, length, sampleDataPart)
     }
 
-    @Override
-    public void sampleData(ParsableByteArray data, int length, @SampleDataPart int sampleDataPart) {
-      sampleQueue.sampleData(data, length);
-    }
-
-    @Override
-    public void sampleMetadata(
-        long timeUs, int flags, int size, int offset, @Nullable CryptoData cryptoData) {
-      sampleQueue.sampleMetadata(timeUs, flags, size, offset, cryptoData);
-      parseAndDiscardSamples();
+    override fun sampleMetadata(
+        timeUs: Long,
+        flags: Int,
+        size: Int,
+        offset: Int,
+        cryptoData: TrackOutput.CryptoData?
+    ) {
+      sampleQueue.sampleMetadata(timeUs, flags, size, offset, cryptoData)
+      parseAndDiscardSamples()
     }
 
     /**
@@ -302,9 +253,9 @@ public final class PlayerEmsgHandler implements Handler.Callback {
      * @param presentationPositionUs The next load position in presentation time.
      * @return True if manifest refresh has been requested, false otherwise.
      */
-    public boolean maybeRefreshManifestBeforeLoadingNextChunk(long presentationPositionUs) {
-      return PlayerEmsgHandler.this.maybeRefreshManifestBeforeLoadingNextChunk(
-          presentationPositionUs);
+    fun maybeRefreshManifestBeforeLoadingNextChunk(presentationPositionUs: Long): Boolean {
+      return this@PlayerEmsgHandler.maybeRefreshManifestBeforeLoadingNextChunk(
+          presentationPositionUs)
     }
 
     /**
@@ -312,11 +263,11 @@ public final class PlayerEmsgHandler implements Handler.Callback {
      *
      * @param chunk The chunk whose load has been completed.
      */
-    public void onChunkLoadCompleted(Chunk chunk) {
+    fun onChunkLoadCompleted(chunk: Chunk) {
       if (maxLoadedChunkEndTimeUs == C.TIME_UNSET || chunk.endTimeUs > maxLoadedChunkEndTimeUs) {
-        maxLoadedChunkEndTimeUs = chunk.endTimeUs;
+        maxLoadedChunkEndTimeUs = chunk.endTimeUs
       }
-      PlayerEmsgHandler.this.onChunkLoadCompleted(chunk);
+      this@PlayerEmsgHandler.onChunkLoadCompleted(chunk)
     }
 
     /**
@@ -325,75 +276,85 @@ public final class PlayerEmsgHandler implements Handler.Callback {
      * @param chunk The chunk whose load encountered an error.
      * @return Whether a manifest refresh has been requested.
      */
-    public boolean onChunkLoadError(Chunk chunk) {
-      boolean isAfterForwardSeek =
-          maxLoadedChunkEndTimeUs != C.TIME_UNSET && maxLoadedChunkEndTimeUs < chunk.startTimeUs;
-      return PlayerEmsgHandler.this.onChunkLoadError(isAfterForwardSeek);
+    fun onChunkLoadError(chunk: Chunk): Boolean {
+      val isAfterForwardSeek =
+          maxLoadedChunkEndTimeUs != C.TIME_UNSET && maxLoadedChunkEndTimeUs < chunk.startTimeUs
+      return this@PlayerEmsgHandler.onChunkLoadError(isAfterForwardSeek)
     }
 
     /** Release this track emsg handler. It should not be reused after this call. */
-    public void release() {
-      sampleQueue.release();
+    fun release() {
+      sampleQueue.release()
     }
 
     // Internal methods.
 
-    private void parseAndDiscardSamples() {
+    private fun parseAndDiscardSamples() {
       while (sampleQueue.isReady(/* loadingFinished= */ false)) {
-        @Nullable MetadataInputBuffer inputBuffer = dequeueSample();
-        if (inputBuffer == null) {
-          continue;
-        }
-        long eventTimeUs = inputBuffer.timeUs;
-        @Nullable Metadata metadata = decoder.decode(inputBuffer);
-        if (metadata == null) {
-          continue;
-        }
-        EventMessage eventMessage = (EventMessage) metadata.get(0);
+        val inputBuffer = dequeueSample() ?: continue
+        val eventTimeUs = inputBuffer.timeUs
+        val metadata = decoder.decode(inputBuffer) ?: continue
+        val eventMessage = metadata.get(0) as EventMessage
         if (isPlayerEmsgEvent(eventMessage.schemeIdUri, eventMessage.value)) {
-          parsePlayerEmsgEvent(eventTimeUs, eventMessage);
+          parsePlayerEmsgEvent(eventTimeUs, eventMessage)
         }
       }
-      sampleQueue.discardToRead();
+      sampleQueue.discardToRead()
     }
 
-    @Nullable
-    private MetadataInputBuffer dequeueSample() {
-      buffer.clear();
-      int result =
-          sampleQueue.read(formatHolder, buffer, /* readFlags= */ 0, /* loadingFinished= */ false);
+    private fun dequeueSample(): MetadataInputBuffer? {
+      buffer.clear()
+      val result =
+          sampleQueue.read(formatHolder, buffer, /* readFlags= */ 0, /* loadingFinished= */ false)
       if (result == C.RESULT_BUFFER_READ) {
-        buffer.flip();
-        return buffer;
+        buffer.flip()
+        return buffer
       }
-      return null;
+      return null
     }
 
-    private void parsePlayerEmsgEvent(long eventTimeUs, EventMessage eventMessage) {
-      long manifestPublishTimeMsInEmsg = getManifestPublishTimeMsInEmsg(eventMessage);
+    private fun parsePlayerEmsgEvent(eventTimeUs: Long, eventMessage: EventMessage) {
+      val manifestPublishTimeMsInEmsg = getManifestPublishTimeMsInEmsg(eventMessage)
       if (manifestPublishTimeMsInEmsg == C.TIME_UNSET) {
-        return;
+        return
       }
-      onManifestExpiredMessageEncountered(eventTimeUs, manifestPublishTimeMsInEmsg);
+      onManifestExpiredMessageEncountered(eventTimeUs, manifestPublishTimeMsInEmsg)
     }
 
-    private void onManifestExpiredMessageEncountered(
-        long eventTimeUs, long manifestPublishTimeMsInEmsg) {
-      ManifestExpiryEventInfo manifestExpiryEventInfo =
-          new ManifestExpiryEventInfo(eventTimeUs, manifestPublishTimeMsInEmsg);
-      handler.sendMessage(handler.obtainMessage(EMSG_MANIFEST_EXPIRED, manifestExpiryEventInfo));
+    private fun onManifestExpiredMessageEncountered(
+        eventTimeUs: Long,
+        manifestPublishTimeMsInEmsg: Long
+    ) {
+      val manifestExpiryEventInfo =
+          ManifestExpiryEventInfo(eventTimeUs, manifestPublishTimeMsInEmsg)
+      handler.sendMessage(handler.obtainMessage(EMSG_MANIFEST_EXPIRED, manifestExpiryEventInfo))
     }
   }
 
   /** Holds information related to a manifest expiry event. */
-  private static final class ManifestExpiryEventInfo {
+  private class ManifestExpiryEventInfo(
+      @JvmField val eventTimeUs: Long,
+      @JvmField val manifestPublishTimeMsInEmsg: Long
+  )
 
-    public final long eventTimeUs;
-    public final long manifestPublishTimeMsInEmsg;
+  companion object {
+    private const val EMSG_MANIFEST_EXPIRED = 1
 
-    public ManifestExpiryEventInfo(long eventTimeUs, long manifestPublishTimeMsInEmsg) {
-      this.eventTimeUs = eventTimeUs;
-      this.manifestPublishTimeMsInEmsg = manifestPublishTimeMsInEmsg;
+    private fun getManifestPublishTimeMsInEmsg(eventMessage: EventMessage): Long {
+      return try {
+        Util.parseXsDateTime(Util.fromUtf8Bytes(eventMessage.messageData))
+      } catch (ignored: ParserException) {
+        C.TIME_UNSET
+      }
+    }
+
+    /**
+     * Returns whether an event with given schemeIdUri and value is a DASH emsg event targeting the
+     * player.
+     */
+    private fun isPlayerEmsgEvent(schemeIdUri: String?, value: String?): Boolean {
+      return "urn:mpeg:dash:event:2012" == schemeIdUri &&
+          ("1" == value || "2" == value || "3" == value)
     }
   }
 }

@@ -13,156 +13,115 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.dash.manifest;
+package com.google.android.exoplayer2.source.dash.manifest
 
-import android.net.Uri;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.offline.FilterableManifest;
-import com.google.android.exoplayer2.offline.StreamKey;
-import com.google.android.exoplayer2.util.Util;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.LinkedList;
-import java.util.List;
+import android.net.Uri
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.offline.FilterableManifest
+import com.google.android.exoplayer2.offline.StreamKey
+import com.google.android.exoplayer2.util.Util
+import java.util.ArrayList
+import java.util.Collections
+import java.util.LinkedList
 
 /**
  * Represents a DASH media presentation description (mpd), as defined by ISO/IEC 23009-1:2014
  * Section 5.3.1.2.
  */
-public class DashManifest implements FilterableManifest<DashManifest> {
+open class DashManifest(
+    /**
+     * The `availabilityStartTime` value in milliseconds since epoch, or [C.TIME_UNSET] if
+     * not present.
+     */
+    @JvmField val availabilityStartTimeMs: Long,
+    /**
+     * The duration of the presentation in milliseconds, or [C.TIME_UNSET] if not applicable.
+     */
+    @JvmField val durationMs: Long,
+    /** The `minBufferTime` value in milliseconds, or [C.TIME_UNSET] if not present. */
+    @JvmField val minBufferTimeMs: Long,
+    /** Whether the manifest has value "dynamic" for the `type` attribute. */
+    @JvmField val dynamic: Boolean,
+    /**
+     * The `minimumUpdatePeriod` value in milliseconds, or [C.TIME_UNSET] if not
+     * applicable.
+     */
+    @JvmField val minUpdatePeriodMs: Long,
+    /**
+     * The `timeShiftBufferDepth` value in milliseconds, or [C.TIME_UNSET] if not present.
+     */
+    @JvmField val timeShiftBufferDepthMs: Long,
+    /**
+     * The `suggestedPresentationDelay` value in milliseconds, or [C.TIME_UNSET] if not
+     * present.
+     */
+    @JvmField val suggestedPresentationDelayMs: Long,
+    /**
+     * The `publishTime` value in milliseconds since epoch, or [C.TIME_UNSET] if not
+     * present.
+     */
+    @JvmField val publishTimeMs: Long,
+    /** The [ProgramInformation], or null if not present. */
+    @JvmField val programInformation: ProgramInformation?,
+    /**
+     * The [UtcTimingElement], or null if not present. Defined in DVB A168:7/2016, Section
+     * 4.7.2.
+     */
+    @JvmField val utcTiming: UtcTimingElement?,
+    /** The [ServiceDescriptionElement], or null if not present. */
+    @JvmField val serviceDescription: ServiceDescriptionElement?,
+    /** The location of this manifest, or null if not present. */
+    @JvmField val location: Uri?,
+    periods: List<Period>?
+) : FilterableManifest<DashManifest> {
 
-  /**
-   * The {@code availabilityStartTime} value in milliseconds since epoch, or {@link C#TIME_UNSET} if
-   * not present.
-   */
-  public final long availabilityStartTimeMs;
+  private val periods: List<Period> = periods ?: Collections.emptyList()
 
-  /**
-   * The duration of the presentation in milliseconds, or {@link C#TIME_UNSET} if not applicable.
-   */
-  public final long durationMs;
+  val periodCount: Int
+    get() = periods.size
 
-  /** The {@code minBufferTime} value in milliseconds, or {@link C#TIME_UNSET} if not present. */
-  public final long minBufferTimeMs;
-
-  /** Whether the manifest has value "dynamic" for the {@code type} attribute. */
-  public final boolean dynamic;
-
-  /**
-   * The {@code minimumUpdatePeriod} value in milliseconds, or {@link C#TIME_UNSET} if not
-   * applicable.
-   */
-  public final long minUpdatePeriodMs;
-
-  /**
-   * The {@code timeShiftBufferDepth} value in milliseconds, or {@link C#TIME_UNSET} if not present.
-   */
-  public final long timeShiftBufferDepthMs;
-
-  /**
-   * The {@code suggestedPresentationDelay} value in milliseconds, or {@link C#TIME_UNSET} if not
-   * present.
-   */
-  public final long suggestedPresentationDelayMs;
-
-  /**
-   * The {@code publishTime} value in milliseconds since epoch, or {@link C#TIME_UNSET} if not
-   * present.
-   */
-  public final long publishTimeMs;
-
-  /**
-   * The {@link UtcTimingElement}, or null if not present. Defined in DVB A168:7/2016, Section
-   * 4.7.2.
-   */
-  @Nullable public final UtcTimingElement utcTiming;
-
-  /** The {@link ServiceDescriptionElement}, or null if not present. */
-  @Nullable public final ServiceDescriptionElement serviceDescription;
-
-  /** The location of this manifest, or null if not present. */
-  @Nullable public final Uri location;
-
-  /** The {@link ProgramInformation}, or null if not present. */
-  @Nullable public final ProgramInformation programInformation;
-
-  private final List<Period> periods;
-
-  public DashManifest(
-      long availabilityStartTimeMs,
-      long durationMs,
-      long minBufferTimeMs,
-      boolean dynamic,
-      long minUpdatePeriodMs,
-      long timeShiftBufferDepthMs,
-      long suggestedPresentationDelayMs,
-      long publishTimeMs,
-      @Nullable ProgramInformation programInformation,
-      @Nullable UtcTimingElement utcTiming,
-      @Nullable ServiceDescriptionElement serviceDescription,
-      @Nullable Uri location,
-      List<Period> periods) {
-    this.availabilityStartTimeMs = availabilityStartTimeMs;
-    this.durationMs = durationMs;
-    this.minBufferTimeMs = minBufferTimeMs;
-    this.dynamic = dynamic;
-    this.minUpdatePeriodMs = minUpdatePeriodMs;
-    this.timeShiftBufferDepthMs = timeShiftBufferDepthMs;
-    this.suggestedPresentationDelayMs = suggestedPresentationDelayMs;
-    this.publishTimeMs = publishTimeMs;
-    this.programInformation = programInformation;
-    this.utcTiming = utcTiming;
-    this.location = location;
-    this.serviceDescription = serviceDescription;
-    this.periods = periods == null ? Collections.emptyList() : periods;
+  fun getPeriod(index: Int): Period {
+    return periods[index]
   }
 
-  public final int getPeriodCount() {
-    return periods.size();
+  fun getPeriodDurationMs(index: Int): Long {
+    return if (index == periods.size - 1) {
+      if (durationMs == C.TIME_UNSET) C.TIME_UNSET else durationMs - periods[index].startMs
+    } else {
+      periods[index + 1].startMs - periods[index].startMs
+    }
   }
 
-  public final Period getPeriod(int index) {
-    return periods.get(index);
+  fun getPeriodDurationUs(index: Int): Long {
+    return Util.msToUs(getPeriodDurationMs(index))
   }
 
-  public final long getPeriodDurationMs(int index) {
-    return index == periods.size() - 1
-        ? (durationMs == C.TIME_UNSET ? C.TIME_UNSET : (durationMs - periods.get(index).startMs))
-        : (periods.get(index + 1).startMs - periods.get(index).startMs);
-  }
+  override fun copy(streamKeys: List<StreamKey?>?): DashManifest {
+    val nonNullKeys = streamKeys?.filterNotNull() ?: emptyList()
+    val keys = LinkedList(nonNullKeys)
+    Collections.sort(keys)
+    keys.add(StreamKey(-1, -1, -1)) // Add a stopper key to the end
 
-  public final long getPeriodDurationUs(int index) {
-    return Util.msToUs(getPeriodDurationMs(index));
-  }
-
-  @Override
-  public final DashManifest copy(List<StreamKey> streamKeys) {
-    LinkedList<StreamKey> keys = new LinkedList<>(streamKeys);
-    Collections.sort(keys);
-    keys.add(new StreamKey(-1, -1, -1)); // Add a stopper key to the end
-
-    ArrayList<Period> copyPeriods = new ArrayList<>();
-    long shiftMs = 0;
-    for (int periodIndex = 0; periodIndex < getPeriodCount(); periodIndex++) {
-      if (keys.peek().periodIndex != periodIndex) {
+    val copyPeriods = ArrayList<Period>()
+    var shiftMs: Long = 0
+    for (periodIndex in 0 until periodCount) {
+      if (keys.peek()!!.periodIndex != periodIndex) {
         // No representations selected in this period.
-        long periodDurationMs = getPeriodDurationMs(periodIndex);
+        val periodDurationMs = getPeriodDurationMs(periodIndex)
         if (periodDurationMs != C.TIME_UNSET) {
-          shiftMs += periodDurationMs;
+          shiftMs += periodDurationMs
         }
       } else {
-        Period period = getPeriod(periodIndex);
-        ArrayList<AdaptationSet> copyAdaptationSets =
-            copyAdaptationSets(period.adaptationSets, keys);
-        Period copiedPeriod =
-            new Period(
-                period.id, period.startMs - shiftMs, copyAdaptationSets, period.eventStreams);
-        copyPeriods.add(copiedPeriod);
+        val period = getPeriod(periodIndex)
+        val copyAdaptationSets = copyAdaptationSets(period.adaptationSets, keys)
+        val copiedPeriod =
+            Period(
+                period.id, period.startMs - shiftMs, copyAdaptationSets, period.eventStreams)
+        copyPeriods.add(copiedPeriod)
       }
     }
-    long newDuration = durationMs != C.TIME_UNSET ? durationMs - shiftMs : C.TIME_UNSET;
-    return new DashManifest(
+    val newDuration = if (durationMs != C.TIME_UNSET) durationMs - shiftMs else C.TIME_UNSET
+    return DashManifest(
         availabilityStartTimeMs,
         newDuration,
         minBufferTimeMs,
@@ -175,37 +134,41 @@ public class DashManifest implements FilterableManifest<DashManifest> {
         utcTiming,
         serviceDescription,
         location,
-        copyPeriods);
+        copyPeriods)
   }
 
-  private static ArrayList<AdaptationSet> copyAdaptationSets(
-      List<AdaptationSet> adaptationSets, LinkedList<StreamKey> keys) {
-    StreamKey key = keys.poll();
-    int periodIndex = key.periodIndex;
-    ArrayList<AdaptationSet> copyAdaptationSets = new ArrayList<>();
-    do {
-      int adaptationSetIndex = key.groupIndex;
-      AdaptationSet adaptationSet = adaptationSets.get(adaptationSetIndex);
-
-      List<Representation> representations = adaptationSet.representations;
-      ArrayList<Representation> copyRepresentations = new ArrayList<>();
+  companion object {
+    private fun copyAdaptationSets(
+        adaptationSets: List<AdaptationSet>,
+        keys: LinkedList<StreamKey>
+    ): ArrayList<AdaptationSet> {
+      var key = keys.poll()!!
+      val periodIndex = key.periodIndex
+      val copyAdaptationSets = ArrayList<AdaptationSet>()
       do {
-        Representation representation = representations.get(key.streamIndex);
-        copyRepresentations.add(representation);
-        key = keys.poll();
-      } while (key.periodIndex == periodIndex && key.groupIndex == adaptationSetIndex);
+        val adaptationSetIndex = key.groupIndex
+        val adaptationSet = adaptationSets[adaptationSetIndex]
 
-      copyAdaptationSets.add(
-          new AdaptationSet(
-              adaptationSet.id,
-              adaptationSet.type,
-              copyRepresentations,
-              adaptationSet.accessibilityDescriptors,
-              adaptationSet.essentialProperties,
-              adaptationSet.supplementalProperties));
-    } while (key.periodIndex == periodIndex);
-    // Add back the last key which doesn't belong to the period being processed
-    keys.addFirst(key);
-    return copyAdaptationSets;
+        val representations = adaptationSet.representations
+        val copyRepresentations = ArrayList<Representation>()
+        do {
+          val representation = representations[key.streamIndex]
+          copyRepresentations.add(representation)
+          key = keys.poll()!!
+        } while (key.periodIndex == periodIndex && key.groupIndex == adaptationSetIndex)
+
+        copyAdaptationSets.add(
+            AdaptationSet(
+                adaptationSet.id,
+                adaptationSet.type,
+                copyRepresentations,
+                adaptationSet.accessibilityDescriptors,
+                adaptationSet.essentialProperties,
+                adaptationSet.supplementalProperties))
+      } while (key.periodIndex == periodIndex)
+      // Add back the last key which doesn't belong to the period being processed
+      keys.addFirst(key)
+      return copyAdaptationSets
+    }
   }
 }

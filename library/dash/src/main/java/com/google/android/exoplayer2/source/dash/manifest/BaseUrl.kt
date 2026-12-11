@@ -13,63 +13,47 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.dash.manifest;
+package com.google.android.exoplayer2.source.dash.manifest
 
-import androidx.annotation.Nullable;
-import com.google.common.base.Objects;
+import com.google.common.base.Objects
 
 /** A base URL, as defined by ISO 23009-1, 2nd edition, 5.6. and ETSI TS 103 285 V1.2.1, 10.8.2.1 */
-public final class BaseUrl {
+class BaseUrl @JvmOverloads constructor(
+    /** The URL. */
+    @JvmField val url: String,
+    /** The service location. */
+    @JvmField val serviceLocation: String = url,
+    /** The priority. */
+    @JvmField val priority: Int = PRIORITY_UNSET,
+    /** The weight. */
+    @JvmField val weight: Int = DEFAULT_WEIGHT
+) {
 
-  /** The default weight. */
-  public static final int DEFAULT_WEIGHT = 1;
-  /** The default priority. */
-  public static final int DEFAULT_DVB_PRIORITY = 1;
-  /** Constant representing an unset priority in a manifest that does not declare a DVB profile. */
-  public static final int PRIORITY_UNSET = Integer.MIN_VALUE;
-
-  /** The URL. */
-  public final String url;
-  /** The service location. */
-  public final String serviceLocation;
-  /** The priority. */
-  public final int priority;
-  /** The weight. */
-  public final int weight;
-
-  /**
-   * Creates an instance with {@link #PRIORITY_UNSET an unset priority}, {@link #DEFAULT_WEIGHT
-   * default weight} and using the URL as the service location.
-   */
-  public BaseUrl(String url) {
-    this(url, /* serviceLocation= */ url, PRIORITY_UNSET, DEFAULT_WEIGHT);
-  }
-
-  /** Creates an instance. */
-  public BaseUrl(String url, String serviceLocation, int priority, int weight) {
-    this.url = url;
-    this.serviceLocation = serviceLocation;
-    this.priority = priority;
-    this.weight = weight;
-  }
-
-  @Override
-  public boolean equals(@Nullable Object o) {
-    if (this == o) {
-      return true;
+  override fun equals(other: Any?): Boolean {
+    if (this === other) {
+      return true
     }
-    if (!(o instanceof BaseUrl)) {
-      return false;
+    if (other !is BaseUrl) {
+      return false
     }
-    BaseUrl baseUrl = (BaseUrl) o;
-    return priority == baseUrl.priority
-        && weight == baseUrl.weight
-        && Objects.equal(url, baseUrl.url)
-        && Objects.equal(serviceLocation, baseUrl.serviceLocation);
+    return priority == other.priority &&
+        weight == other.weight &&
+        Objects.equal(url, other.url) &&
+        Objects.equal(serviceLocation, other.serviceLocation)
   }
 
-  @Override
-  public int hashCode() {
-    return Objects.hashCode(url, serviceLocation, priority, weight);
+  override fun hashCode(): Int {
+    return Objects.hashCode(url, serviceLocation, priority, weight)
+  }
+
+  companion object {
+    /** The default weight. */
+    const val DEFAULT_WEIGHT = 1
+
+    /** The default priority. */
+    const val DEFAULT_DVB_PRIORITY = 1
+
+    /** Constant representing an unset priority in a manifest that does not declare a DVB profile. */
+    const val PRIORITY_UNSET = Int.MIN_VALUE
   }
 }

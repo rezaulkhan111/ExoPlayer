@@ -13,100 +13,66 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2;
+package com.google.android.exoplayer2
 
-import static com.google.android.exoplayer2.util.Assertions.checkNotNull;
-import static java.lang.Math.max;
-
-import android.os.Handler;
-import android.util.Pair;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.Player.RepeatMode;
-import com.google.android.exoplayer2.analytics.AnalyticsCollector;
-import com.google.android.exoplayer2.source.MediaPeriod;
-import com.google.android.exoplayer2.source.MediaSource.MediaPeriodId;
-import com.google.android.exoplayer2.source.ads.AdPlaybackState;
-import com.google.android.exoplayer2.trackselection.TrackSelector;
-import com.google.android.exoplayer2.trackselection.TrackSelectorResult;
-import com.google.android.exoplayer2.upstream.Allocator;
-import com.google.android.exoplayer2.util.Assertions;
-import com.google.common.collect.ImmutableList;
+import android.os.Handler
+import android.util.Pair
+import com.google.android.exoplayer2.Player.RepeatMode
+import com.google.android.exoplayer2.analytics.AnalyticsCollector
+import com.google.android.exoplayer2.source.MediaPeriod
+import com.google.android.exoplayer2.source.MediaSource.MediaPeriodId
+import com.google.android.exoplayer2.source.ads.AdPlaybackState
+import com.google.android.exoplayer2.trackselection.TrackSelector
+import com.google.android.exoplayer2.trackselection.TrackSelectorResult
+import com.google.android.exoplayer2.upstream.Allocator
+import com.google.android.exoplayer2.util.Assertions
+import com.google.common.collect.ImmutableList
+import kotlin.math.max
 
 /**
  * Holds a queue of media periods, from the currently playing media period at the front to the
  * loading media period at the end of the queue, with methods for controlling loading and updating
  * the queue. Also has a reference to the media period currently being read.
  */
-/* package */ final class MediaPeriodQueue {
+internal class MediaPeriodQueue(
+    private val analyticsCollector: AnalyticsCollector,
+    private val analyticsCollectorHandler: Handler
+) {
+
+  private val period: Timeline.Period = Timeline.Period()
+  private val window: Timeline.Window = Timeline.Window()
+
+  private var nextWindowSequenceNumber: Long = 0
+  @RepeatMode private var repeatMode: Int = Player.REPEAT_MODE_OFF
+  private var shuffleModeEnabled: Boolean = false
+
+  /** Returns the playing period holder which is at the front of the queue, or null if the queue is empty. */
+  var playing: MediaPeriodHolder? = null
+    private set
+
+  /** Returns the reading period holder, or null if the queue is empty. */
+  var reading: MediaPeriodHolder? = null
+    private set
+
+  /** Returns the loading period holder which is at the end of the queue, or null if the queue is empty. */
+  var loading: MediaPeriodHolder? = null
+    private set
+
+  private var length: Int = 0
+  private var oldFrontPeriodUid: Any? = null
+  private var oldFrontPeriodWindowSequenceNumber: Long = 0
 
   /**
-   * Initial renderer position offset used for the first item in the queue, in microseconds.
-   *
-   * <p>Choosing a positive value, larger than any reasonable single media duration, ensures three
-   * things:
-   *
-   * <ul>
-   *   <li>Media that accidentally or intentionally starts with small negative timestamps doesn't
-   *       send samples with negative timestamps to decoders. This makes rendering more robust as
-   *       many decoders are known to have problems with negative timestamps.
-   *   <li>Enqueueing media after the initial item with a non-zero start offset (e.g. content after
-   *       ad breaks or live streams) is virtually guaranteed to stay in the positive timestamp
-   *       range even when seeking back. This prevents renderer resets that are required if the
-   *       allowed timestamp range may become negative.
-   *   <li>Choosing a large value with zeros at all relevant digits simplifies debugging as the
-   *       original timestamp of the media is still visible.
-   * </ul>
-   */
-  public static final long INITIAL_RENDERER_POSITION_OFFSET_US = 1_000_000_000_000L;
-
-  /**
-   * Limits the maximum number of periods to buffer ahead of the current playing period. The
-   * buffering policy normally prevents buffering too far ahead, but the policy could allow too many
-   * small periods to be buffered if the period count were not limited.
-   */
-  private static final int MAXIMUM_BUFFER_AHEAD_PERIODS = 100;
-
-  private final Timeline.Period period;
-  private final Timeline.Window window;
-  private final AnalyticsCollector analyticsCollector;
-  private final Handler analyticsCollectorHandler;
-
-  private long nextWindowSequenceNumber;
-  private @RepeatMode int repeatMode;
-  private boolean shuffleModeEnabled;
-  @Nullable private MediaPeriodHolder playing;
-  @Nullable private MediaPeriodHolder reading;
-  @Nullable private MediaPeriodHolder loading;
-  private int length;
-  @Nullable private Object oldFrontPeriodUid;
-  private long oldFrontPeriodWindowSequenceNumber;
-
-  /**
-   * Creates a new media period queue.
-   *
-   * @param analyticsCollector An {@link AnalyticsCollector} to be informed of queue changes.
-   * @param analyticsCollectorHandler The {@link Handler} to call {@link AnalyticsCollector} methods
-   *     on.
-   */
-  public MediaPeriodQueue(
-      AnalyticsCollector analyticsCollector, Handler analyticsCollectorHandler) {
-    this.analyticsCollector = analyticsCollector;
-    this.analyticsCollectorHandler = analyticsCollectorHandler;
-    period = new Timeline.Period();
-    window = new Timeline.Window();
-  }
-
-  /**
-   * Sets the {@link RepeatMode} and returns whether the repeat mode change has been fully handled.
+   * Sets the [RepeatMode] and returns whether the repeat mode change has been fully handled.
    * If not, it is necessary to seek to the current playback position.
    *
    * @param timeline The current timeline.
    * @param repeatMode The new repeat mode.
    * @return Whether the repeat mode change has been fully handled.
    */
-  public boolean updateRepeatMode(Timeline timeline, @RepeatMode int repeatMode) {
-    this.repeatMode = repeatMode;
-    return updateForPlaybackModeChange(timeline);
+  fun updateRepeatMode(timeline: Timeline, @RepeatMode repeatMode: Int): Boolean {
+    this.repeatMode = repeatMode
+    return updateForPlaybackModeChange(timeline)
   }
 
   /**
@@ -117,14 +83,14 @@ import com.google.common.collect.ImmutableList;
    * @param shuffleModeEnabled Whether shuffling mode is enabled.
    * @return Whether the shuffle mode change has been fully handled.
    */
-  public boolean updateShuffleModeEnabled(Timeline timeline, boolean shuffleModeEnabled) {
-    this.shuffleModeEnabled = shuffleModeEnabled;
-    return updateForPlaybackModeChange(timeline);
+  fun updateShuffleModeEnabled(timeline: Timeline, shuffleModeEnabled: Boolean): Boolean {
+    this.shuffleModeEnabled = shuffleModeEnabled
+    return updateForPlaybackModeChange(timeline)
   }
 
-  /** Returns whether {@code mediaPeriod} is the current loading media period. */
-  public boolean isLoading(MediaPeriod mediaPeriod) {
-    return loading != null && loading.mediaPeriod == mediaPeriod;
+  /** Returns whether `mediaPeriod` is the current loading media period. */
+  fun isLoadingMediaPeriod(mediaPeriod: MediaPeriod): Boolean {
+    return loading != null && loading!!.mediaPeriod === mediaPeriod
   }
 
   /**
@@ -132,35 +98,38 @@ import com.google.common.collect.ImmutableList;
    *
    * @param rendererPositionUs The current renderer position.
    */
-  public void reevaluateBuffer(long rendererPositionUs) {
-    if (loading != null) {
-      loading.reevaluateBuffer(rendererPositionUs);
-    }
+  fun reevaluateBuffer(rendererPositionUs: Long) {
+    loading?.reevaluateBuffer(rendererPositionUs)
   }
 
   /** Returns whether a new loading media period should be enqueued, if available. */
-  public boolean shouldLoadNextMediaPeriod() {
-    return loading == null
-        || (!loading.info.isFinal
-            && loading.isFullyBuffered()
-            && loading.info.durationUs != C.TIME_UNSET
-            && length < MAXIMUM_BUFFER_AHEAD_PERIODS);
+  fun shouldLoadNextMediaPeriod(): Boolean {
+    val currentLoading = loading
+    return currentLoading == null ||
+        (!currentLoading.info.isFinal &&
+            currentLoading.isFullyBuffered &&
+            currentLoading.info.durationUs != C.TIME_UNSET &&
+            length < MAXIMUM_BUFFER_AHEAD_PERIODS)
   }
 
   /**
-   * Returns the {@link MediaPeriodInfo} for the next media period to load.
+   * Returns the [MediaPeriodInfo] for the next media period to load.
    *
    * @param rendererPositionUs The current renderer position.
    * @param playbackInfo The current playback information.
-   * @return The {@link MediaPeriodInfo} for the next media period to load, or {@code null} if not
+   * @return The [MediaPeriodInfo] for the next media period to load, or `null` if not
    *     yet known.
    */
-  @Nullable
-  public MediaPeriodInfo getNextMediaPeriodInfo(
-      long rendererPositionUs, PlaybackInfo playbackInfo) {
-    return loading == null
-        ? getFirstMediaPeriodInfo(playbackInfo)
-        : getFollowingMediaPeriodInfo(playbackInfo.timeline, loading, rendererPositionUs);
+  fun getNextMediaPeriodInfo(
+      rendererPositionUs: Long,
+      playbackInfo: PlaybackInfo
+  ): MediaPeriodInfo? {
+    val currentLoading = loading
+    return if (currentLoading == null) {
+      getFirstMediaPeriodInfo(playbackInfo)
+    } else {
+      getFollowingMediaPeriodInfo(playbackInfo.timeline, currentLoading, rendererPositionUs)
+    }
   }
 
   /**
@@ -172,64 +141,44 @@ import com.google.common.collect.ImmutableList;
    * @param allocator The allocator.
    * @param mediaSourceList The list of media sources.
    * @param info Information used to identify this media period in its timeline period.
-   * @param emptyTrackSelectorResult A {@link TrackSelectorResult} with empty selections for each
+   * @param emptyTrackSelectorResult A [TrackSelectorResult] with empty selections for each
    *     renderer.
    */
-  public MediaPeriodHolder enqueueNextMediaPeriodHolder(
-      RendererCapabilities[] rendererCapabilities,
-      TrackSelector trackSelector,
-      Allocator allocator,
-      MediaSourceList mediaSourceList,
-      MediaPeriodInfo info,
-      TrackSelectorResult emptyTrackSelectorResult) {
-    long rendererPositionOffsetUs =
-        loading == null
-            ? INITIAL_RENDERER_POSITION_OFFSET_US
-            : (loading.getRendererOffset() + loading.info.durationUs - info.startPositionUs);
-    MediaPeriodHolder newPeriodHolder =
-        new MediaPeriodHolder(
+  fun enqueueNextMediaPeriodHolder(
+      rendererCapabilities: Array<RendererCapabilities>,
+      trackSelector: TrackSelector,
+      allocator: Allocator,
+      mediaSourceList: MediaSourceList,
+      info: MediaPeriodInfo,
+      emptyTrackSelectorResult: TrackSelectorResult
+  ): MediaPeriodHolder {
+    val currentLoading = loading
+    val rendererPositionOffsetUs =
+        if (currentLoading == null) {
+          INITIAL_RENDERER_POSITION_OFFSET_US
+        } else {
+          currentLoading.rendererOffset + currentLoading.info.durationUs - info.startPositionUs
+        }
+    val newPeriodHolder =
+        MediaPeriodHolder(
             rendererCapabilities,
             rendererPositionOffsetUs,
             trackSelector,
             allocator,
             mediaSourceList,
             info,
-            emptyTrackSelectorResult);
-    if (loading != null) {
-      loading.setNext(newPeriodHolder);
+            emptyTrackSelectorResult)
+    if (currentLoading != null) {
+      currentLoading.setNext(newPeriodHolder)
     } else {
-      playing = newPeriodHolder;
-      reading = newPeriodHolder;
+      playing = newPeriodHolder
+      reading = newPeriodHolder
     }
-    oldFrontPeriodUid = null;
-    loading = newPeriodHolder;
-    length++;
-    notifyQueueUpdate();
-    return newPeriodHolder;
-  }
-
-  /**
-   * Returns the loading period holder which is at the end of the queue, or null if the queue is
-   * empty.
-   */
-  @Nullable
-  public MediaPeriodHolder getLoadingPeriod() {
-    return loading;
-  }
-
-  /**
-   * Returns the playing period holder which is at the front of the queue, or null if the queue is
-   * empty.
-   */
-  @Nullable
-  public MediaPeriodHolder getPlayingPeriod() {
-    return playing;
-  }
-
-  /** Returns the reading period holder, or null if the queue is empty. */
-  @Nullable
-  public MediaPeriodHolder getReadingPeriod() {
-    return reading;
+    oldFrontPeriodUid = null
+    loading = newPeriodHolder
+    length++
+    notifyQueueUpdate()
+    return newPeriodHolder
   }
 
   /**
@@ -237,11 +186,11 @@ import com.google.common.collect.ImmutableList;
    *
    * @return The updated reading period holder.
    */
-  public MediaPeriodHolder advanceReadingPeriod() {
-    Assertions.checkState(reading != null && reading.getNext() != null);
-    reading = reading.getNext();
-    notifyQueueUpdate();
-    return reading;
+  fun advanceReadingPeriod(): MediaPeriodHolder {
+    Assertions.checkState(reading != null && reading!!.next != null)
+    reading = reading!!.next
+    notifyQueueUpdate()
+    return reading!!
   }
 
   /**
@@ -250,24 +199,21 @@ import com.google.common.collect.ImmutableList;
    *
    * @return The updated playing period holder, or null if the queue is or becomes empty.
    */
-  @Nullable
-  public MediaPeriodHolder advancePlayingPeriod() {
-    if (playing == null) {
-      return null;
+  fun advancePlayingPeriod(): MediaPeriodHolder? {
+    val currentPlaying = playing ?: return null
+    if (currentPlaying === reading) {
+      reading = currentPlaying.next
     }
-    if (playing == reading) {
-      reading = playing.getNext();
-    }
-    playing.release();
-    length--;
+    currentPlaying.release()
+    length--
     if (length == 0) {
-      loading = null;
-      oldFrontPeriodUid = playing.uid;
-      oldFrontPeriodWindowSequenceNumber = playing.info.id.windowSequenceNumber;
+      loading = null
+      oldFrontPeriodUid = currentPlaying.uid
+      oldFrontPeriodWindowSequenceNumber = currentPlaying.info.id.windowSequenceNumber
     }
-    playing = playing.getNext();
-    notifyQueueUpdate();
-    return playing;
+    playing = currentPlaying.next
+    notifyQueueUpdate()
+    return playing
   }
 
   /**
@@ -278,44 +224,46 @@ import com.google.common.collect.ImmutableList;
    * @param mediaPeriodHolder The media period holder that shall be the new end of the queue.
    * @return Whether the reading period has been removed.
    */
-  public boolean removeAfter(MediaPeriodHolder mediaPeriodHolder) {
-    Assertions.checkState(mediaPeriodHolder != null);
-    if (mediaPeriodHolder.equals(loading)) {
-      return false;
+  fun removeAfter(mediaPeriodHolder: MediaPeriodHolder): Boolean {
+    var holder = mediaPeriodHolder
+    Assertions.checkState(holder != null)
+    if (holder == loading) {
+      return false
     }
-    boolean removedReading = false;
-    loading = mediaPeriodHolder;
-    while (mediaPeriodHolder.getNext() != null) {
-      mediaPeriodHolder = mediaPeriodHolder.getNext();
-      if (mediaPeriodHolder == reading) {
-        reading = playing;
-        removedReading = true;
+    var removedReading = false
+    loading = holder
+    while (holder.next != null) {
+      holder = holder.next!!
+      if (holder === reading) {
+        reading = playing
+        removedReading = true
       }
-      mediaPeriodHolder.release();
-      length--;
+      holder.release()
+      length--
     }
-    loading.setNext(null);
-    notifyQueueUpdate();
-    return removedReading;
+    loading!!.setNext(null)
+    notifyQueueUpdate()
+    return removedReading
   }
 
   /** Clears the queue. */
-  public void clear() {
+  fun clear() {
     if (length == 0) {
-      return;
+      return
     }
-    MediaPeriodHolder front = Assertions.checkStateNotNull(playing);
-    oldFrontPeriodUid = front.uid;
-    oldFrontPeriodWindowSequenceNumber = front.info.id.windowSequenceNumber;
+    val frontHolder = Assertions.checkStateNotNull(playing)!!
+    oldFrontPeriodUid = frontHolder.uid
+    oldFrontPeriodWindowSequenceNumber = frontHolder.info.id.windowSequenceNumber
+    var front: MediaPeriodHolder? = frontHolder
     while (front != null) {
-      front.release();
-      front = front.getNext();
+      front.release()
+      front = front.next
     }
-    playing = null;
-    loading = null;
-    reading = null;
-    length = 0;
-    notifyQueueUpdate();
+    playing = null
+    loading = null
+    reading = null
+    length = 0
+    notifyQueueUpdate()
   }
 
   /**
@@ -327,71 +275,61 @@ import com.google.common.collect.ImmutableList;
    * @param timeline The new timeline.
    * @param rendererPositionUs The current renderer position in microseconds.
    * @param maxRendererReadPositionUs The maximum renderer position up to which renderers have read
-   *     the current reading media period in microseconds, or {@link C#TIME_END_OF_SOURCE} if they
+   *     the current reading media period in microseconds, or [C.TIME_END_OF_SOURCE] if they
    *     have read to the end.
    * @return Whether the timeline change has been handled completely.
    */
-  public boolean updateQueuedPeriods(
-      Timeline timeline, long rendererPositionUs, long maxRendererReadPositionUs) {
-    // TODO: Merge this into setTimeline so that the queue gets updated as soon as the new timeline
-    // is set, once all cases handled by ExoPlayerImplInternal.handleMediaSourceListInfoRefreshed
-    // can be handled here.
-    MediaPeriodHolder previousPeriodHolder = null;
-    MediaPeriodHolder periodHolder = playing;
+  fun updateQueuedPeriods(
+      timeline: Timeline,
+      rendererPositionUs: Long,
+      maxRendererReadPositionUs: Long
+  ): Boolean {
+    var previousPeriodHolder: MediaPeriodHolder? = null
+    var periodHolder = playing
     while (periodHolder != null) {
-      MediaPeriodInfo oldPeriodInfo = periodHolder.info;
+      val oldPeriodInfo = periodHolder.info
 
-      // Get period info based on new timeline.
-      MediaPeriodInfo newPeriodInfo;
-      if (previousPeriodHolder == null) {
-        // The id and start position of the first period have already been verified by
-        // ExoPlayerImplInternal.handleMediaSourceListInfoRefreshed. Just update duration,
-        // isLastInTimeline and isLastInPeriod flags.
-        newPeriodInfo = getUpdatedMediaPeriodInfo(timeline, oldPeriodInfo);
-      } else {
-        newPeriodInfo =
-            getFollowingMediaPeriodInfo(timeline, previousPeriodHolder, rendererPositionUs);
-        if (newPeriodInfo == null) {
-          // We've loaded a next media period that is not in the new timeline.
-          return !removeAfter(previousPeriodHolder);
-        }
-        if (!canKeepMediaPeriodHolder(oldPeriodInfo, newPeriodInfo)) {
-          // The new media period has a different id or start position.
-          return !removeAfter(previousPeriodHolder);
-        }
-      }
+      val newPeriodInfo =
+          if (previousPeriodHolder == null) {
+            getUpdatedMediaPeriodInfo(timeline, oldPeriodInfo)
+          } else {
+            val following = getFollowingMediaPeriodInfo(timeline, previousPeriodHolder, rendererPositionUs)
+                ?: return !removeAfter(previousPeriodHolder)
+            if (!canKeepMediaPeriodHolder(oldPeriodInfo, following)) {
+              return !removeAfter(previousPeriodHolder)
+            }
+            following
+          }
 
-      // Use the new period info, but keep the old requested content position to avoid overriding it
-      // by the default content position generated in getFollowingMediaPeriodInfo.
       periodHolder.info =
           newPeriodInfo.copyWithRequestedContentPositionUs(
-              oldPeriodInfo.requestedContentPositionUs);
+              oldPeriodInfo.requestedContentPositionUs)
 
       if (!areDurationsCompatible(oldPeriodInfo.durationUs, newPeriodInfo.durationUs)) {
-        // The period duration changed. Remove all subsequent periods and check whether we read
-        // beyond the new duration.
-        periodHolder.updateClipping();
-        long newDurationInRendererTime =
-            newPeriodInfo.durationUs == C.TIME_UNSET
-                ? Long.MAX_VALUE
-                : periodHolder.toRendererTime(newPeriodInfo.durationUs);
-        boolean isReadingAndReadBeyondNewDuration =
-            periodHolder == reading
-                && !periodHolder.info.isFollowedByTransitionToSameStream
-                && (maxRendererReadPositionUs == C.TIME_END_OF_SOURCE
-                    || maxRendererReadPositionUs >= newDurationInRendererTime);
-        boolean readingPeriodRemoved = removeAfter(periodHolder);
-        return !readingPeriodRemoved && !isReadingAndReadBeyondNewDuration;
+        periodHolder.updateClipping()
+        val newDurationInRendererTime =
+            if (newPeriodInfo.durationUs == C.TIME_UNSET) {
+              Long.MAX_VALUE
+            } else {
+              periodHolder.toRendererTime(newPeriodInfo.durationUs)
+            }
+        val isReadingAndReadBeyondNewDuration =
+            periodHolder === reading &&
+                !periodHolder.info.isFollowedByTransitionToSameStream &&
+                (maxRendererReadPositionUs == C.TIME_END_OF_SOURCE ||
+                    maxRendererReadPositionUs >= newDurationInRendererTime)
+        val readingPeriodRemoved = removeAfter(periodHolder)
+        return !readingPeriodRemoved && !isReadingAndReadBeyondNewDuration
       }
 
-      previousPeriodHolder = periodHolder;
-      periodHolder = periodHolder.getNext();
+      previousPeriodHolder = periodHolder
+      periodHolder = periodHolder.next
     }
-    return true;
+    return true
   }
 
   /**
-   * Returns new media period info based on specified {@code mediaPeriodInfo} but taking into
+   * Returns new media period info based on specified `mediaPeriodInfo` but taking into
    * account the current timeline. This method must only be called if the period is still part of
    * the current timeline.
    *
@@ -399,28 +337,34 @@ import com.google.common.collect.ImmutableList;
    * @param info Media period info for a media period based on an old timeline.
    * @return The updated media period info for the current timeline.
    */
-  public MediaPeriodInfo getUpdatedMediaPeriodInfo(Timeline timeline, MediaPeriodInfo info) {
-    MediaPeriodId id = info.id;
-    boolean isLastInPeriod = isLastInPeriod(id);
-    boolean isLastInWindow = isLastInWindow(timeline, id);
-    boolean isLastInTimeline = isLastInTimeline(timeline, id, isLastInPeriod);
-    timeline.getPeriodByUid(info.id.periodUid, period);
-    long endPositionUs =
-        id.isAd() || id.nextAdGroupIndex == C.INDEX_UNSET
-            ? C.TIME_UNSET
-            : period.getAdGroupTimeUs(id.nextAdGroupIndex);
-    long durationUs =
-        id.isAd()
-            ? period.getAdDurationUs(id.adGroupIndex, id.adIndexInAdGroup)
-            : (endPositionUs == C.TIME_UNSET || endPositionUs == C.TIME_END_OF_SOURCE
-                ? period.getDurationUs()
-                : endPositionUs);
-    boolean isFollowedByTransitionToSameStream =
-        id.isAd()
-            ? period.isServerSideInsertedAdGroup(id.adGroupIndex)
-            : (id.nextAdGroupIndex != C.INDEX_UNSET
-                && period.isServerSideInsertedAdGroup(id.nextAdGroupIndex));
-    return new MediaPeriodInfo(
+  fun getUpdatedMediaPeriodInfo(timeline: Timeline, info: MediaPeriodInfo): MediaPeriodInfo {
+    val id = info.id
+    val isLastInPeriod = isLastInPeriod(id)
+    val isLastInWindow = isLastInWindow(timeline, id)
+    val isLastInTimeline = isLastInTimeline(timeline, id, isLastInPeriod)
+    timeline.getPeriodByUid(info.id.periodUid, period)
+    val endPositionUs =
+        if (id.isAd || id.nextAdGroupIndex == C.INDEX_UNSET) {
+          C.TIME_UNSET
+        } else {
+          period.getAdGroupTimeUs(id.nextAdGroupIndex)
+        }
+    val durationUs =
+        if (id.isAd) {
+          period.getAdDurationUs(id.adGroupIndex, id.adIndexInAdGroup)
+        } else if (endPositionUs == C.TIME_UNSET || endPositionUs == C.TIME_END_OF_SOURCE) {
+          period.durationUs
+        } else {
+          endPositionUs
+        }
+    val isFollowedByTransitionToSameStream =
+        if (id.isAd) {
+          period.isServerSideInsertedAdGroup(id.adGroupIndex)
+        } else {
+          id.nextAdGroupIndex != C.INDEX_UNSET &&
+              period.isServerSideInsertedAdGroup(id.nextAdGroupIndex)
+        }
+    return MediaPeriodInfo(
         id,
         info.startPositionUs,
         info.requestedContentPositionUs,
@@ -429,11 +373,11 @@ import com.google.common.collect.ImmutableList;
         isFollowedByTransitionToSameStream,
         isLastInPeriod,
         isLastInWindow,
-        isLastInTimeline);
+        isLastInTimeline)
   }
 
   /**
-   * Resolves the specified timeline period and position to a {@link MediaPeriodId} that should be
+   * Resolves the specified timeline period and position to a [MediaPeriodId] that should be
    * played, returning an identifier for an ad group if one needs to be played before the specified
    * position, or an identifier for a content media period if not.
    *
@@ -442,58 +386,18 @@ import com.google.common.collect.ImmutableList;
    * @param positionUs The next content position in the period to play.
    * @return The identifier for the first media period to play, taking into account unplayed ads.
    */
-  public MediaPeriodId resolveMediaPeriodIdForAds(
-      Timeline timeline, Object periodUid, long positionUs) {
-    long windowSequenceNumber = resolvePeriodIndexToWindowSequenceNumber(timeline, periodUid);
+  fun resolveMediaPeriodIdForAds(
+      timeline: Timeline,
+      periodUid: Any,
+      positionUs: Long
+  ): MediaPeriodId {
+    val windowSequenceNumber = resolvePeriodIndexToWindowSequenceNumber(timeline, periodUid)
     return resolveMediaPeriodIdForAds(
-        timeline, periodUid, positionUs, windowSequenceNumber, window, period);
+        timeline, periodUid, positionUs, windowSequenceNumber, window, period)
   }
 
   /**
-   * Resolves the specified timeline period and position to a {@link MediaPeriodId} that should be
-   * played, returning an identifier for an ad group if one needs to be played before the specified
-   * position, or an identifier for a content media period if not.
-   *
-   * @param timeline The timeline the period is part of.
-   * @param periodUid The uid of the timeline period to play.
-   * @param positionUs The next content position in the period to play.
-   * @param windowSequenceNumber The sequence number of the window in the buffered sequence of
-   *     windows this period is part of.
-   * @param period A scratch {@link Timeline.Period}.
-   * @return The identifier for the first media period to play, taking into account unplayed ads.
-   */
-  private static MediaPeriodId resolveMediaPeriodIdForAds(
-      Timeline timeline,
-      Object periodUid,
-      long positionUs,
-      long windowSequenceNumber,
-      Timeline.Window window,
-      Timeline.Period period) {
-    timeline.getPeriodByUid(periodUid, period);
-    timeline.getWindow(period.windowIndex, window);
-    int periodIndex = timeline.getIndexOfPeriod(periodUid);
-    // Skip ignorable server side inserted ad periods.
-    while ((period.durationUs == 0
-            && period.getAdGroupCount() > 0
-            && period.isServerSideInsertedAdGroup(period.getRemovedAdGroupCount())
-            && period.getAdGroupIndexForPositionUs(0) == C.INDEX_UNSET)
-        && periodIndex++ < window.lastPeriodIndex) {
-      timeline.getPeriod(periodIndex, period, /* setIds= */ true);
-      periodUid = checkNotNull(period.uid);
-    }
-    timeline.getPeriodByUid(periodUid, period);
-    int adGroupIndex = period.getAdGroupIndexForPositionUs(positionUs);
-    if (adGroupIndex == C.INDEX_UNSET) {
-      int nextAdGroupIndex = period.getAdGroupIndexAfterPositionUs(positionUs);
-      return new MediaPeriodId(periodUid, windowSequenceNumber, nextAdGroupIndex);
-    } else {
-      int adIndexInAdGroup = period.getFirstAdIndexToPlay(adGroupIndex);
-      return new MediaPeriodId(periodUid, adGroupIndex, adIndexInAdGroup, windowSequenceNumber);
-    }
-  }
-
-  /**
-   * Resolves the specified timeline period and position to a {@link MediaPeriodId} that should be
+   * Resolves the specified timeline period and position to a [MediaPeriodId] that should be
    * played after a period position change, returning an identifier for an ad group if one needs to
    * be played before the specified position, or an identifier for a content media period if not.
    *
@@ -502,321 +406,241 @@ import com.google.common.collect.ImmutableList;
    * @param positionUs The next content position in the period to play.
    * @return The identifier for the first media period to play, taking into account unplayed ads.
    */
-  public MediaPeriodId resolveMediaPeriodIdForAdsAfterPeriodPositionChange(
-      Timeline timeline, Object periodUid, long positionUs) {
-    long windowSequenceNumber = resolvePeriodIndexToWindowSequenceNumber(timeline, periodUid);
-    // Check for preceding ad periods in multi-period window.
-    timeline.getPeriodByUid(periodUid, period);
-    timeline.getWindow(period.windowIndex, window);
-    Object periodUidToPlay = periodUid;
-    boolean seenAdPeriod = false;
-    for (int i = timeline.getIndexOfPeriod(periodUid); i >= window.firstPeriodIndex; i--) {
-      timeline.getPeriod(/* periodIndex= */ i, period, /* setIds= */ true);
-      boolean isAdPeriod = period.getAdGroupCount() > 0;
-      seenAdPeriod |= isAdPeriod;
+  fun resolveMediaPeriodIdForAdsAfterPeriodPositionChange(
+      timeline: Timeline,
+      periodUid: Any,
+      positionUs: Long
+  ): MediaPeriodId {
+    val windowSequenceNumber = resolvePeriodIndexToWindowSequenceNumber(timeline, periodUid)
+    timeline.getPeriodByUid(periodUid, period)
+    timeline.getWindow(period.windowIndex, window)
+    var periodUidToPlay = periodUid
+    var seenAdPeriod = false
+    for (i in timeline.getIndexOfPeriod(periodUid) downTo window.firstPeriodIndex) {
+      timeline.getPeriod(i, period, /* setIds= */ true)
+      val isAdPeriod = period.adGroupCount > 0
+      seenAdPeriod = seenAdPeriod || isAdPeriod
       if (period.getAdGroupIndexForPositionUs(period.durationUs) != C.INDEX_UNSET) {
-        // Roll forward to preceding un-played ad period.
-        periodUidToPlay = checkNotNull(period.uid);
+        periodUidToPlay = Assertions.checkNotNull(period.uid)!!
       }
-      if (seenAdPeriod && (!isAdPeriod || period.durationUs != 0)) {
-        // Stop for any periods except un-played ads with no content.
-        break;
+      if (seenAdPeriod && (!isAdPeriod || period.durationUs != 0L)) {
+        break
       }
     }
     return resolveMediaPeriodIdForAds(
-        timeline, periodUidToPlay, positionUs, windowSequenceNumber, window, period);
+        timeline, periodUidToPlay, positionUs, windowSequenceNumber, window, period)
   }
 
-  // Internal methods.
-
-  private void notifyQueueUpdate() {
-    ImmutableList.Builder<MediaPeriodId> builder = ImmutableList.builder();
-    @Nullable MediaPeriodHolder period = playing;
-    while (period != null) {
-      builder.add(period.info.id);
-      period = period.getNext();
+  private fun notifyQueueUpdate() {
+    val builder = ImmutableList.builder<MediaPeriodId>()
+    var p = playing
+    while (p != null) {
+      builder.add(p.info.id)
+      p = p.next
     }
-    @Nullable MediaPeriodId readingPeriodId = reading == null ? null : reading.info.id;
-    analyticsCollectorHandler.post(
-        () -> analyticsCollector.updateMediaPeriodQueueInfo(builder.build(), readingPeriodId));
+    val readingPeriodId = reading?.info?.id
+    analyticsCollectorHandler.post {
+      analyticsCollector.updateMediaPeriodQueueInfo(builder.build(), readingPeriodId)
+    }
   }
 
-  /**
-   * Resolves the specified period uid to a corresponding window sequence number. Either by reusing
-   * the window sequence number of an existing matching media period or by creating a new window
-   * sequence number.
-   *
-   * @param timeline The timeline the period is part of.
-   * @param periodUid The uid of the timeline period.
-   * @return A window sequence number for a media period created for this timeline period.
-   */
-  private long resolvePeriodIndexToWindowSequenceNumber(Timeline timeline, Object periodUid) {
-    int windowIndex = timeline.getPeriodByUid(periodUid, period).windowIndex;
+  private fun resolvePeriodIndexToWindowSequenceNumber(timeline: Timeline, periodUid: Any): Long {
+    val windowIndex = timeline.getPeriodByUid(periodUid, period)!!.windowIndex
     if (oldFrontPeriodUid != null) {
-      int oldFrontPeriodIndex = timeline.getIndexOfPeriod(oldFrontPeriodUid);
+      val oldFrontPeriodIndex = timeline.getIndexOfPeriod(oldFrontPeriodUid!!)
       if (oldFrontPeriodIndex != C.INDEX_UNSET) {
-        int oldFrontWindowIndex = timeline.getPeriod(oldFrontPeriodIndex, period).windowIndex;
+        val oldFrontWindowIndex = timeline.getPeriod(oldFrontPeriodIndex, period).windowIndex
         if (oldFrontWindowIndex == windowIndex) {
-          // Try to match old front uid after the queue has been cleared.
-          return oldFrontPeriodWindowSequenceNumber;
+          return oldFrontPeriodWindowSequenceNumber
         }
       }
     }
-    MediaPeriodHolder mediaPeriodHolder = playing;
+    var mediaPeriodHolder = playing
     while (mediaPeriodHolder != null) {
-      if (mediaPeriodHolder.uid.equals(periodUid)) {
-        // Reuse window sequence number of first exact period match.
-        return mediaPeriodHolder.info.id.windowSequenceNumber;
+      if (mediaPeriodHolder.uid == periodUid) {
+        return mediaPeriodHolder.info.id.windowSequenceNumber
       }
-      mediaPeriodHolder = mediaPeriodHolder.getNext();
+      mediaPeriodHolder = mediaPeriodHolder.next
     }
-    mediaPeriodHolder = playing;
+    mediaPeriodHolder = playing
     while (mediaPeriodHolder != null) {
-      int indexOfHolderInTimeline = timeline.getIndexOfPeriod(mediaPeriodHolder.uid);
+      val indexOfHolderInTimeline = timeline.getIndexOfPeriod(mediaPeriodHolder.uid)
       if (indexOfHolderInTimeline != C.INDEX_UNSET) {
-        int holderWindowIndex = timeline.getPeriod(indexOfHolderInTimeline, period).windowIndex;
+        val holderWindowIndex = timeline.getPeriod(indexOfHolderInTimeline, period).windowIndex
         if (holderWindowIndex == windowIndex) {
-          // As an alternative, try to match other periods of the same window.
-          return mediaPeriodHolder.info.id.windowSequenceNumber;
+          return mediaPeriodHolder.info.id.windowSequenceNumber
         }
       }
-      mediaPeriodHolder = mediaPeriodHolder.getNext();
+      mediaPeriodHolder = mediaPeriodHolder.next
     }
-    // If no match is found, create new sequence number.
-    long windowSequenceNumber = nextWindowSequenceNumber++;
+    val windowSequenceNumber = nextWindowSequenceNumber++
     if (playing == null) {
-      // If the queue is empty, save it as old front uid to allow later reuse.
-      oldFrontPeriodUid = periodUid;
-      oldFrontPeriodWindowSequenceNumber = windowSequenceNumber;
+      oldFrontPeriodUid = periodUid
+      oldFrontPeriodWindowSequenceNumber = windowSequenceNumber
     }
-    return windowSequenceNumber;
+    return windowSequenceNumber
   }
 
-  /**
-   * Returns whether a period described by {@code oldInfo} can be kept for playing the media period
-   * described by {@code newInfo}.
-   */
-  private boolean canKeepMediaPeriodHolder(MediaPeriodInfo oldInfo, MediaPeriodInfo newInfo) {
-    return oldInfo.startPositionUs == newInfo.startPositionUs && oldInfo.id.equals(newInfo.id);
+  private fun canKeepMediaPeriodHolder(oldInfo: MediaPeriodInfo, newInfo: MediaPeriodInfo): Boolean {
+    return oldInfo.startPositionUs == newInfo.startPositionUs && oldInfo.id == newInfo.id
   }
 
-  /**
-   * Returns whether a duration change of a period is compatible with keeping the following periods.
-   */
-  private boolean areDurationsCompatible(long previousDurationUs, long newDurationUs) {
-    return previousDurationUs == C.TIME_UNSET || previousDurationUs == newDurationUs;
+  private fun areDurationsCompatible(previousDurationUs: Long, newDurationUs: Long): Boolean {
+    return previousDurationUs == C.TIME_UNSET || previousDurationUs == newDurationUs
   }
 
-  /**
-   * Updates the queue for any playback mode change, and returns whether the change was fully
-   * handled. If not, it is necessary to seek to the current playback position.
-   *
-   * @param timeline The current timeline.
-   */
-  private boolean updateForPlaybackModeChange(Timeline timeline) {
-    // Find the last existing period holder that matches the new period order.
-    MediaPeriodHolder lastValidPeriodHolder = playing;
-    if (lastValidPeriodHolder == null) {
-      return true;
-    }
-    int currentPeriodIndex = timeline.getIndexOfPeriod(lastValidPeriodHolder.uid);
+  private fun updateForPlaybackModeChange(timeline: Timeline): Boolean {
+    var lastValidPeriodHolder = playing ?: return true
+    var currentPeriodIndex = timeline.getIndexOfPeriod(lastValidPeriodHolder.uid)
     while (true) {
-      int nextPeriodIndex =
+      val nextPeriodIndex =
           timeline.getNextPeriodIndex(
-              currentPeriodIndex, period, window, repeatMode, shuffleModeEnabled);
-      while (lastValidPeriodHolder.getNext() != null
-          && !lastValidPeriodHolder.info.isLastInTimelinePeriod) {
-        lastValidPeriodHolder = lastValidPeriodHolder.getNext();
+              currentPeriodIndex, period, window, repeatMode, shuffleModeEnabled)
+      while (lastValidPeriodHolder.next != null &&
+          !lastValidPeriodHolder.info.isLastInTimelinePeriod) {
+        lastValidPeriodHolder = lastValidPeriodHolder.next!!
       }
 
-      MediaPeriodHolder nextMediaPeriodHolder = lastValidPeriodHolder.getNext();
-      if (nextPeriodIndex == C.INDEX_UNSET || nextMediaPeriodHolder == null) {
-        break;
+      val nextMediaPeriodHolder = lastValidPeriodHolder.next ?: break
+      if (nextPeriodIndex == C.INDEX_UNSET) {
+        break
       }
-      int nextPeriodHolderPeriodIndex = timeline.getIndexOfPeriod(nextMediaPeriodHolder.uid);
+      val nextPeriodHolderPeriodIndex = timeline.getIndexOfPeriod(nextMediaPeriodHolder.uid)
       if (nextPeriodHolderPeriodIndex != nextPeriodIndex) {
-        break;
+        break
       }
-      lastValidPeriodHolder = nextMediaPeriodHolder;
-      currentPeriodIndex = nextPeriodIndex;
+      lastValidPeriodHolder = nextMediaPeriodHolder
+      currentPeriodIndex = nextPeriodIndex
     }
 
-    // Release any period holders that don't match the new period order.
-    boolean readingPeriodRemoved = removeAfter(lastValidPeriodHolder);
-
-    // Update the period info for the last holder, as it may now be the last period in the timeline.
-    lastValidPeriodHolder.info = getUpdatedMediaPeriodInfo(timeline, lastValidPeriodHolder.info);
-
-    // If renderers may have read from a period that's been removed, it is necessary to restart.
-    return !readingPeriodRemoved;
+    val readingPeriodRemoved = removeAfter(lastValidPeriodHolder)
+    lastValidPeriodHolder.info = getUpdatedMediaPeriodInfo(timeline, lastValidPeriodHolder.info)
+    return !readingPeriodRemoved
   }
 
-  /**
-   * Returns the first {@link MediaPeriodInfo} to play, based on the specified playback position.
-   */
-  @Nullable
-  private MediaPeriodInfo getFirstMediaPeriodInfo(PlaybackInfo playbackInfo) {
+  private fun getFirstMediaPeriodInfo(playbackInfo: PlaybackInfo): MediaPeriodInfo? {
     return getMediaPeriodInfo(
         playbackInfo.timeline,
         playbackInfo.periodId,
         playbackInfo.requestedContentPositionUs,
-        playbackInfo.positionUs);
+        playbackInfo.positionUs)
   }
 
-  /**
-   * Returns the {@link MediaPeriodInfo} for the media period following {@code mediaPeriodHolder}'s
-   * media period.
-   *
-   * @param timeline The current timeline.
-   * @param mediaPeriodHolder The media period holder.
-   * @param rendererPositionUs The current renderer position in microseconds.
-   * @return The following media period's info, or {@code null} if it is not yet possible to get the
-   *     next media period info.
-   */
-  @Nullable
-  private MediaPeriodInfo getFollowingMediaPeriodInfo(
-      Timeline timeline, MediaPeriodHolder mediaPeriodHolder, long rendererPositionUs) {
-    // TODO: This method is called repeatedly from ExoPlayerImplInternal.maybeUpdateLoadingPeriod
-    // but if the timeline is not ready to provide the next period it can't return a non-null value
-    // until the timeline is updated. Store whether the next timeline period is ready when the
-    // timeline is updated, to avoid repeatedly checking the same timeline.
-    MediaPeriodInfo mediaPeriodInfo = mediaPeriodHolder.info;
-    // The expected delay until playback transitions to the new period is equal the duration of
-    // media that's currently buffered (assuming no interruptions). This is used to project forward
-    // the start position for transitions to new windows.
-    long bufferedDurationUs =
-        mediaPeriodHolder.getRendererOffset() + mediaPeriodInfo.durationUs - rendererPositionUs;
+  private fun getFollowingMediaPeriodInfo(
+      timeline: Timeline,
+      mediaPeriodHolder: MediaPeriodHolder,
+      rendererPositionUs: Long
+  ): MediaPeriodInfo? {
+    val mediaPeriodInfo = mediaPeriodHolder.info
+    val bufferedDurationUs =
+        mediaPeriodHolder.rendererOffset + mediaPeriodInfo.durationUs - rendererPositionUs
     if (mediaPeriodInfo.isLastInTimelinePeriod) {
-      int currentPeriodIndex = timeline.getIndexOfPeriod(mediaPeriodInfo.id.periodUid);
-      int nextPeriodIndex =
+      val currentPeriodIndex = timeline.getIndexOfPeriod(mediaPeriodInfo.id.periodUid)
+      val nextPeriodIndex =
           timeline.getNextPeriodIndex(
-              currentPeriodIndex, period, window, repeatMode, shuffleModeEnabled);
+              currentPeriodIndex, period, window, repeatMode, shuffleModeEnabled)
       if (nextPeriodIndex == C.INDEX_UNSET) {
-        // We can't create a next period yet.
-        return null;
+        return null
       }
-      // We either start a new period in the same window or the first period in the next window.
-      long startPositionUs = 0;
-      long contentPositionUs = 0;
-      int nextWindowIndex =
-          timeline.getPeriod(nextPeriodIndex, period, /* setIds= */ true).windowIndex;
-      Object nextPeriodUid = checkNotNull(period.uid);
-      long windowSequenceNumber = mediaPeriodInfo.id.windowSequenceNumber;
+      var startPositionUs: Long = 0
+      var contentPositionUs: Long = 0
+      val nextWindowIndex =
+          timeline.getPeriod(nextPeriodIndex, period, /* setIds= */ true).windowIndex
+      var nextPeriodUid: Any = Assertions.checkNotNull(period.uid)!!
+      var windowSequenceNumber = mediaPeriodInfo.id.windowSequenceNumber
       if (timeline.getWindow(nextWindowIndex, window).firstPeriodIndex == nextPeriodIndex) {
-        // We're starting to buffer a new window. When playback transitions to this window we'll
-        // want it to be from its default start position, so project the default start position
-        // forward by the duration of the buffer, and start buffering from this point.
-        contentPositionUs = C.TIME_UNSET;
-        @Nullable
-        Pair<Object, Long> defaultPositionUs =
+        contentPositionUs = C.TIME_UNSET
+        val defaultPositionUs =
             timeline.getPeriodPositionUs(
                 window,
                 period,
                 nextWindowIndex,
                 /* windowPositionUs= */ C.TIME_UNSET,
-                /* defaultPositionProjectionUs= */ max(0, bufferedDurationUs));
-        if (defaultPositionUs == null) {
-          return null;
-        }
-        nextPeriodUid = defaultPositionUs.first;
-        startPositionUs = defaultPositionUs.second;
-        @Nullable MediaPeriodHolder nextMediaPeriodHolder = mediaPeriodHolder.getNext();
-        if (nextMediaPeriodHolder != null && nextMediaPeriodHolder.uid.equals(nextPeriodUid)) {
-          windowSequenceNumber = nextMediaPeriodHolder.info.id.windowSequenceNumber;
+                /* defaultPositionProjectionUs= */ max(0L, bufferedDurationUs))
+                ?: return null
+        nextPeriodUid = defaultPositionUs.first!!
+        startPositionUs = defaultPositionUs.second
+        val nextMediaPeriodHolder = mediaPeriodHolder.next
+        windowSequenceNumber = if (nextMediaPeriodHolder != null && nextMediaPeriodHolder.uid == nextPeriodUid) {
+          nextMediaPeriodHolder.info.id.windowSequenceNumber
         } else {
-          windowSequenceNumber = nextWindowSequenceNumber++;
+          nextWindowSequenceNumber++
         }
       }
 
-      @Nullable
-      MediaPeriodId periodId =
+      val periodId =
           resolveMediaPeriodIdForAds(
-              timeline, nextPeriodUid, startPositionUs, windowSequenceNumber, window, period);
-      if (contentPositionUs != C.TIME_UNSET
-          && mediaPeriodInfo.requestedContentPositionUs != C.TIME_UNSET) {
-        boolean isPrecedingPeriodAnAd =
-            timeline.getPeriodByUid(mediaPeriodInfo.id.periodUid, period).getAdGroupCount() > 0
-                && period.isServerSideInsertedAdGroup(period.getRemovedAdGroupCount());
-        // Handle the requested content position for period transitions within the same window.
-        if (periodId.isAd() && isPrecedingPeriodAnAd) {
-          // Propagate the requested position to the following ad period in the same window.
-          contentPositionUs = mediaPeriodInfo.requestedContentPositionUs;
+              timeline, nextPeriodUid, startPositionUs, windowSequenceNumber, window, period)
+      if (contentPositionUs != C.TIME_UNSET && mediaPeriodInfo.requestedContentPositionUs != C.TIME_UNSET) {
+        val isPrecedingPeriodAnAd =
+            timeline.getPeriodByUid(mediaPeriodInfo.id.periodUid, period)!!.adGroupCount > 0 &&
+                period.isServerSideInsertedAdGroup(period.removedAdGroupCount)
+        if (periodId.isAd && isPrecedingPeriodAnAd) {
+          contentPositionUs = mediaPeriodInfo.requestedContentPositionUs
         } else if (isPrecedingPeriodAnAd) {
-          // Use the requested content position of the preceding ad period as the start position.
-          startPositionUs = mediaPeriodInfo.requestedContentPositionUs;
+          startPositionUs = mediaPeriodInfo.requestedContentPositionUs
         }
       }
-      return getMediaPeriodInfo(timeline, periodId, contentPositionUs, startPositionUs);
+      return getMediaPeriodInfo(timeline, periodId, contentPositionUs, startPositionUs)
     }
 
-    MediaPeriodId currentPeriodId = mediaPeriodInfo.id;
-    timeline.getPeriodByUid(currentPeriodId.periodUid, period);
-    if (currentPeriodId.isAd()) {
-      int adGroupIndex = currentPeriodId.adGroupIndex;
-      int adCountInCurrentAdGroup = period.getAdCountInAdGroup(adGroupIndex);
+    val currentPeriodId = mediaPeriodInfo.id
+    timeline.getPeriodByUid(currentPeriodId.periodUid, period)
+    if (currentPeriodId.isAd) {
+      val adGroupIndex = currentPeriodId.adGroupIndex
+      val adCountInCurrentAdGroup = period.getAdCountInAdGroup(adGroupIndex)
       if (adCountInCurrentAdGroup == C.LENGTH_UNSET) {
-        return null;
+        return null
       }
-      int nextAdIndexInAdGroup =
-          period.getNextAdIndexToPlay(adGroupIndex, currentPeriodId.adIndexInAdGroup);
-      if (nextAdIndexInAdGroup < adCountInCurrentAdGroup) {
-        // Play the next ad in the ad group if it's available.
-        return getMediaPeriodInfoForAd(
+      val nextAdIndexInAdGroup =
+          period.getNextAdIndexToPlay(adGroupIndex, currentPeriodId.adIndexInAdGroup)
+      return if (nextAdIndexInAdGroup < adCountInCurrentAdGroup) {
+        getMediaPeriodInfoForAd(
             timeline,
             currentPeriodId.periodUid,
             adGroupIndex,
             nextAdIndexInAdGroup,
             mediaPeriodInfo.requestedContentPositionUs,
-            currentPeriodId.windowSequenceNumber);
+            currentPeriodId.windowSequenceNumber)
       } else {
-        // Play content from the ad group position.
-        long startPositionUs = mediaPeriodInfo.requestedContentPositionUs;
+        var startPositionUs = mediaPeriodInfo.requestedContentPositionUs
         if (startPositionUs == C.TIME_UNSET) {
-          // If we're transitioning from an ad group to content starting from its default position,
-          // project the start position forward as if this were a transition to a new window.
-          @Nullable
-          Pair<Object, Long> defaultPositionUs =
+          val defaultPositionUs =
               timeline.getPeriodPositionUs(
                   window,
                   period,
                   period.windowIndex,
                   /* windowPositionUs= */ C.TIME_UNSET,
-                  /* defaultPositionProjectionUs= */ max(0, bufferedDurationUs));
-          if (defaultPositionUs == null) {
-            return null;
-          }
-          startPositionUs = defaultPositionUs.second;
+                  /* defaultPositionProjectionUs= */ max(0L, bufferedDurationUs))
+                  ?: return null
+          startPositionUs = defaultPositionUs.second
         }
-        long minStartPositionUs =
+        val minStartPositionUs =
             getMinStartPositionAfterAdGroupUs(
-                timeline, currentPeriodId.periodUid, currentPeriodId.adGroupIndex);
-        return getMediaPeriodInfoForContent(
+                timeline, currentPeriodId.periodUid, currentPeriodId.adGroupIndex)
+        getMediaPeriodInfoForContent(
             timeline,
             currentPeriodId.periodUid,
             max(minStartPositionUs, startPositionUs),
             mediaPeriodInfo.requestedContentPositionUs,
-            currentPeriodId.windowSequenceNumber);
+            currentPeriodId.windowSequenceNumber)
       }
     } else {
-      // Play the next ad group if it's still available.
-      int adIndexInAdGroup = period.getFirstAdIndexToPlay(currentPeriodId.nextAdGroupIndex);
-      boolean isPlayedServerSideInsertedAd =
-          period.isServerSideInsertedAdGroup(currentPeriodId.nextAdGroupIndex)
-              && period.getAdState(currentPeriodId.nextAdGroupIndex, adIndexInAdGroup)
-                  == AdPlaybackState.AD_STATE_PLAYED;
-      if (adIndexInAdGroup == period.getAdCountInAdGroup(currentPeriodId.nextAdGroupIndex)
-          || isPlayedServerSideInsertedAd) {
-        // The next ad group has no ads left to play or is a played SSAI ad group. Play content from
-        // the end position instead.
-        long startPositionUs =
+      val adIndexInAdGroup = period.getFirstAdIndexToPlay(currentPeriodId.nextAdGroupIndex)
+      val isPlayedServerSideInsertedAd =
+          period.isServerSideInsertedAdGroup(currentPeriodId.nextAdGroupIndex) &&
+              period.getAdState(currentPeriodId.nextAdGroupIndex, adIndexInAdGroup) == AdPlaybackState.AD_STATE_PLAYED
+      if (adIndexInAdGroup == period.getAdCountInAdGroup(currentPeriodId.nextAdGroupIndex) ||
+          isPlayedServerSideInsertedAd) {
+        val startPositionUs =
             getMinStartPositionAfterAdGroupUs(
-                timeline, currentPeriodId.periodUid, currentPeriodId.nextAdGroupIndex);
+                timeline, currentPeriodId.periodUid, currentPeriodId.nextAdGroupIndex)
         return getMediaPeriodInfoForContent(
             timeline,
             currentPeriodId.periodUid,
             startPositionUs,
             /* requestedContentPositionUs= */ mediaPeriodInfo.durationUs,
-            currentPeriodId.windowSequenceNumber);
+            currentPeriodId.windowSequenceNumber)
       }
       return getMediaPeriodInfoForAd(
           timeline,
@@ -824,56 +648,59 @@ import com.google.common.collect.ImmutableList;
           currentPeriodId.nextAdGroupIndex,
           adIndexInAdGroup,
           /* contentPositionUs= */ mediaPeriodInfo.durationUs,
-          currentPeriodId.windowSequenceNumber);
+          currentPeriodId.windowSequenceNumber)
     }
   }
 
-  @Nullable
-  private MediaPeriodInfo getMediaPeriodInfo(
-      Timeline timeline, MediaPeriodId id, long requestedContentPositionUs, long startPositionUs) {
-    timeline.getPeriodByUid(id.periodUid, period);
-    if (id.isAd()) {
-      return getMediaPeriodInfoForAd(
+  private fun getMediaPeriodInfo(
+      timeline: Timeline,
+      id: MediaPeriodId,
+      requestedContentPositionUs: Long,
+      startPositionUs: Long
+  ): MediaPeriodInfo {
+    timeline.getPeriodByUid(id.periodUid, period)
+    return if (id.isAd) {
+      getMediaPeriodInfoForAd(
           timeline,
           id.periodUid,
           id.adGroupIndex,
           id.adIndexInAdGroup,
           requestedContentPositionUs,
-          id.windowSequenceNumber);
+          id.windowSequenceNumber)
     } else {
-      return getMediaPeriodInfoForContent(
+      getMediaPeriodInfoForContent(
           timeline,
           id.periodUid,
           startPositionUs,
           requestedContentPositionUs,
-          id.windowSequenceNumber);
+          id.windowSequenceNumber)
     }
   }
 
-  private MediaPeriodInfo getMediaPeriodInfoForAd(
-      Timeline timeline,
-      Object periodUid,
-      int adGroupIndex,
-      int adIndexInAdGroup,
-      long contentPositionUs,
-      long windowSequenceNumber) {
-    MediaPeriodId id =
-        new MediaPeriodId(periodUid, adGroupIndex, adIndexInAdGroup, windowSequenceNumber);
-    long durationUs =
+  private fun getMediaPeriodInfoForAd(
+      timeline: Timeline,
+      periodUid: Any,
+      adGroupIndex: Int,
+      adIndexInAdGroup: Int,
+      contentPositionUs: Long,
+      windowSequenceNumber: Long
+  ): MediaPeriodInfo {
+    val id = MediaPeriodId(periodUid, adGroupIndex, adIndexInAdGroup, windowSequenceNumber)
+    val durationUs =
         timeline
-            .getPeriodByUid(id.periodUid, period)
-            .getAdDurationUs(id.adGroupIndex, id.adIndexInAdGroup);
-    long startPositionUs =
-        adIndexInAdGroup == period.getFirstAdIndexToPlay(adGroupIndex)
-            ? period.getAdResumePositionUs()
-            : 0;
-    boolean isFollowedByTransitionToSameStream =
-        period.isServerSideInsertedAdGroup(id.adGroupIndex);
+            .getPeriodByUid(id.periodUid, period)!!
+            .getAdDurationUs(id.adGroupIndex, id.adIndexInAdGroup)
+    var startPositionUs =
+        if (adIndexInAdGroup == period.getFirstAdIndexToPlay(adGroupIndex)) {
+          period.adResumePositionUs
+        } else {
+          0
+        }
+    val isFollowedByTransitionToSameStream = period.isServerSideInsertedAdGroup(id.adGroupIndex)
     if (durationUs != C.TIME_UNSET && startPositionUs >= durationUs) {
-      // Ensure start position doesn't exceed duration.
-      startPositionUs = max(0, durationUs - 1);
+      startPositionUs = max(0L, durationUs - 1)
     }
-    return new MediaPeriodInfo(
+    return MediaPeriodInfo(
         id,
         startPositionUs,
         contentPositionUs,
@@ -882,91 +709,144 @@ import com.google.common.collect.ImmutableList;
         isFollowedByTransitionToSameStream,
         /* isLastInTimelinePeriod= */ false,
         /* isLastInTimelineWindow= */ false,
-        /* isFinal= */ false);
+        /* isFinal= */ false)
   }
 
-  private MediaPeriodInfo getMediaPeriodInfoForContent(
-      Timeline timeline,
-      Object periodUid,
-      long startPositionUs,
-      long requestedContentPositionUs,
-      long windowSequenceNumber) {
-    timeline.getPeriodByUid(periodUid, period);
-    int nextAdGroupIndex = period.getAdGroupIndexAfterPositionUs(startPositionUs);
-    boolean clipPeriodAtContentDuration = false;
+  private fun getMediaPeriodInfoForContent(
+      timeline: Timeline,
+      periodUid: Any,
+      startPositionUs: Long,
+      requestedContentPositionUs: Long,
+      windowSequenceNumber: Long
+  ): MediaPeriodInfo {
+    timeline.getPeriodByUid(periodUid, period)
+    var nextAdGroupIndex = period.getAdGroupIndexAfterPositionUs(startPositionUs)
+    var clipPeriodAtContentDuration = false
     if (nextAdGroupIndex == C.INDEX_UNSET) {
-      // Clip SSAI streams when at the end of the period.
       clipPeriodAtContentDuration =
-          period.getAdGroupCount() > 0
-              && period.isServerSideInsertedAdGroup(period.getRemovedAdGroupCount());
-    } else if (period.isServerSideInsertedAdGroup(nextAdGroupIndex)
-        && period.getAdGroupTimeUs(nextAdGroupIndex) == period.durationUs) {
+          period.adGroupCount > 0 && period.isServerSideInsertedAdGroup(period.removedAdGroupCount)
+    } else if (period.isServerSideInsertedAdGroup(nextAdGroupIndex) &&
+        period.getAdGroupTimeUs(nextAdGroupIndex) == period.durationUs) {
       if (period.hasPlayedAdGroup(nextAdGroupIndex)) {
-        // Clip period before played SSAI post-rolls.
-        nextAdGroupIndex = C.INDEX_UNSET;
-        clipPeriodAtContentDuration = true;
+        nextAdGroupIndex = C.INDEX_UNSET
+        clipPeriodAtContentDuration = true
       }
     }
-    MediaPeriodId id = new MediaPeriodId(periodUid, windowSequenceNumber, nextAdGroupIndex);
-    boolean isLastInPeriod = isLastInPeriod(id);
-    boolean isLastInWindow = isLastInWindow(timeline, id);
-    boolean isLastInTimeline = isLastInTimeline(timeline, id, isLastInPeriod);
-    boolean isFollowedByTransitionToSameStream =
-        nextAdGroupIndex != C.INDEX_UNSET && period.isServerSideInsertedAdGroup(nextAdGroupIndex);
-    long endPositionUs =
-        nextAdGroupIndex != C.INDEX_UNSET
-            ? period.getAdGroupTimeUs(nextAdGroupIndex)
-            : clipPeriodAtContentDuration ? period.durationUs : C.TIME_UNSET;
-    long durationUs =
-        endPositionUs == C.TIME_UNSET || endPositionUs == C.TIME_END_OF_SOURCE
-            ? period.durationUs
-            : endPositionUs;
-    if (durationUs != C.TIME_UNSET && startPositionUs >= durationUs) {
-      // Ensure start position doesn't exceed duration.
-      boolean endAtLastFrame = isLastInTimeline || !clipPeriodAtContentDuration;
-      startPositionUs = max(0, durationUs - (endAtLastFrame ? 1 : 0));
+    val id = MediaPeriodId(periodUid, windowSequenceNumber, nextAdGroupIndex)
+    val isLastInPeriod = isLastInPeriod(id)
+    val isLastInWindow = isLastInWindow(timeline, id)
+    val isLastInTimeline = isLastInTimeline(timeline, id, isLastInPeriod)
+    val isFollowedByTransitionToSameStream =
+        nextAdGroupIndex != C.INDEX_UNSET && period.isServerSideInsertedAdGroup(nextAdGroupIndex)
+    val endPositionUs =
+        if (nextAdGroupIndex != C.INDEX_UNSET) {
+          period.getAdGroupTimeUs(nextAdGroupIndex)
+        } else if (clipPeriodAtContentDuration) {
+          period.durationUs
+        } else {
+          C.TIME_UNSET
+        }
+    val durationUs =
+        if (endPositionUs == C.TIME_UNSET || endPositionUs == C.TIME_END_OF_SOURCE) {
+          period.durationUs
+        } else {
+          endPositionUs
+        }
+    var adjustedStartPositionUs = startPositionUs
+    if (durationUs != C.TIME_UNSET && adjustedStartPositionUs >= durationUs) {
+      val endAtLastFrame = isLastInTimeline || !clipPeriodAtContentDuration
+      adjustedStartPositionUs = max(0L, durationUs - if (endAtLastFrame) 1 else 0)
     }
-    return new MediaPeriodInfo(
+    return MediaPeriodInfo(
         id,
-        startPositionUs,
+        adjustedStartPositionUs,
         requestedContentPositionUs,
         endPositionUs,
         durationUs,
         isFollowedByTransitionToSameStream,
         isLastInPeriod,
         isLastInWindow,
-        isLastInTimeline);
+        isLastInTimeline)
   }
 
-  private boolean isLastInPeriod(MediaPeriodId id) {
-    return !id.isAd() && id.nextAdGroupIndex == C.INDEX_UNSET;
+  private fun isLastInPeriod(id: MediaPeriodId): Boolean {
+    return !id.isAd && id.nextAdGroupIndex == C.INDEX_UNSET
   }
 
-  private boolean isLastInWindow(Timeline timeline, MediaPeriodId id) {
+  private fun isLastInWindow(timeline: Timeline, id: MediaPeriodId): Boolean {
     if (!isLastInPeriod(id)) {
-      return false;
+      return false
     }
-    int windowIndex = timeline.getPeriodByUid(id.periodUid, period).windowIndex;
-    int periodIndex = timeline.getIndexOfPeriod(id.periodUid);
-    return timeline.getWindow(windowIndex, window).lastPeriodIndex == periodIndex;
+    val windowIndex = timeline.getPeriodByUid(id.periodUid, period)!!.windowIndex
+    val periodIndex = timeline.getIndexOfPeriod(id.periodUid)
+    return timeline.getWindow(windowIndex, window).lastPeriodIndex == periodIndex
   }
 
-  private boolean isLastInTimeline(
-      Timeline timeline, MediaPeriodId id, boolean isLastMediaPeriodInPeriod) {
-    int periodIndex = timeline.getIndexOfPeriod(id.periodUid);
-    int windowIndex = timeline.getPeriod(periodIndex, period).windowIndex;
-    return !timeline.getWindow(windowIndex, window).isDynamic
-        && timeline.isLastPeriod(periodIndex, period, window, repeatMode, shuffleModeEnabled)
-        && isLastMediaPeriodInPeriod;
+  private fun isLastInTimeline(
+      timeline: Timeline,
+      id: MediaPeriodId,
+      isLastMediaPeriodInPeriod: Boolean
+  ): Boolean {
+    val periodIndex = timeline.getIndexOfPeriod(id.periodUid)
+    val windowIndex = timeline.getPeriod(periodIndex, period).windowIndex
+    return !timeline.getWindow(windowIndex, window).isDynamic &&
+        timeline.isLastPeriod(periodIndex, period, window, repeatMode, shuffleModeEnabled) &&
+        isLastMediaPeriodInPeriod
   }
 
-  private long getMinStartPositionAfterAdGroupUs(
-      Timeline timeline, Object periodUid, int adGroupIndex) {
-    timeline.getPeriodByUid(periodUid, period);
-    long startPositionUs = period.getAdGroupTimeUs(adGroupIndex);
+  private fun getMinStartPositionAfterAdGroupUs(
+      timeline: Timeline,
+      periodUid: Any,
+      adGroupIndex: Int
+  ): Long {
+    timeline.getPeriodByUid(periodUid, period)
+    val startPositionUs = period.getAdGroupTimeUs(adGroupIndex)
     if (startPositionUs == C.TIME_END_OF_SOURCE) {
-      return period.durationUs;
+      return period.durationUs
     }
-    return startPositionUs + period.getContentResumeOffsetUs(adGroupIndex);
+    return startPositionUs + period.getContentResumeOffsetUs(adGroupIndex)
+  }
+
+  companion object {
+    /**
+     * Initial renderer position offset used for the first item in the queue, in microseconds.
+     */
+    const val INITIAL_RENDERER_POSITION_OFFSET_US: Long = 1_000_000_000_000L
+
+    /**
+     * Limits the maximum number of periods to buffer ahead of the current playing period.
+     */
+    private const val MAXIMUM_BUFFER_AHEAD_PERIODS = 100
+
+    private fun resolveMediaPeriodIdForAds(
+        timeline: Timeline,
+        periodUid: Any,
+        positionUs: Long,
+        windowSequenceNumber: Long,
+        window: Timeline.Window,
+        period: Timeline.Period
+    ): MediaPeriodId {
+      var currentPeriodUid = periodUid
+      timeline.getPeriodByUid(currentPeriodUid, period)
+      timeline.getWindow(period.windowIndex, window)
+      var periodIndex = timeline.getIndexOfPeriod(currentPeriodUid)
+      while (period.durationUs == 0L &&
+          period.adGroupCount > 0 &&
+          period.isServerSideInsertedAdGroup(period.removedAdGroupCount) &&
+          period.getAdGroupIndexForPositionUs(0) == C.INDEX_UNSET &&
+          periodIndex++ < window.lastPeriodIndex) {
+        timeline.getPeriod(periodIndex, period, /* setIds= */ true)
+        currentPeriodUid = Assertions.checkNotNull(period.uid)!!
+      }
+      timeline.getPeriodByUid(currentPeriodUid, period)
+      val adGroupIndex = period.getAdGroupIndexForPositionUs(positionUs)
+      return if (adGroupIndex == C.INDEX_UNSET) {
+        val nextAdGroupIndex = period.getAdGroupIndexAfterPositionUs(positionUs)
+        MediaPeriodId(currentPeriodUid, windowSequenceNumber, nextAdGroupIndex)
+      } else {
+        val adIndexInAdGroup = period.getFirstAdIndexToPlay(adGroupIndex)
+        MediaPeriodId(currentPeriodUid, adGroupIndex, adIndexInAdGroup, windowSequenceNumber)
+      }
+    }
   }
 }

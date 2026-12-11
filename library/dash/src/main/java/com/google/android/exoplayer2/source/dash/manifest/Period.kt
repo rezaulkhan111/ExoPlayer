@@ -13,88 +13,43 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.dash.manifest;
+package com.google.android.exoplayer2.source.dash.manifest
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import java.util.Collections;
-import java.util.List;
+import com.google.android.exoplayer2.C
+import java.util.Collections
 
 /** Encapsulates media content components over a contiguous period of time. */
-public class Period {
-
-  /** The period identifier, if one exists. */
-  @Nullable public final String id;
-
-  /** The start time of the period in milliseconds, relative to the start of the manifest. */
-  public final long startMs;
+open class Period @JvmOverloads constructor(
+    /** The period identifier, if one exists. */
+    @JvmField val id: String?,
+    /** The start time of the period in milliseconds, relative to the start of the manifest. */
+    @JvmField val startMs: Long,
+    adaptationSets: List<AdaptationSet>,
+    eventStreams: List<EventStream> = Collections.emptyList(),
+    /** The asset identifier for this period, if one exists */
+    @JvmField val assetIdentifier: Descriptor? = null
+) {
 
   /** The adaptation sets belonging to the period. */
-  public final List<AdaptationSet> adaptationSets;
+  @JvmField val adaptationSets: List<AdaptationSet> = Collections.unmodifiableList(adaptationSets)
 
   /** The event stream belonging to the period. */
-  public final List<EventStream> eventStreams;
-
-  /** The asset identifier for this period, if one exists */
-  @Nullable public final Descriptor assetIdentifier;
+  @JvmField val eventStreams: List<EventStream> = Collections.unmodifiableList(eventStreams)
 
   /**
-   * @param id The period identifier. May be null.
-   * @param startMs The start time of the period in milliseconds.
-   * @param adaptationSets The adaptation sets belonging to the period.
-   */
-  public Period(@Nullable String id, long startMs, List<AdaptationSet> adaptationSets) {
-    this(id, startMs, adaptationSets, Collections.emptyList(), /* assetIdentifier= */ null);
-  }
-
-  /**
-   * @param id The period identifier. May be null.
-   * @param startMs The start time of the period in milliseconds.
-   * @param adaptationSets The adaptation sets belonging to the period.
-   * @param eventStreams The {@link EventStream}s belonging to the period.
-   */
-  public Period(
-      @Nullable String id,
-      long startMs,
-      List<AdaptationSet> adaptationSets,
-      List<EventStream> eventStreams) {
-    this(id, startMs, adaptationSets, eventStreams, /* assetIdentifier= */ null);
-  }
-
-  /**
-   * @param id The period identifier. May be null.
-   * @param startMs The start time of the period in milliseconds.
-   * @param adaptationSets The adaptation sets belonging to the period.
-   * @param eventStreams The {@link EventStream}s belonging to the period.
-   * @param assetIdentifier The asset identifier for this period
-   */
-  public Period(
-      @Nullable String id,
-      long startMs,
-      List<AdaptationSet> adaptationSets,
-      List<EventStream> eventStreams,
-      @Nullable Descriptor assetIdentifier) {
-    this.id = id;
-    this.startMs = startMs;
-    this.adaptationSets = Collections.unmodifiableList(adaptationSets);
-    this.eventStreams = Collections.unmodifiableList(eventStreams);
-    this.assetIdentifier = assetIdentifier;
-  }
-
-  /**
-   * Returns the index of the first adaptation set of a given type, or {@link C#INDEX_UNSET} if no
+   * Returns the index of the first adaptation set of a given type, or [C.INDEX_UNSET] if no
    * adaptation set of the specified type exists.
    *
    * @param type An adaptation set type.
-   * @return The index of the first adaptation set of the specified type, or {@link C#INDEX_UNSET}.
+   * @return The index of the first adaptation set of the specified type, or [C.INDEX_UNSET].
    */
-  public int getAdaptationSetIndex(int type) {
-    int adaptationCount = adaptationSets.size();
-    for (int i = 0; i < adaptationCount; i++) {
-      if (adaptationSets.get(i).type == type) {
-        return i;
+  fun getAdaptationSetIndex(type: Int): Int {
+    val adaptationCount = adaptationSets.size
+    for (i in 0 until adaptationCount) {
+      if (adaptationSets[i].type == type) {
+        return i
       }
     }
-    return C.INDEX_UNSET;
+    return C.INDEX_UNSET
   }
 }

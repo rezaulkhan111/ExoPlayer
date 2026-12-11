@@ -13,111 +13,95 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.dash;
+package com.google.android.exoplayer2.source.dash
 
-import static java.lang.Math.max;
-import static java.lang.Math.min;
+import android.os.SystemClock
+import androidx.annotation.CheckResult
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.C.TrackType
+import com.google.android.exoplayer2.Format
+import com.google.android.exoplayer2.SeekParameters
+import com.google.android.exoplayer2.analytics.PlayerId
+import com.google.android.exoplayer2.source.BehindLiveWindowException
+import com.google.android.exoplayer2.source.chunk.BaseMediaChunkIterator
+import com.google.android.exoplayer2.source.chunk.BundledChunkExtractor
+import com.google.android.exoplayer2.source.chunk.Chunk
+import com.google.android.exoplayer2.source.chunk.ChunkExtractor
+import com.google.android.exoplayer2.source.chunk.ChunkHolder
+import com.google.android.exoplayer2.source.chunk.ContainerMediaChunk
+import com.google.android.exoplayer2.source.chunk.InitializationChunk
+import com.google.android.exoplayer2.source.chunk.MediaChunk
+import com.google.android.exoplayer2.source.chunk.MediaChunkIterator
+import com.google.android.exoplayer2.source.chunk.SingleSampleMediaChunk
+import com.google.android.exoplayer2.source.dash.PlayerEmsgHandler.PlayerTrackEmsgHandler
+import com.google.android.exoplayer2.source.dash.manifest.BaseUrl
+import com.google.android.exoplayer2.source.dash.manifest.DashManifest
+import com.google.android.exoplayer2.source.dash.manifest.RangedUri
+import com.google.android.exoplayer2.source.dash.manifest.Representation
+import com.google.android.exoplayer2.trackselection.ExoTrackSelection
+import com.google.android.exoplayer2.upstream.DataSource
+import com.google.android.exoplayer2.upstream.DataSpec
+import com.google.android.exoplayer2.upstream.HttpDataSource.InvalidResponseCodeException
+import com.google.android.exoplayer2.upstream.LoadErrorHandlingPolicy
+import com.google.android.exoplayer2.upstream.LoaderErrorThrower
+import com.google.android.exoplayer2.upstream.TransferListener
+import com.google.android.exoplayer2.util.Assertions
+import com.google.android.exoplayer2.util.Util
+import java.io.IOException
+import java.util.ArrayList
+import kotlin.math.max
+import kotlin.math.min
 
-import android.net.Uri;
-import android.os.SystemClock;
-import androidx.annotation.CheckResult;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.SeekParameters;
-import com.google.android.exoplayer2.analytics.PlayerId;
-import com.google.android.exoplayer2.extractor.ChunkIndex;
-import com.google.android.exoplayer2.source.BehindLiveWindowException;
-import com.google.android.exoplayer2.source.chunk.BaseMediaChunkIterator;
-import com.google.android.exoplayer2.source.chunk.BundledChunkExtractor;
-import com.google.android.exoplayer2.source.chunk.Chunk;
-import com.google.android.exoplayer2.source.chunk.ChunkExtractor;
-import com.google.android.exoplayer2.source.chunk.ChunkHolder;
-import com.google.android.exoplayer2.source.chunk.ContainerMediaChunk;
-import com.google.android.exoplayer2.source.chunk.InitializationChunk;
-import com.google.android.exoplayer2.source.chunk.MediaChunk;
-import com.google.android.exoplayer2.source.chunk.MediaChunkIterator;
-import com.google.android.exoplayer2.source.chunk.SingleSampleMediaChunk;
-import com.google.android.exoplayer2.source.dash.PlayerEmsgHandler.PlayerTrackEmsgHandler;
-import com.google.android.exoplayer2.source.dash.manifest.AdaptationSet;
-import com.google.android.exoplayer2.source.dash.manifest.BaseUrl;
-import com.google.android.exoplayer2.source.dash.manifest.DashManifest;
-import com.google.android.exoplayer2.source.dash.manifest.RangedUri;
-import com.google.android.exoplayer2.source.dash.manifest.Representation;
-import com.google.android.exoplayer2.trackselection.ExoTrackSelection;
-import com.google.android.exoplayer2.upstream.DataSource;
-import com.google.android.exoplayer2.upstream.DataSpec;
-import com.google.android.exoplayer2.upstream.HttpDataSource.InvalidResponseCodeException;
-import com.google.android.exoplayer2.upstream.LoadErrorHandlingPolicy;
-import com.google.android.exoplayer2.upstream.LoaderErrorThrower;
-import com.google.android.exoplayer2.upstream.TransferListener;
-import com.google.android.exoplayer2.util.Util;
-import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
+/** A default [DashChunkSource] implementation. */
+open class DefaultDashChunkSource(
+    chunkExtractorFactory: ChunkExtractor.Factory,
+    private val manifestLoaderErrorThrower: LoaderErrorThrower?,
+    manifest: DashManifest?,
+    private val baseUrlExclusionList: BaseUrlExclusionList?,
+    private val adaptationSetIndices: IntArray?,
+    private var trackSelection: ExoTrackSelection?,
+    private val trackType: @TrackType Int,
+    private val dataSource: DataSource,
+    private val elapsedRealtimeOffsetMs: Long,
+    private val maxSegmentsPerLoad: Int,
+    enableEventMessageTrack: Boolean,
+    closedCaptionFormats: List<Format?>?,
+    private val playerTrackEmsgHandler: PlayerTrackEmsgHandler?,
+    playerId: PlayerId?
+) : DashChunkSource {
 
-/** A default {@link DashChunkSource} implementation. */
-public class DefaultDashChunkSource implements DashChunkSource {
+  class Factory @JvmOverloads constructor(
+      private val chunkExtractorFactory: ChunkExtractor.Factory,
+      private val dataSourceFactory: DataSource.Factory,
+      private val maxSegmentsPerLoad: Int = 1
+  ) : DashChunkSource.Factory {
 
-  public static final class Factory implements DashChunkSource.Factory {
+    @JvmOverloads
+    constructor(
+        dataSourceFactory: DataSource.Factory,
+        maxSegmentsPerLoad: Int = 1
+    ) : this(BundledChunkExtractor.FACTORY, dataSourceFactory, maxSegmentsPerLoad)
 
-    private final DataSource.Factory dataSourceFactory;
-    private final int maxSegmentsPerLoad;
-    private final ChunkExtractor.Factory chunkExtractorFactory;
-
-    /**
-     * Equivalent to {@link #Factory(ChunkExtractor.Factory, DataSource.Factory, int) new
-     * Factory(BundledChunkExtractor.FACTORY, dataSourceFactory, maxSegmentsPerLoad = 1)}.
-     */
-    public Factory(DataSource.Factory dataSourceFactory) {
-      this(dataSourceFactory, /* maxSegmentsPerLoad= */ 1);
-    }
-
-    /**
-     * Equivalent to {@link #Factory(ChunkExtractor.Factory, DataSource.Factory, int) new
-     * Factory(BundledChunkExtractor.FACTORY, dataSourceFactory, maxSegmentsPerLoad)}.
-     */
-    public Factory(DataSource.Factory dataSourceFactory, int maxSegmentsPerLoad) {
-      this(BundledChunkExtractor.FACTORY, dataSourceFactory, maxSegmentsPerLoad);
-    }
-
-    /**
-     * Creates a new instance.
-     *
-     * @param chunkExtractorFactory Creates {@link ChunkExtractor} instances to use for extracting
-     *     chunks.
-     * @param dataSourceFactory Creates the {@link DataSource} to use for downloading chunks.
-     * @param maxSegmentsPerLoad See {@link DefaultDashChunkSource#DefaultDashChunkSource}.
-     */
-    public Factory(
-        ChunkExtractor.Factory chunkExtractorFactory,
-        DataSource.Factory dataSourceFactory,
-        int maxSegmentsPerLoad) {
-      this.chunkExtractorFactory = chunkExtractorFactory;
-      this.dataSourceFactory = dataSourceFactory;
-      this.maxSegmentsPerLoad = maxSegmentsPerLoad;
-    }
-
-    @Override
-    public DashChunkSource createDashChunkSource(
-        LoaderErrorThrower manifestLoaderErrorThrower,
-        DashManifest manifest,
-        BaseUrlExclusionList baseUrlExclusionList,
-        int periodIndex,
-        int[] adaptationSetIndices,
-        ExoTrackSelection trackSelection,
-        @C.TrackType int trackType,
-        long elapsedRealtimeOffsetMs,
-        boolean enableEventMessageTrack,
-        List<Format> closedCaptionFormats,
-        @Nullable PlayerTrackEmsgHandler playerEmsgHandler,
-        @Nullable TransferListener transferListener,
-        PlayerId playerId) {
-      DataSource dataSource = dataSourceFactory.createDataSource();
+    override fun createDashChunkSource(
+        manifestLoaderErrorThrower: LoaderErrorThrower?,
+        manifest: DashManifest?,
+        baseUrlExclusionList: BaseUrlExclusionList?,
+        periodIndex: Int,
+        adaptationSetIndices: IntArray?,
+        trackSelection: ExoTrackSelection?,
+        trackType: Int,
+        elapsedRealtimeOffsetMs: Long,
+        enableEventMessageTrack: Boolean,
+        closedCaptionFormats: List<Format?>?,
+        playerEmsgHandler: PlayerTrackEmsgHandler?,
+        transferListener: TransferListener?,
+        playerId: PlayerId?
+    ): DashChunkSource {
+      val dataSource = dataSourceFactory.createDataSource()!!
       if (transferListener != null) {
-        dataSource.addTransferListener(transferListener);
+        dataSource.addTransferListener(transferListener)
       }
-      return new DefaultDashChunkSource(
+      return DefaultDashChunkSource(
           chunkExtractorFactory,
           manifestLoaderErrorThrower,
           manifest,
@@ -132,542 +116,509 @@ public class DefaultDashChunkSource implements DashChunkSource {
           enableEventMessageTrack,
           closedCaptionFormats,
           playerEmsgHandler,
-          playerId);
+          playerId)
     }
   }
 
-  private final LoaderErrorThrower manifestLoaderErrorThrower;
-  private final BaseUrlExclusionList baseUrlExclusionList;
-  private final int[] adaptationSetIndices;
-  private final @C.TrackType int trackType;
-  private final DataSource dataSource;
-  private final long elapsedRealtimeOffsetMs;
-  private final int maxSegmentsPerLoad;
-  @Nullable private final PlayerTrackEmsgHandler playerTrackEmsgHandler;
+  @JvmField protected val representationHolders: Array<RepresentationHolder>
 
-  protected final RepresentationHolder[] representationHolders;
+  private var manifest: DashManifest? = manifest
+  private var periodIndex: Int = 0
+  private var fatalError: IOException? = null
+  private var missingLastSegment: Boolean = false
 
-  private ExoTrackSelection trackSelection;
-  private DashManifest manifest;
-  private int periodIndex;
-  @Nullable private IOException fatalError;
-  private boolean missingLastSegment;
+  init {
+    val nonNullManifest = Assertions.checkNotNull(manifest)!!
+    val nonNullTrackSelection = Assertions.checkNotNull(trackSelection)!!
+    val nonNullBaseUrlExclusionList = Assertions.checkNotNull(baseUrlExclusionList)!!
+    val periodDurationUs = nonNullManifest.getPeriodDurationUs(periodIndex)
 
-  /**
-   * @param chunkExtractorFactory Creates {@link ChunkExtractor} instances to use for extracting
-   *     chunks.
-   * @param manifestLoaderErrorThrower Throws errors affecting loading of manifests.
-   * @param manifest The initial manifest.
-   * @param baseUrlExclusionList The base URL exclusion list.
-   * @param periodIndex The index of the period in the manifest.
-   * @param adaptationSetIndices The indices of the adaptation sets in the period.
-   * @param trackSelection The track selection.
-   * @param trackType The {@link C.TrackType type} of the tracks in the selection.
-   * @param dataSource A {@link DataSource} suitable for loading the media data.
-   * @param elapsedRealtimeOffsetMs If known, an estimate of the instantaneous difference between
-   *     server-side unix time and {@link SystemClock#elapsedRealtime()} in milliseconds, specified
-   *     as the server's unix time minus the local elapsed time. Or {@link C#TIME_UNSET} if unknown.
-   * @param maxSegmentsPerLoad The maximum number of segments to combine into a single request. Note
-   *     that segments will only be combined if their {@link Uri}s are the same and if their data
-   *     ranges are adjacent.
-   * @param enableEventMessageTrack Whether to output an event message track.
-   * @param closedCaptionFormats The {@link Format Formats} of closed caption tracks to be output.
-   * @param playerTrackEmsgHandler The {@link PlayerTrackEmsgHandler} instance to handle emsg
-   *     messages targeting the player. Maybe null if this is not necessary.
-   * @param playerId The {@link PlayerId} of the player using this chunk source.
-   */
-  public DefaultDashChunkSource(
-      ChunkExtractor.Factory chunkExtractorFactory,
-      LoaderErrorThrower manifestLoaderErrorThrower,
-      DashManifest manifest,
-      BaseUrlExclusionList baseUrlExclusionList,
-      int periodIndex,
-      int[] adaptationSetIndices,
-      ExoTrackSelection trackSelection,
-      @C.TrackType int trackType,
-      DataSource dataSource,
-      long elapsedRealtimeOffsetMs,
-      int maxSegmentsPerLoad,
-      boolean enableEventMessageTrack,
-      List<Format> closedCaptionFormats,
-      @Nullable PlayerTrackEmsgHandler playerTrackEmsgHandler,
-      PlayerId playerId) {
-    this.manifestLoaderErrorThrower = manifestLoaderErrorThrower;
-    this.manifest = manifest;
-    this.baseUrlExclusionList = baseUrlExclusionList;
-    this.adaptationSetIndices = adaptationSetIndices;
-    this.trackSelection = trackSelection;
-    this.trackType = trackType;
-    this.dataSource = dataSource;
-    this.periodIndex = periodIndex;
-    this.elapsedRealtimeOffsetMs = elapsedRealtimeOffsetMs;
-    this.maxSegmentsPerLoad = maxSegmentsPerLoad;
-    this.playerTrackEmsgHandler = playerTrackEmsgHandler;
-
-    long periodDurationUs = manifest.getPeriodDurationUs(periodIndex);
-
-    List<Representation> representations = getRepresentations();
-    representationHolders = new RepresentationHolder[trackSelection.length()];
-    for (int i = 0; i < representationHolders.length; i++) {
-      Representation representation = representations.get(trackSelection.getIndexInTrackGroup(i));
-      @Nullable
-      BaseUrl selectedBaseUrl = baseUrlExclusionList.selectBaseUrl(representation.baseUrls);
-      representationHolders[i] =
-          new RepresentationHolder(
+    val representations = getRepresentations()
+    representationHolders =
+        Array(nonNullTrackSelection.length()) { i ->
+          val representation = representations[nonNullTrackSelection.getIndexInTrackGroup(i)]
+          val selectedBaseUrl = nonNullBaseUrlExclusionList.selectBaseUrl(representation.baseUrls)
+          RepresentationHolder(
               periodDurationUs,
               representation,
-              selectedBaseUrl != null ? selectedBaseUrl : representation.baseUrls.get(0),
+              selectedBaseUrl ?: representation.baseUrls[0],
               chunkExtractorFactory.createProgressiveMediaExtractor(
                   trackType,
                   representation.format,
                   enableEventMessageTrack,
-                  closedCaptionFormats,
+                  closedCaptionFormats ?: emptyList(),
                   playerTrackEmsgHandler,
                   playerId),
               /* segmentNumShift= */ 0,
-              representation.getIndex());
-    }
+              representation.index)
+        }
   }
 
-  @Override
-  public long getAdjustedSeekPositionUs(long positionUs, SeekParameters seekParameters) {
-    // Segments are aligned across representations, so any segment index will do.
-    for (RepresentationHolder representationHolder : representationHolders) {
+  constructor(
+      chunkExtractorFactory: ChunkExtractor.Factory,
+      manifestLoaderErrorThrower: LoaderErrorThrower?,
+      manifest: DashManifest?,
+      baseUrlExclusionList: BaseUrlExclusionList?,
+      periodIndex: Int,
+      adaptationSetIndices: IntArray?,
+      trackSelection: ExoTrackSelection?,
+      trackType: @TrackType Int,
+      dataSource: DataSource,
+      elapsedRealtimeOffsetMs: Long,
+      maxSegmentsPerLoad: Int,
+      enableEventMessageTrack: Boolean,
+      closedCaptionFormats: List<Format?>?,
+      playerTrackEmsgHandler: PlayerTrackEmsgHandler?,
+      playerId: PlayerId?
+  ) : this(
+      chunkExtractorFactory,
+      manifestLoaderErrorThrower,
+      manifest,
+      baseUrlExclusionList,
+      adaptationSetIndices,
+      trackSelection,
+      trackType,
+      dataSource,
+      elapsedRealtimeOffsetMs,
+      maxSegmentsPerLoad,
+      enableEventMessageTrack,
+      closedCaptionFormats,
+      playerTrackEmsgHandler,
+      playerId) {
+    this.periodIndex = periodIndex
+  }
+
+  override fun getAdjustedSeekPositionUs(positionUs: Long, seekParameters: SeekParameters?): Long {
+    val parameters = seekParameters ?: SeekParameters.DEFAULT
+    for (representationHolder in representationHolders) {
       if (representationHolder.segmentIndex != null) {
-        long segmentNum = representationHolder.getSegmentNum(positionUs);
-        long firstSyncUs = representationHolder.getSegmentStartTimeUs(segmentNum);
-        long segmentCount = representationHolder.getSegmentCount();
-        long secondSyncUs =
-            firstSyncUs < positionUs
-                    && (segmentCount == DashSegmentIndex.INDEX_UNBOUNDED
-                        || segmentNum
-                            < representationHolder.getFirstSegmentNum() + segmentCount - 1)
-                ? representationHolder.getSegmentStartTimeUs(segmentNum + 1)
-                : firstSyncUs;
-        return seekParameters.resolveSeekPositionUs(positionUs, firstSyncUs, secondSyncUs);
+        val segmentNum = representationHolder.getSegmentNum(positionUs)
+        val firstSyncUs = representationHolder.getSegmentStartTimeUs(segmentNum)
+        val segmentCount = representationHolder.segmentCount
+        val secondSyncUs =
+            if (firstSyncUs < positionUs &&
+                (segmentCount == DashSegmentIndex.INDEX_UNBOUNDED.toLong() ||
+                    segmentNum < representationHolder.firstSegmentNum + segmentCount - 1)) {
+              representationHolder.getSegmentStartTimeUs(segmentNum + 1)
+            } else {
+              firstSyncUs
+            }
+        return parameters.resolveSeekPositionUs(positionUs, firstSyncUs, secondSyncUs)
       }
     }
-    // We don't have a segment index to adjust the seek position with yet.
-    return positionUs;
+    return positionUs
   }
 
-  @Override
-  public void updateManifest(DashManifest newManifest, int newPeriodIndex) {
+  override fun updateManifest(newManifest: DashManifest?, periodIndex: Int) {
     try {
-      manifest = newManifest;
-      periodIndex = newPeriodIndex;
-      long periodDurationUs = manifest.getPeriodDurationUs(periodIndex);
-      List<Representation> representations = getRepresentations();
-      for (int i = 0; i < representationHolders.length; i++) {
-        Representation representation = representations.get(trackSelection.getIndexInTrackGroup(i));
+      manifest = newManifest
+      this.periodIndex = periodIndex
+      val currentManifest = Assertions.checkNotNull(manifest)!!
+      val currentTrackSelection = Assertions.checkNotNull(trackSelection)!!
+      val periodDurationUs = currentManifest.getPeriodDurationUs(this.periodIndex)
+      val representations = getRepresentations()
+      for (i in representationHolders.indices) {
+        val representation = representations[currentTrackSelection.getIndexInTrackGroup(i)]
         representationHolders[i] =
-            representationHolders[i].copyWithNewRepresentation(periodDurationUs, representation);
+            representationHolders[i].copyWithNewRepresentation(periodDurationUs, representation)
       }
-    } catch (BehindLiveWindowException e) {
-      fatalError = e;
+    } catch (e: BehindLiveWindowException) {
+      fatalError = e
     }
   }
 
-  @Override
-  public void updateTrackSelection(ExoTrackSelection trackSelection) {
-    this.trackSelection = trackSelection;
+  override fun updateTrackSelection(trackSelection: ExoTrackSelection?) {
+    this.trackSelection = trackSelection
   }
 
-  @Override
-  public void maybeThrowError() throws IOException {
+  @Throws(IOException::class)
+  override fun maybeThrowError() {
     if (fatalError != null) {
-      throw fatalError;
+      throw fatalError!!
     } else {
-      manifestLoaderErrorThrower.maybeThrowError();
+      manifestLoaderErrorThrower?.maybeThrowError()
     }
   }
 
-  @Override
-  public int getPreferredQueueSize(long playbackPositionUs, List<? extends MediaChunk> queue) {
-    if (fatalError != null || trackSelection.length() < 2) {
-      return queue.size();
+  override fun getPreferredQueueSize(playbackPositionUs: Long, queue: List<MediaChunk?>?): Int {
+    if (fatalError != null || trackSelection == null || trackSelection!!.length() < 2) {
+      return queue?.size ?: 0
     }
-    return trackSelection.evaluateQueueSize(playbackPositionUs, queue);
+    return trackSelection!!.evaluateQueueSize(playbackPositionUs, queue ?: emptyList())
   }
 
-  @Override
-  public boolean shouldCancelLoad(
-      long playbackPositionUs, Chunk loadingChunk, List<? extends MediaChunk> queue) {
-    if (fatalError != null) {
-      return false;
+  override fun shouldCancelLoad(
+      playbackPositionUs: Long,
+      loadingChunk: Chunk?,
+      queue: List<MediaChunk?>?
+  ): Boolean {
+    if (fatalError != null || trackSelection == null || loadingChunk == null) {
+      return false
     }
-    return trackSelection.shouldCancelChunkLoad(playbackPositionUs, loadingChunk, queue);
+    return trackSelection!!.shouldCancelChunkLoad(playbackPositionUs, loadingChunk, queue ?: emptyList())
   }
 
-  @Override
-  public void getNextChunk(
-      long playbackPositionUs,
-      long loadPositionUs,
-      List<? extends MediaChunk> queue,
-      ChunkHolder out) {
-    if (fatalError != null) {
-      return;
+  override fun getNextChunk(
+      playbackPositionUs: Long,
+      loadPositionUs: Long,
+      queue: List<MediaChunk?>?,
+      out: ChunkHolder?
+  ) {
+    if (fatalError != null || out == null || trackSelection == null || manifest == null) {
+      return
     }
 
-    long bufferedDurationUs = loadPositionUs - playbackPositionUs;
-    long presentationPositionUs =
-        Util.msToUs(manifest.availabilityStartTimeMs)
-            + Util.msToUs(manifest.getPeriod(periodIndex).startMs)
-            + loadPositionUs;
+    val currentManifest = manifest!!
+    val currentTrackSelection = trackSelection!!
+    val nonNullQueue = queue ?: emptyList()
 
-    if (playerTrackEmsgHandler != null
-        && playerTrackEmsgHandler.maybeRefreshManifestBeforeLoadingNextChunk(
-            presentationPositionUs)) {
-      return;
+    val bufferedDurationUs = loadPositionUs - playbackPositionUs
+    val presentationPositionUs =
+        Util.msToUs(currentManifest.availabilityStartTimeMs) +
+            Util.msToUs(currentManifest.getPeriod(periodIndex).startMs) +
+            loadPositionUs
+
+    if (playerTrackEmsgHandler != null &&
+        playerTrackEmsgHandler.maybeRefreshManifestBeforeLoadingNextChunk(presentationPositionUs)) {
+      return
     }
 
-    long nowUnixTimeUs = Util.msToUs(Util.getNowUnixTimeMs(elapsedRealtimeOffsetMs));
-    long nowPeriodTimeUs = getNowPeriodTimeUs(nowUnixTimeUs);
-    MediaChunk previous = queue.isEmpty() ? null : queue.get(queue.size() - 1);
-    MediaChunkIterator[] chunkIterators = new MediaChunkIterator[trackSelection.length()];
-    for (int i = 0; i < chunkIterators.length; i++) {
-      RepresentationHolder representationHolder = representationHolders[i];
+    val nowUnixTimeUs = Util.msToUs(Util.getNowUnixTimeMs(elapsedRealtimeOffsetMs))
+    val nowPeriodTimeUs = getNowPeriodTimeUs(nowUnixTimeUs)
+    val previous = if (nonNullQueue.isEmpty()) null else nonNullQueue[nonNullQueue.size - 1]
+    val chunkIterators = arrayOfNulls<MediaChunkIterator>(currentTrackSelection.length())
+    for (i in chunkIterators.indices) {
+      var representationHolder = representationHolders[i]
       if (representationHolder.segmentIndex == null) {
-        chunkIterators[i] = MediaChunkIterator.EMPTY;
+        chunkIterators[i] = MediaChunkIterator.EMPTY
       } else {
-        long firstAvailableSegmentNum =
-            representationHolder.getFirstAvailableSegmentNum(nowUnixTimeUs);
-        long lastAvailableSegmentNum =
-            representationHolder.getLastAvailableSegmentNum(nowUnixTimeUs);
-        long segmentNum =
+        val firstAvailableSegmentNum =
+            representationHolder.getFirstAvailableSegmentNum(nowUnixTimeUs)
+        val lastAvailableSegmentNum =
+            representationHolder.getLastAvailableSegmentNum(nowUnixTimeUs)
+        val segmentNum =
             getSegmentNum(
                 representationHolder,
                 previous,
                 loadPositionUs,
                 firstAvailableSegmentNum,
-                lastAvailableSegmentNum);
+                lastAvailableSegmentNum)
         if (segmentNum < firstAvailableSegmentNum) {
-          chunkIterators[i] = MediaChunkIterator.EMPTY;
+          chunkIterators[i] = MediaChunkIterator.EMPTY
         } else {
-          representationHolder = updateSelectedBaseUrl(/* trackIndex= */ i);
+          representationHolder = updateSelectedBaseUrl(/* trackIndex= */ i)
           chunkIterators[i] =
-              new RepresentationSegmentIterator(
-                  representationHolder, segmentNum, lastAvailableSegmentNum, nowPeriodTimeUs);
+              RepresentationSegmentIterator(
+                  representationHolder, segmentNum, lastAvailableSegmentNum, nowPeriodTimeUs)
         }
       }
     }
 
-    long availableLiveDurationUs = getAvailableLiveDurationUs(nowUnixTimeUs, playbackPositionUs);
-    trackSelection.updateSelectedTrack(
-        playbackPositionUs, bufferedDurationUs, availableLiveDurationUs, queue, chunkIterators);
+    val availableLiveDurationUs = getAvailableLiveDurationUs(nowUnixTimeUs, playbackPositionUs)
+    currentTrackSelection.updateSelectedTrack(
+        playbackPositionUs, bufferedDurationUs, availableLiveDurationUs, nonNullQueue, chunkIterators)
 
-    RepresentationHolder representationHolder =
-        updateSelectedBaseUrl(trackSelection.getSelectedIndex());
+    val representationHolder =
+        updateSelectedBaseUrl(currentTrackSelection.getSelectedIndex())
     if (representationHolder.chunkExtractor != null) {
-      Representation selectedRepresentation = representationHolder.representation;
-      @Nullable RangedUri pendingInitializationUri = null;
-      @Nullable RangedUri pendingIndexUri = null;
+      val selectedRepresentation = representationHolder.representation
+      var pendingInitializationUri: RangedUri? = null
+      var pendingIndexUri: RangedUri? = null
       if (representationHolder.chunkExtractor.getSampleFormats() == null) {
-        pendingInitializationUri = selectedRepresentation.getInitializationUri();
+        pendingInitializationUri = selectedRepresentation.initializationUri
       }
       if (representationHolder.segmentIndex == null) {
-        pendingIndexUri = selectedRepresentation.getIndexUri();
+        pendingIndexUri = selectedRepresentation.indexUri
       }
       if (pendingInitializationUri != null || pendingIndexUri != null) {
-        // We have initialization and/or index requests to make.
         out.chunk =
             newInitializationChunk(
                 representationHolder,
                 dataSource,
-                trackSelection.getSelectedFormat(),
-                trackSelection.getSelectionReason(),
-                trackSelection.getSelectionData(),
+                currentTrackSelection.getSelectedFormat()!!,
+                currentTrackSelection.getSelectionReason(),
+                currentTrackSelection.getSelectionData(),
                 pendingInitializationUri,
-                pendingIndexUri);
-        return;
+                pendingIndexUri)
+        return
       }
     }
 
-    long periodDurationUs = representationHolder.periodDurationUs;
-    boolean periodEnded = periodDurationUs != C.TIME_UNSET;
+    val periodDurationUs = representationHolder.periodDurationUs
+    val periodEnded = periodDurationUs != C.TIME_UNSET
 
-    if (representationHolder.getSegmentCount() == 0) {
-      // The index doesn't define any segments.
-      out.endOfStream = periodEnded;
-      return;
+    if (representationHolder.segmentCount == 0L) {
+      out.endOfStream = periodEnded
+      return
     }
 
-    long firstAvailableSegmentNum = representationHolder.getFirstAvailableSegmentNum(nowUnixTimeUs);
-    long lastAvailableSegmentNum = representationHolder.getLastAvailableSegmentNum(nowUnixTimeUs);
-    long segmentNum =
+    val firstAvailableSegmentNum = representationHolder.getFirstAvailableSegmentNum(nowUnixTimeUs)
+    val lastAvailableSegmentNum = representationHolder.getLastAvailableSegmentNum(nowUnixTimeUs)
+    val segmentNum =
         getSegmentNum(
             representationHolder,
             previous,
             loadPositionUs,
             firstAvailableSegmentNum,
-            lastAvailableSegmentNum);
+            lastAvailableSegmentNum)
     if (segmentNum < firstAvailableSegmentNum) {
-      // This is before the first chunk in the current manifest.
-      fatalError = new BehindLiveWindowException();
-      return;
+      fatalError = BehindLiveWindowException()
+      return
     }
 
-    if (segmentNum > lastAvailableSegmentNum
-        || (missingLastSegment && segmentNum >= lastAvailableSegmentNum)) {
-      // The segment is beyond the end of the period.
-      out.endOfStream = periodEnded;
-      return;
+    if (segmentNum > lastAvailableSegmentNum ||
+        (missingLastSegment && segmentNum >= lastAvailableSegmentNum)) {
+      out.endOfStream = periodEnded
+      return
     }
 
     if (periodEnded && representationHolder.getSegmentStartTimeUs(segmentNum) >= periodDurationUs) {
-      // The period duration clips the period to a position before the segment.
-      out.endOfStream = true;
-      return;
+      out.endOfStream = true
+      return
     }
 
-    int maxSegmentCount = (int) min(maxSegmentsPerLoad, lastAvailableSegmentNum - segmentNum + 1);
+    var maxSegmentCount = min(maxSegmentsPerLoad.toLong(), lastAvailableSegmentNum - segmentNum + 1).toInt()
     if (periodDurationUs != C.TIME_UNSET) {
-      while (maxSegmentCount > 1
-          && representationHolder.getSegmentStartTimeUs(segmentNum + maxSegmentCount - 1)
-              >= periodDurationUs) {
-        // The period duration clips the period to a position before the last segment in the range
-        // [segmentNum, segmentNum + maxSegmentCount - 1]. Reduce maxSegmentCount.
-        maxSegmentCount--;
+      while (maxSegmentCount > 1 &&
+          representationHolder.getSegmentStartTimeUs(segmentNum + maxSegmentCount - 1) >=
+              periodDurationUs) {
+        maxSegmentCount--
       }
     }
 
-    long seekTimeUs = queue.isEmpty() ? loadPositionUs : C.TIME_UNSET;
+    val seekTimeUs = if (nonNullQueue.isEmpty()) loadPositionUs else C.TIME_UNSET
     out.chunk =
         newMediaChunk(
             representationHolder,
             dataSource,
             trackType,
-            trackSelection.getSelectedFormat(),
-            trackSelection.getSelectionReason(),
-            trackSelection.getSelectionData(),
+            currentTrackSelection.getSelectedFormat()!!,
+            currentTrackSelection.getSelectionReason(),
+            currentTrackSelection.getSelectionData(),
             segmentNum,
             maxSegmentCount,
             seekTimeUs,
-            nowPeriodTimeUs);
+            nowPeriodTimeUs)
   }
 
-  @Override
-  public void onChunkLoadCompleted(Chunk chunk) {
-    if (chunk instanceof InitializationChunk) {
-      InitializationChunk initializationChunk = (InitializationChunk) chunk;
-      int trackIndex = trackSelection.indexOf(initializationChunk.trackFormat);
-      RepresentationHolder representationHolder = representationHolders[trackIndex];
-      // The null check avoids overwriting an index obtained from the manifest with one obtained
-      // from the stream. If the manifest defines an index then the stream shouldn't, but in cases
-      // where it does we should ignore it.
+  override fun onChunkLoadCompleted(chunk: Chunk?) {
+    if (chunk == null) return
+    if (chunk is InitializationChunk) {
+      val trackIndex = trackSelection!!.indexOf(chunk.trackFormat)
+      val representationHolder = representationHolders[trackIndex]
       if (representationHolder.segmentIndex == null) {
-        @Nullable ChunkIndex chunkIndex = representationHolder.chunkExtractor.getChunkIndex();
+        val chunkIndex = representationHolder.chunkExtractor?.getChunkIndex()
         if (chunkIndex != null) {
           representationHolders[trackIndex] =
               representationHolder.copyWithNewSegmentIndex(
-                  new DashWrappingSegmentIndex(
-                      chunkIndex, representationHolder.representation.presentationTimeOffsetUs));
+                  DashWrappingSegmentIndex(
+                      chunkIndex, representationHolder.representation.presentationTimeOffsetUs))
         }
       }
     }
-    if (playerTrackEmsgHandler != null) {
-      playerTrackEmsgHandler.onChunkLoadCompleted(chunk);
-    }
+    playerTrackEmsgHandler?.onChunkLoadCompleted(chunk)
   }
 
-  @Override
-  public boolean onChunkLoadError(
-      Chunk chunk,
-      boolean cancelable,
-      LoadErrorHandlingPolicy.LoadErrorInfo loadErrorInfo,
-      LoadErrorHandlingPolicy loadErrorHandlingPolicy) {
-    if (!cancelable) {
-      return false;
+  override fun onChunkLoadError(
+      chunk: Chunk?,
+      cancelable: Boolean,
+      loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo?,
+      loadErrorHandlingPolicy: LoadErrorHandlingPolicy?
+  ): Boolean {
+    if (!cancelable || chunk == null || loadErrorInfo == null || loadErrorHandlingPolicy == null) {
+      return false
     }
     if (playerTrackEmsgHandler != null && playerTrackEmsgHandler.onChunkLoadError(chunk)) {
-      return true;
+      return true
     }
-    // Workaround for missing segment at the end of the period
-    if (!manifest.dynamic
-        && chunk instanceof MediaChunk
-        && loadErrorInfo.exception instanceof InvalidResponseCodeException
-        && ((InvalidResponseCodeException) loadErrorInfo.exception).responseCode == 404) {
-      RepresentationHolder representationHolder =
-          representationHolders[trackSelection.indexOf(chunk.trackFormat)];
-      long segmentCount = representationHolder.getSegmentCount();
-      if (segmentCount != DashSegmentIndex.INDEX_UNBOUNDED && segmentCount != 0) {
-        long lastAvailableSegmentNum = representationHolder.getFirstSegmentNum() + segmentCount - 1;
-        if (((MediaChunk) chunk).getNextChunkIndex() > lastAvailableSegmentNum) {
-          missingLastSegment = true;
-          return true;
+    val currentManifest = manifest ?: return false
+    val currentTrackSelection = trackSelection ?: return false
+
+    if (!currentManifest.dynamic &&
+        chunk is MediaChunk &&
+        loadErrorInfo.exception is InvalidResponseCodeException &&
+        (loadErrorInfo.exception as InvalidResponseCodeException).responseCode == 404) {
+      val representationHolder =
+          representationHolders[currentTrackSelection.indexOf(chunk.trackFormat)]
+      val segmentCount = representationHolder.segmentCount
+      if (segmentCount != DashSegmentIndex.INDEX_UNBOUNDED.toLong() && segmentCount != 0L) {
+        val lastAvailableSegmentNum = representationHolder.firstSegmentNum + segmentCount - 1
+        if (chunk.getNextChunkIndex() > lastAvailableSegmentNum) {
+          missingLastSegment = true
+          return true
         }
       }
     }
 
-    int trackIndex = trackSelection.indexOf(chunk.trackFormat);
-    RepresentationHolder representationHolder = representationHolders[trackIndex];
-    @Nullable
-    BaseUrl newBaseUrl =
-        baseUrlExclusionList.selectBaseUrl(representationHolder.representation.baseUrls);
-    if (newBaseUrl != null && !representationHolder.selectedBaseUrl.equals(newBaseUrl)) {
-      // The base URL has changed since the failing chunk was created. Request a replacement chunk,
-      // which will use the new base URL.
-      return true;
+    val trackIndex = currentTrackSelection.indexOf(chunk.trackFormat)
+    val representationHolder = representationHolders[trackIndex]
+    val newBaseUrl =
+        baseUrlExclusionList?.selectBaseUrl(representationHolder.representation.baseUrls)
+    if (newBaseUrl != null && representationHolder.selectedBaseUrl != newBaseUrl) {
+      return true
     }
 
-    LoadErrorHandlingPolicy.FallbackOptions fallbackOptions =
-        createFallbackOptions(trackSelection, representationHolder.representation.baseUrls);
-    if (!fallbackOptions.isFallbackAvailable(LoadErrorHandlingPolicy.FALLBACK_TYPE_TRACK)
-        && !fallbackOptions.isFallbackAvailable(LoadErrorHandlingPolicy.FALLBACK_TYPE_LOCATION)) {
-      return false;
+    val fallbackOptions =
+        createFallbackOptions(currentTrackSelection, representationHolder.representation.baseUrls)
+    if (!fallbackOptions.isFallbackAvailable(LoadErrorHandlingPolicy.FALLBACK_TYPE_TRACK) &&
+        !fallbackOptions.isFallbackAvailable(LoadErrorHandlingPolicy.FALLBACK_TYPE_LOCATION)) {
+      return false
     }
-    @Nullable
-    LoadErrorHandlingPolicy.FallbackSelection fallbackSelection =
-        loadErrorHandlingPolicy.getFallbackSelectionFor(fallbackOptions, loadErrorInfo);
-    if (fallbackSelection == null || !fallbackOptions.isFallbackAvailable(fallbackSelection.type)) {
-      // Policy indicated to not use any fallback or a fallback type that is not available.
-      return false;
+    val fallbackSelection =
+        loadErrorHandlingPolicy.getFallbackSelectionFor(fallbackOptions, loadErrorInfo)
+            ?: return false
+    if (!fallbackOptions.isFallbackAvailable(fallbackSelection.type)) {
+      return false
     }
 
-    boolean cancelLoad = false;
+    var cancelLoad = false
     if (fallbackSelection.type == LoadErrorHandlingPolicy.FALLBACK_TYPE_TRACK) {
       cancelLoad =
-          trackSelection.blacklist(
-              trackSelection.indexOf(chunk.trackFormat), fallbackSelection.exclusionDurationMs);
+          currentTrackSelection.blacklist(
+              currentTrackSelection.indexOf(chunk.trackFormat), fallbackSelection.exclusionDurationMs)
     } else if (fallbackSelection.type == LoadErrorHandlingPolicy.FALLBACK_TYPE_LOCATION) {
-      baseUrlExclusionList.exclude(
-          representationHolder.selectedBaseUrl, fallbackSelection.exclusionDurationMs);
-      cancelLoad = true;
+      baseUrlExclusionList?.exclude(
+          representationHolder.selectedBaseUrl, fallbackSelection.exclusionDurationMs)
+      cancelLoad = true
     }
-    return cancelLoad;
+    return cancelLoad
   }
 
-  @Override
-  public void release() {
-    for (RepresentationHolder representationHolder : representationHolders) {
-      @Nullable ChunkExtractor chunkExtractor = representationHolder.chunkExtractor;
-      if (chunkExtractor != null) {
-        chunkExtractor.release();
-      }
+  override fun release() {
+    for (representationHolder in representationHolders) {
+      representationHolder.chunkExtractor?.release()
     }
   }
 
   // Internal methods.
 
-  private LoadErrorHandlingPolicy.FallbackOptions createFallbackOptions(
-      ExoTrackSelection trackSelection, List<BaseUrl> baseUrls) {
-    long nowMs = SystemClock.elapsedRealtime();
-    int numberOfTracks = trackSelection.length();
-    int numberOfExcludedTracks = 0;
-    for (int i = 0; i < numberOfTracks; i++) {
+  private fun createFallbackOptions(
+      trackSelection: ExoTrackSelection,
+      baseUrls: List<BaseUrl>
+  ): LoadErrorHandlingPolicy.FallbackOptions {
+    val nowMs = SystemClock.elapsedRealtime()
+    val numberOfTracks = trackSelection.length()
+    var numberOfExcludedTracks = 0
+    for (i in 0 until numberOfTracks) {
       if (trackSelection.isBlacklisted(i, nowMs)) {
-        numberOfExcludedTracks++;
+        numberOfExcludedTracks++
       }
     }
-    int priorityCount = BaseUrlExclusionList.getPriorityCount(baseUrls);
-    return new LoadErrorHandlingPolicy.FallbackOptions(
+    val priorityCount = BaseUrlExclusionList.getPriorityCount(baseUrls)
+    val excludedLocations =
+        if (baseUrlExclusionList != null)
+          priorityCount - baseUrlExclusionList.getPriorityCountAfterExclusion(baseUrls)
+        else
+          0
+    return LoadErrorHandlingPolicy.FallbackOptions(
         /* numberOfLocations= */ priorityCount,
-        /* numberOfExcludedLocations= */ priorityCount
-            - baseUrlExclusionList.getPriorityCountAfterExclusion(baseUrls),
+        /* numberOfExcludedLocations= */ excludedLocations,
         numberOfTracks,
-        numberOfExcludedTracks);
+        numberOfExcludedTracks)
   }
 
-  private long getSegmentNum(
-      RepresentationHolder representationHolder,
-      @Nullable MediaChunk previousChunk,
-      long loadPositionUs,
-      long firstAvailableSegmentNum,
-      long lastAvailableSegmentNum) {
-    return previousChunk != null
-        ? previousChunk.getNextChunkIndex()
-        : Util.constrainValue(
+  private fun getSegmentNum(
+      representationHolder: RepresentationHolder,
+      previousChunk: MediaChunk?,
+      loadPositionUs: Long,
+      firstAvailableSegmentNum: Long,
+      lastAvailableSegmentNum: Long
+  ): Long {
+    return previousChunk?.getNextChunkIndex()
+        ?: Util.constrainValue(
             representationHolder.getSegmentNum(loadPositionUs),
             firstAvailableSegmentNum,
-            lastAvailableSegmentNum);
+            lastAvailableSegmentNum)
   }
 
-  private ArrayList<Representation> getRepresentations() {
-    List<AdaptationSet> manifestAdaptationSets = manifest.getPeriod(periodIndex).adaptationSets;
-    ArrayList<Representation> representations = new ArrayList<>();
-    for (int adaptationSetIndex : adaptationSetIndices) {
-      representations.addAll(manifestAdaptationSets.get(adaptationSetIndex).representations);
+  private fun getRepresentations(): ArrayList<Representation> {
+    val currentManifest = Assertions.checkNotNull(manifest)!!
+    val nonNullAdaptationSetIndices = Assertions.checkNotNull(adaptationSetIndices)!!
+    val manifestAdaptationSets = currentManifest.getPeriod(periodIndex).adaptationSets
+    val representations = ArrayList<Representation>()
+    for (adaptationSetIndex in nonNullAdaptationSetIndices) {
+      representations.addAll(manifestAdaptationSets[adaptationSetIndex].representations)
     }
-    return representations;
+    return representations
   }
 
-  private long getAvailableLiveDurationUs(long nowUnixTimeUs, long playbackPositionUs) {
-    if (!manifest.dynamic) {
-      return C.TIME_UNSET;
+  private fun getAvailableLiveDurationUs(nowUnixTimeUs: Long, playbackPositionUs: Long): Long {
+    val currentManifest = manifest ?: return C.TIME_UNSET
+    if (!currentManifest.dynamic) {
+      return C.TIME_UNSET
     }
-    long lastSegmentNum = representationHolders[0].getLastAvailableSegmentNum(nowUnixTimeUs);
-    long lastSegmentEndTimeUs = representationHolders[0].getSegmentEndTimeUs(lastSegmentNum);
-    long nowPeriodTimeUs = getNowPeriodTimeUs(nowUnixTimeUs);
-    long availabilityEndTimeUs = min(nowPeriodTimeUs, lastSegmentEndTimeUs);
-    return max(0, availabilityEndTimeUs - playbackPositionUs);
+    val lastSegmentNum = representationHolders[0].getLastAvailableSegmentNum(nowUnixTimeUs)
+    val lastSegmentEndTimeUs = representationHolders[0].getSegmentEndTimeUs(lastSegmentNum)
+    val nowPeriodTimeUs = getNowPeriodTimeUs(nowUnixTimeUs)
+    val availabilityEndTimeUs = min(nowPeriodTimeUs, lastSegmentEndTimeUs)
+    return max(0L, availabilityEndTimeUs - playbackPositionUs)
   }
 
-  private long getNowPeriodTimeUs(long nowUnixTimeUs) {
-    return manifest.availabilityStartTimeMs == C.TIME_UNSET
-        ? C.TIME_UNSET
-        : nowUnixTimeUs
-            - Util.msToUs(
-                manifest.availabilityStartTimeMs + manifest.getPeriod(periodIndex).startMs);
-  }
-
-  protected Chunk newInitializationChunk(
-      RepresentationHolder representationHolder,
-      DataSource dataSource,
-      Format trackFormat,
-      @C.SelectionReason int trackSelectionReason,
-      @Nullable Object trackSelectionData,
-      @Nullable RangedUri initializationUri,
-      @Nullable RangedUri indexUri) {
-    Representation representation = representationHolder.representation;
-    @Nullable RangedUri requestUri;
-    if (initializationUri != null) {
-      // It's common for initialization and index data to be stored adjacently. Attempt to merge
-      // the two requests together to request both at once.
-      requestUri =
-          initializationUri.attemptMerge(indexUri, representationHolder.selectedBaseUrl.url);
-      if (requestUri == null) {
-        requestUri = initializationUri;
-      }
+  private fun getNowPeriodTimeUs(nowUnixTimeUs: Long): Long {
+    val currentManifest = manifest ?: return C.TIME_UNSET
+    return if (currentManifest.availabilityStartTimeMs == C.TIME_UNSET) {
+      C.TIME_UNSET
     } else {
-      requestUri = indexUri;
+      nowUnixTimeUs - Util.msToUs(currentManifest.availabilityStartTimeMs + currentManifest.getPeriod(periodIndex).startMs)
     }
-    DataSpec dataSpec =
+  }
+
+  protected open fun newInitializationChunk(
+      representationHolder: RepresentationHolder,
+      dataSource: DataSource,
+      trackFormat: Format,
+      trackSelectionReason: Int,
+      trackSelectionData: Any?,
+      initializationUri: RangedUri?,
+      indexUri: RangedUri?
+  ): Chunk {
+    val representation = representationHolder.representation
+    val requestUri: RangedUri? =
+        if (initializationUri != null) {
+          initializationUri.attemptMerge(indexUri, representationHolder.selectedBaseUrl.url)
+              ?: initializationUri
+        } else {
+          indexUri
+        }
+    val dataSpec =
         DashUtil.buildDataSpec(
-            representation, representationHolder.selectedBaseUrl.url, requestUri, /* flags= */ 0);
-    return new InitializationChunk(
+            representation, representationHolder.selectedBaseUrl.url, requestUri!!, /* flags= */ 0)
+    return InitializationChunk(
         dataSource,
         dataSpec,
         trackFormat,
         trackSelectionReason,
         trackSelectionData,
-        representationHolder.chunkExtractor);
+        representationHolder.chunkExtractor!!)
   }
 
-  protected Chunk newMediaChunk(
-      RepresentationHolder representationHolder,
-      DataSource dataSource,
-      @C.TrackType int trackType,
-      Format trackFormat,
-      @C.SelectionReason int trackSelectionReason,
-      Object trackSelectionData,
-      long firstSegmentNum,
-      int maxSegmentCount,
-      long seekTimeUs,
-      long nowPeriodTimeUs) {
-    Representation representation = representationHolder.representation;
-    long startTimeUs = representationHolder.getSegmentStartTimeUs(firstSegmentNum);
-    RangedUri segmentUri = representationHolder.getSegmentUrl(firstSegmentNum);
+  protected open fun newMediaChunk(
+      representationHolder: RepresentationHolder,
+      dataSource: DataSource,
+      trackType: @TrackType Int,
+      trackFormat: Format,
+      trackSelectionReason: Int,
+      trackSelectionData: Any?,
+      firstSegmentNum: Long,
+      maxSegmentCount: Int,
+      seekTimeUs: Long,
+      nowPeriodTimeUs: Long
+  ): Chunk {
+    val representation = representationHolder.representation
+    val startTimeUs = representationHolder.getSegmentStartTimeUs(firstSegmentNum)
+    var segmentUri = representationHolder.getSegmentUrl(firstSegmentNum)
     if (representationHolder.chunkExtractor == null) {
-      long endTimeUs = representationHolder.getSegmentEndTimeUs(firstSegmentNum);
-      int flags =
-          representationHolder.isSegmentAvailableAtFullNetworkSpeed(
-                  firstSegmentNum, nowPeriodTimeUs)
-              ? 0
-              : DataSpec.FLAG_MIGHT_NOT_USE_FULL_NETWORK_SPEED;
-      DataSpec dataSpec =
+      val endTimeUs = representationHolder.getSegmentEndTimeUs(firstSegmentNum)
+      val flags =
+          if (representationHolder.isSegmentAvailableAtFullNetworkSpeed(firstSegmentNum, nowPeriodTimeUs)) {
+            0
+          } else {
+            DataSpec.FLAG_MIGHT_NOT_USE_FULL_NETWORK_SPEED
+          }
+      val dataSpec =
           DashUtil.buildDataSpec(
-              representation, representationHolder.selectedBaseUrl.url, segmentUri, flags);
-      return new SingleSampleMediaChunk(
+              representation, representationHolder.selectedBaseUrl.url, segmentUri, flags)
+      return SingleSampleMediaChunk(
           dataSource,
           dataSpec,
           trackFormat,
@@ -677,37 +628,37 @@ public class DefaultDashChunkSource implements DashChunkSource {
           endTimeUs,
           firstSegmentNum,
           trackType,
-          trackFormat);
+          trackFormat)
     } else {
-      int segmentCount = 1;
-      for (int i = 1; i < maxSegmentCount; i++) {
-        RangedUri nextSegmentUri = representationHolder.getSegmentUrl(firstSegmentNum + i);
-        @Nullable
-        RangedUri mergedSegmentUri =
-            segmentUri.attemptMerge(nextSegmentUri, representationHolder.selectedBaseUrl.url);
-        if (mergedSegmentUri == null) {
-          // Unable to merge segment fetches because the URIs do not merge.
-          break;
-        }
-        segmentUri = mergedSegmentUri;
-        segmentCount++;
+      var segmentCount = 1
+      for (i in 1 until maxSegmentCount) {
+        val nextSegmentUri = representationHolder.getSegmentUrl(firstSegmentNum + i)
+        val mergedSegmentUri =
+            segmentUri.attemptMerge(nextSegmentUri, representationHolder.selectedBaseUrl.url)
+                ?: break
+        segmentUri = mergedSegmentUri
+        segmentCount++
       }
-      long segmentNum = firstSegmentNum + segmentCount - 1;
-      long endTimeUs = representationHolder.getSegmentEndTimeUs(segmentNum);
-      long periodDurationUs = representationHolder.periodDurationUs;
-      long clippedEndTimeUs =
-          periodDurationUs != C.TIME_UNSET && periodDurationUs <= endTimeUs
-              ? periodDurationUs
-              : C.TIME_UNSET;
-      int flags =
-          representationHolder.isSegmentAvailableAtFullNetworkSpeed(segmentNum, nowPeriodTimeUs)
-              ? 0
-              : DataSpec.FLAG_MIGHT_NOT_USE_FULL_NETWORK_SPEED;
-      DataSpec dataSpec =
+      val segmentNum = firstSegmentNum + segmentCount - 1
+      val endTimeUs = representationHolder.getSegmentEndTimeUs(segmentNum)
+      val periodDurationUs = representationHolder.periodDurationUs
+      val clippedEndTimeUs =
+          if (periodDurationUs != C.TIME_UNSET && periodDurationUs <= endTimeUs) {
+            periodDurationUs
+          } else {
+            C.TIME_UNSET
+          }
+      val flags =
+          if (representationHolder.isSegmentAvailableAtFullNetworkSpeed(segmentNum, nowPeriodTimeUs)) {
+            0
+          } else {
+            DataSpec.FLAG_MIGHT_NOT_USE_FULL_NETWORK_SPEED
+          }
+      val dataSpec =
           DashUtil.buildDataSpec(
-              representation, representationHolder.selectedBaseUrl.url, segmentUri, flags);
-      long sampleOffsetUs = -representation.presentationTimeOffsetUs;
-      return new ContainerMediaChunk(
+              representation, representationHolder.selectedBaseUrl.url, segmentUri, flags)
+      val sampleOffsetUs = -representation.presentationTimeOffsetUs
+      return ContainerMediaChunk(
           dataSource,
           dataSpec,
           trackFormat,
@@ -720,249 +671,200 @@ public class DefaultDashChunkSource implements DashChunkSource {
           firstSegmentNum,
           segmentCount,
           sampleOffsetUs,
-          representationHolder.chunkExtractor);
+          representationHolder.chunkExtractor)
     }
   }
 
-  private RepresentationHolder updateSelectedBaseUrl(int trackIndex) {
-    RepresentationHolder representationHolder = representationHolders[trackIndex];
-    @Nullable
-    BaseUrl selectedBaseUrl =
-        baseUrlExclusionList.selectBaseUrl(representationHolder.representation.baseUrls);
-    if (selectedBaseUrl != null && !selectedBaseUrl.equals(representationHolder.selectedBaseUrl)) {
-      representationHolder = representationHolder.copyWithNewSelectedBaseUrl(selectedBaseUrl);
-      representationHolders[trackIndex] = representationHolder;
+  private fun updateSelectedBaseUrl(trackIndex: Int): RepresentationHolder {
+    var representationHolder = representationHolders[trackIndex]
+    val selectedBaseUrl =
+        baseUrlExclusionList?.selectBaseUrl(representationHolder.representation.baseUrls)
+    if (selectedBaseUrl != null && selectedBaseUrl != representationHolder.selectedBaseUrl) {
+      representationHolder = representationHolder.copyWithNewSelectedBaseUrl(selectedBaseUrl)
+      representationHolders[trackIndex] = representationHolder
     }
-    return representationHolder;
+    return representationHolder
   }
 
   // Protected classes.
 
-  /** {@link MediaChunkIterator} wrapping a {@link RepresentationHolder}. */
-  protected static final class RepresentationSegmentIterator extends BaseMediaChunkIterator {
+  /** [MediaChunkIterator] wrapping a [RepresentationHolder]. */
+  protected class RepresentationSegmentIterator(
+      private val representationHolder: RepresentationHolder,
+      firstAvailableSegmentNum: Long,
+      lastAvailableSegmentNum: Long,
+      private val nowPeriodTimeUs: Long
+  ) : BaseMediaChunkIterator(firstAvailableSegmentNum, lastAvailableSegmentNum) {
 
-    private final RepresentationHolder representationHolder;
-    private final long nowPeriodTimeUs;
-
-    /**
-     * Creates iterator.
-     *
-     * @param representation The {@link RepresentationHolder} to wrap.
-     * @param firstAvailableSegmentNum The number of the first available segment.
-     * @param lastAvailableSegmentNum The number of the last available segment.
-     * @param nowPeriodTimeUs The current time in microseconds since the start of the period used
-     *     for calculating if segments are available at full network speed.
-     */
-    public RepresentationSegmentIterator(
-        RepresentationHolder representation,
-        long firstAvailableSegmentNum,
-        long lastAvailableSegmentNum,
-        long nowPeriodTimeUs) {
-      super(/* fromIndex= */ firstAvailableSegmentNum, /* toIndex= */ lastAvailableSegmentNum);
-      this.representationHolder = representation;
-      this.nowPeriodTimeUs = nowPeriodTimeUs;
-    }
-
-    @Override
-    public DataSpec getDataSpec() {
-      checkInBounds();
-      long currentIndex = getCurrentIndex();
-      RangedUri segmentUri = representationHolder.getSegmentUrl(currentIndex);
-      int flags =
-          representationHolder.isSegmentAvailableAtFullNetworkSpeed(currentIndex, nowPeriodTimeUs)
-              ? 0
-              : DataSpec.FLAG_MIGHT_NOT_USE_FULL_NETWORK_SPEED;
+    override fun getDataSpec(): DataSpec {
+      checkInBounds()
+      val currentIndex = getCurrentIndex()
+      val segmentUri = representationHolder.getSegmentUrl(currentIndex)
+      val flags =
+          if (representationHolder.isSegmentAvailableAtFullNetworkSpeed(currentIndex, nowPeriodTimeUs)) {
+            0
+          } else {
+            DataSpec.FLAG_MIGHT_NOT_USE_FULL_NETWORK_SPEED
+          }
       return DashUtil.buildDataSpec(
           representationHolder.representation,
           representationHolder.selectedBaseUrl.url,
           segmentUri,
-          flags);
+          flags)
     }
 
-    @Override
-    public long getChunkStartTimeUs() {
-      checkInBounds();
-      return representationHolder.getSegmentStartTimeUs(getCurrentIndex());
+    override fun getChunkStartTimeUs(): Long {
+      checkInBounds()
+      return representationHolder.getSegmentStartTimeUs(getCurrentIndex())
     }
 
-    @Override
-    public long getChunkEndTimeUs() {
-      checkInBounds();
-      return representationHolder.getSegmentEndTimeUs(getCurrentIndex());
+    override fun getChunkEndTimeUs(): Long {
+      checkInBounds()
+      return representationHolder.getSegmentEndTimeUs(getCurrentIndex())
     }
   }
 
-  /** Holds information about a snapshot of a single {@link Representation}. */
-  protected static final class RepresentationHolder {
-
-    @Nullable /* package */ final ChunkExtractor chunkExtractor;
-
-    public final Representation representation;
-    public final BaseUrl selectedBaseUrl;
-    @Nullable public final DashSegmentIndex segmentIndex;
-
-    private final long periodDurationUs;
-    private final long segmentNumShift;
-
-    /* package */ RepresentationHolder(
-        long periodDurationUs,
-        Representation representation,
-        BaseUrl selectedBaseUrl,
-        @Nullable ChunkExtractor chunkExtractor,
-        long segmentNumShift,
-        @Nullable DashSegmentIndex segmentIndex) {
-      this.periodDurationUs = periodDurationUs;
-      this.representation = representation;
-      this.selectedBaseUrl = selectedBaseUrl;
-      this.segmentNumShift = segmentNumShift;
-      this.chunkExtractor = chunkExtractor;
-      this.segmentIndex = segmentIndex;
-    }
+  /** Holds information about a snapshot of a single [Representation]. */
+  protected class RepresentationHolder internal constructor(
+      @JvmField val periodDurationUs: Long,
+      @JvmField val representation: Representation,
+      @JvmField val selectedBaseUrl: BaseUrl,
+      @JvmField val chunkExtractor: ChunkExtractor?,
+      private val segmentNumShift: Long,
+      @JvmField val segmentIndex: DashSegmentIndex?
+  ) {
 
     @CheckResult
-    /* package */ RepresentationHolder copyWithNewRepresentation(
-        long newPeriodDurationUs, Representation newRepresentation)
-        throws BehindLiveWindowException {
-      @Nullable DashSegmentIndex oldIndex = representation.getIndex();
-      @Nullable DashSegmentIndex newIndex = newRepresentation.getIndex();
+    internal fun copyWithNewRepresentation(
+        newPeriodDurationUs: Long,
+        newRepresentation: Representation
+    ): RepresentationHolder {
+      val oldIndex = representation.index
+      val newIndex = newRepresentation.index
 
       if (oldIndex == null) {
-        // Segment numbers cannot shift if the index isn't defined by the manifest.
-        return new RepresentationHolder(
+        return RepresentationHolder(
             newPeriodDurationUs,
             newRepresentation,
             selectedBaseUrl,
             chunkExtractor,
             segmentNumShift,
-            oldIndex);
+            oldIndex)
       }
 
       if (!oldIndex.isExplicit()) {
-        // Segment numbers cannot shift if the index isn't explicit.
-        return new RepresentationHolder(
+        return RepresentationHolder(
             newPeriodDurationUs,
             newRepresentation,
             selectedBaseUrl,
             chunkExtractor,
             segmentNumShift,
-            newIndex);
+            newIndex)
       }
 
-      long oldIndexSegmentCount = oldIndex.getSegmentCount(newPeriodDurationUs);
-      if (oldIndexSegmentCount == 0) {
-        // Segment numbers cannot shift if the old index was empty.
-        return new RepresentationHolder(
+      val oldIndexSegmentCount = oldIndex.getSegmentCount(newPeriodDurationUs)
+      if (oldIndexSegmentCount == 0L) {
+        return RepresentationHolder(
             newPeriodDurationUs,
             newRepresentation,
             selectedBaseUrl,
             chunkExtractor,
             segmentNumShift,
-            newIndex);
+            newIndex)
       }
 
-      long oldIndexFirstSegmentNum = oldIndex.getFirstSegmentNum();
-      long oldIndexStartTimeUs = oldIndex.getTimeUs(oldIndexFirstSegmentNum);
-      long oldIndexLastSegmentNum = oldIndexFirstSegmentNum + oldIndexSegmentCount - 1;
-      long oldIndexEndTimeUs =
-          oldIndex.getTimeUs(oldIndexLastSegmentNum)
-              + oldIndex.getDurationUs(oldIndexLastSegmentNum, newPeriodDurationUs);
-      long newIndexFirstSegmentNum = newIndex.getFirstSegmentNum();
-      long newIndexStartTimeUs = newIndex.getTimeUs(newIndexFirstSegmentNum);
-      long newSegmentNumShift = segmentNumShift;
+      val oldIndexFirstSegmentNum = oldIndex.getFirstSegmentNum()
+      val oldIndexStartTimeUs = oldIndex.getTimeUs(oldIndexFirstSegmentNum)
+      val oldIndexLastSegmentNum = oldIndexFirstSegmentNum + oldIndexSegmentCount - 1
+      val oldIndexEndTimeUs =
+          oldIndex.getTimeUs(oldIndexLastSegmentNum) +
+              oldIndex.getDurationUs(oldIndexLastSegmentNum, newPeriodDurationUs)
+      val newIndexFirstSegmentNum = newIndex!!.getFirstSegmentNum()
+      val newIndexStartTimeUs = newIndex.getTimeUs(newIndexFirstSegmentNum)
+      var newSegmentNumShift = segmentNumShift
       if (oldIndexEndTimeUs == newIndexStartTimeUs) {
-        // The new index continues where the old one ended, with no overlap.
-        newSegmentNumShift += oldIndexLastSegmentNum + 1 - newIndexFirstSegmentNum;
+        newSegmentNumShift += oldIndexLastSegmentNum + 1 - newIndexFirstSegmentNum
       } else if (oldIndexEndTimeUs < newIndexStartTimeUs) {
-        // There's a gap between the old index and the new one which means we've slipped behind the
-        // live window and can't proceed.
-        throw new BehindLiveWindowException();
+        throw BehindLiveWindowException()
       } else if (newIndexStartTimeUs < oldIndexStartTimeUs) {
-        // The new index overlaps with (but does not have a start position contained within) the old
-        // index. This can only happen if extra segments have been added to the start of the index.
         newSegmentNumShift -=
-            newIndex.getSegmentNum(oldIndexStartTimeUs, newPeriodDurationUs)
-                - oldIndexFirstSegmentNum;
+            newIndex.getSegmentNum(oldIndexStartTimeUs, newPeriodDurationUs) -
+                oldIndexFirstSegmentNum
       } else {
-        // The new index overlaps with (and has a start position contained within) the old index.
         newSegmentNumShift +=
-            oldIndex.getSegmentNum(newIndexStartTimeUs, newPeriodDurationUs)
-                - newIndexFirstSegmentNum;
+            oldIndex.getSegmentNum(newIndexStartTimeUs, newPeriodDurationUs) -
+                newIndexFirstSegmentNum
       }
-      return new RepresentationHolder(
+      return RepresentationHolder(
           newPeriodDurationUs,
           newRepresentation,
           selectedBaseUrl,
           chunkExtractor,
           newSegmentNumShift,
-          newIndex);
+          newIndex)
     }
 
     @CheckResult
-    /* package */ RepresentationHolder copyWithNewSegmentIndex(DashSegmentIndex segmentIndex) {
-      return new RepresentationHolder(
+    internal fun copyWithNewSegmentIndex(segmentIndex: DashSegmentIndex): RepresentationHolder {
+      return RepresentationHolder(
           periodDurationUs,
           representation,
           selectedBaseUrl,
           chunkExtractor,
           segmentNumShift,
-          segmentIndex);
+          segmentIndex)
     }
 
     @CheckResult
-    /* package */ RepresentationHolder copyWithNewSelectedBaseUrl(BaseUrl selectedBaseUrl) {
-      return new RepresentationHolder(
+    internal fun copyWithNewSelectedBaseUrl(selectedBaseUrl: BaseUrl): RepresentationHolder {
+      return RepresentationHolder(
           periodDurationUs,
           representation,
           selectedBaseUrl,
           chunkExtractor,
           segmentNumShift,
-          segmentIndex);
+          segmentIndex)
     }
 
-    public long getFirstSegmentNum() {
-      return segmentIndex.getFirstSegmentNum() + segmentNumShift;
+    val firstSegmentNum: Long
+      get() = segmentIndex!!.getFirstSegmentNum() + segmentNumShift
+
+    fun getFirstAvailableSegmentNum(nowUnixTimeUs: Long): Long {
+      return segmentIndex!!.getFirstAvailableSegmentNum(periodDurationUs, nowUnixTimeUs) +
+          segmentNumShift
     }
 
-    public long getFirstAvailableSegmentNum(long nowUnixTimeUs) {
-      return segmentIndex.getFirstAvailableSegmentNum(periodDurationUs, nowUnixTimeUs)
-          + segmentNumShift;
+    val segmentCount: Long
+      get() = segmentIndex!!.getSegmentCount(periodDurationUs)
+
+    fun getSegmentStartTimeUs(segmentNum: Long): Long {
+      return segmentIndex!!.getTimeUs(segmentNum - segmentNumShift)
     }
 
-    public long getSegmentCount() {
-      return segmentIndex.getSegmentCount(periodDurationUs);
+    fun getSegmentEndTimeUs(segmentNum: Long): Long {
+      return getSegmentStartTimeUs(segmentNum) +
+          segmentIndex!!.getDurationUs(segmentNum - segmentNumShift, periodDurationUs)
     }
 
-    public long getSegmentStartTimeUs(long segmentNum) {
-      return segmentIndex.getTimeUs(segmentNum - segmentNumShift);
+    fun getSegmentNum(positionUs: Long): Long {
+      return segmentIndex!!.getSegmentNum(positionUs, periodDurationUs) + segmentNumShift
     }
 
-    public long getSegmentEndTimeUs(long segmentNum) {
-      return getSegmentStartTimeUs(segmentNum)
-          + segmentIndex.getDurationUs(segmentNum - segmentNumShift, periodDurationUs);
+    fun getSegmentUrl(segmentNum: Long): RangedUri {
+      return segmentIndex!!.getSegmentUrl(segmentNum - segmentNumShift)!!
     }
 
-    public long getSegmentNum(long positionUs) {
-      return segmentIndex.getSegmentNum(positionUs, periodDurationUs) + segmentNumShift;
+    fun getLastAvailableSegmentNum(nowUnixTimeUs: Long): Long {
+      return getFirstAvailableSegmentNum(nowUnixTimeUs) +
+          segmentIndex!!.getAvailableSegmentCount(periodDurationUs, nowUnixTimeUs) -
+          1
     }
 
-    public RangedUri getSegmentUrl(long segmentNum) {
-      return segmentIndex.getSegmentUrl(segmentNum - segmentNumShift);
-    }
-
-    public long getLastAvailableSegmentNum(long nowUnixTimeUs) {
-      return getFirstAvailableSegmentNum(nowUnixTimeUs)
-          + segmentIndex.getAvailableSegmentCount(periodDurationUs, nowUnixTimeUs)
-          - 1;
-    }
-
-    public boolean isSegmentAvailableAtFullNetworkSpeed(long segmentNum, long nowPeriodTimeUs) {
-      if (segmentIndex.isExplicit()) {
-        // We don't support segment availability for explicit indices (internal ref: b/172894901).
-        // Hence, also assume all segments in explicit indices are always available at full network
-        // speed even if they end in the future.
-        return true;
+    fun isSegmentAvailableAtFullNetworkSpeed(segmentNum: Long, nowPeriodTimeUs: Long): Boolean {
+      if (segmentIndex!!.isExplicit()) {
+        return true
       }
-      return nowPeriodTimeUs == C.TIME_UNSET || getSegmentEndTimeUs(segmentNum) <= nowPeriodTimeUs;
+      return nowPeriodTimeUs == C.TIME_UNSET || getSegmentEndTimeUs(segmentNum) <= nowPeriodTimeUs
     }
   }
 }

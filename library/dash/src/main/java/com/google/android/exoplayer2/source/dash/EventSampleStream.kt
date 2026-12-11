@@ -13,64 +13,51 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.dash;
+package com.google.android.exoplayer2.source.dash
 
-import static java.lang.Math.max;
-
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.FormatHolder;
-import com.google.android.exoplayer2.decoder.DecoderInputBuffer;
-import com.google.android.exoplayer2.metadata.emsg.EventMessage;
-import com.google.android.exoplayer2.metadata.emsg.EventMessageEncoder;
-import com.google.android.exoplayer2.source.SampleStream;
-import com.google.android.exoplayer2.source.dash.manifest.EventStream;
-import com.google.android.exoplayer2.util.Util;
-import java.io.IOException;
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.Format
+import com.google.android.exoplayer2.FormatHolder
+import com.google.android.exoplayer2.decoder.DecoderInputBuffer
+import com.google.android.exoplayer2.metadata.emsg.EventMessageEncoder
+import com.google.android.exoplayer2.source.SampleStream
+import com.google.android.exoplayer2.source.dash.manifest.EventStream
+import com.google.android.exoplayer2.util.Util
+import java.io.IOException
+import kotlin.math.max
 
 /**
- * A {@link SampleStream} consisting of serialized {@link EventMessage}s read from an {@link
- * EventStream}.
+ * A [SampleStream] consisting of serialized [com.google.android.exoplayer2.metadata.emsg.EventMessage]s read from an [EventStream].
  */
-/* package */ final class EventSampleStream implements SampleStream {
+internal class EventSampleStream(
+    private var eventStream: EventStream,
+    private val upstreamFormat: Format,
+    private var eventStreamAppendable: Boolean
+) : SampleStream {
 
-  private final Format upstreamFormat;
-  private final EventMessageEncoder eventMessageEncoder;
+  private val eventMessageEncoder: EventMessageEncoder = EventMessageEncoder()
 
-  private long[] eventTimesUs;
-  private boolean eventStreamAppendable;
-  private EventStream eventStream;
+  private var eventTimesUs: LongArray = eventStream.presentationTimesUs
+  private var isFormatSentDownstream: Boolean = false
+  private var currentIndex: Int = 0
+  private var pendingSeekPositionUs: Long = C.TIME_UNSET
 
-  private boolean isFormatSentDownstream;
-  private int currentIndex;
-  private long pendingSeekPositionUs;
-
-  public EventSampleStream(
-      EventStream eventStream, Format upstreamFormat, boolean eventStreamAppendable) {
-    this.upstreamFormat = upstreamFormat;
-    this.eventStream = eventStream;
-    eventMessageEncoder = new EventMessageEncoder();
-    pendingSeekPositionUs = C.TIME_UNSET;
-    eventTimesUs = eventStream.presentationTimesUs;
-    updateEventStream(eventStream, eventStreamAppendable);
+  fun eventStreamId(): String {
+    return eventStream.id()
   }
 
-  public String eventStreamId() {
-    return eventStream.id();
-  }
+  fun updateEventStream(eventStream: EventStream, eventStreamAppendable: Boolean) {
+    val lastReadPositionUs = if (currentIndex == 0) C.TIME_UNSET else eventTimesUs[currentIndex - 1]
 
-  public void updateEventStream(EventStream eventStream, boolean eventStreamAppendable) {
-    long lastReadPositionUs = currentIndex == 0 ? C.TIME_UNSET : eventTimesUs[currentIndex - 1];
-
-    this.eventStreamAppendable = eventStreamAppendable;
-    this.eventStream = eventStream;
-    this.eventTimesUs = eventStream.presentationTimesUs;
+    this.eventStreamAppendable = eventStreamAppendable
+    this.eventStream = eventStream
+    this.eventTimesUs = eventStream.presentationTimesUs
     if (pendingSeekPositionUs != C.TIME_UNSET) {
-      seekToUs(pendingSeekPositionUs);
+      seekToUs(pendingSeekPositionUs)
     } else if (lastReadPositionUs != C.TIME_UNSET) {
       currentIndex =
           Util.binarySearchCeil(
-              eventTimesUs, lastReadPositionUs, /* inclusive= */ false, /* stayInBounds= */ false);
+              eventTimesUs, lastReadPositionUs, /* inclusive= */ false, /* stayInBounds= */ false)
     }
   }
 
@@ -79,60 +66,62 @@ import java.io.IOException;
    *
    * @param positionUs The seek position in microseconds.
    */
-  public void seekToUs(long positionUs) {
+  fun seekToUs(positionUs: Long) {
     currentIndex =
         Util.binarySearchCeil(
-            eventTimesUs, positionUs, /* inclusive= */ true, /* stayInBounds= */ false);
-    boolean isPendingSeek = eventStreamAppendable && currentIndex == eventTimesUs.length;
-    pendingSeekPositionUs = isPendingSeek ? positionUs : C.TIME_UNSET;
+            eventTimesUs, positionUs, /* inclusive= */ true, /* stayInBounds= */ false)
+    val isPendingSeek = eventStreamAppendable && currentIndex == eventTimesUs.size
+    pendingSeekPositionUs = if (isPendingSeek) positionUs else C.TIME_UNSET
   }
 
-  @Override
-  public boolean isReady() {
-    return true;
+  override fun isReady(): Boolean {
+    return true
   }
 
-  @Override
-  public void maybeThrowError() throws IOException {
+  @Throws(IOException::class)
+  override fun maybeThrowError() {
     // Do nothing.
   }
 
-  @Override
-  public int readData(
-      FormatHolder formatHolder, DecoderInputBuffer buffer, @ReadFlags int readFlags) {
-    boolean noMoreEventsInStream = currentIndex == eventTimesUs.length;
+  override fun readData(
+      formatHolder: FormatHolder?,
+      buffer: DecoderInputBuffer?,
+      readFlags: Int
+  ): Int {
+    val nonNullBuffer = buffer ?: return C.RESULT_NOTHING_READ
+    val nonNullFormatHolder = formatHolder ?: return C.RESULT_NOTHING_READ
+    val noMoreEventsInStream = currentIndex == eventTimesUs.size
     if (noMoreEventsInStream && !eventStreamAppendable) {
-      buffer.setFlags(C.BUFFER_FLAG_END_OF_STREAM);
-      return C.RESULT_BUFFER_READ;
+      nonNullBuffer.setFlags(C.BUFFER_FLAG_END_OF_STREAM)
+      return C.RESULT_BUFFER_READ
     }
-    if ((readFlags & FLAG_REQUIRE_FORMAT) != 0 || !isFormatSentDownstream) {
-      formatHolder.format = upstreamFormat;
-      isFormatSentDownstream = true;
-      return C.RESULT_FORMAT_READ;
+    if ((readFlags and SampleStream.FLAG_REQUIRE_FORMAT) != 0 || !isFormatSentDownstream) {
+      nonNullFormatHolder.format = upstreamFormat
+      isFormatSentDownstream = true
+      return C.RESULT_FORMAT_READ
     }
     if (noMoreEventsInStream) {
       // More events may be appended later.
-      return C.RESULT_NOTHING_READ;
+      return C.RESULT_NOTHING_READ
     }
-    int sampleIndex = currentIndex;
-    if ((readFlags & SampleStream.FLAG_PEEK) == 0) {
-      currentIndex++;
+    val sampleIndex = currentIndex
+    if ((readFlags and SampleStream.FLAG_PEEK) == 0) {
+      currentIndex++
     }
-    if ((readFlags & SampleStream.FLAG_OMIT_SAMPLE_DATA) == 0) {
-      byte[] serializedEvent = eventMessageEncoder.encode(eventStream.events[sampleIndex]);
-      buffer.ensureSpaceForWrite(serializedEvent.length);
-      buffer.data.put(serializedEvent);
+    if ((readFlags and SampleStream.FLAG_OMIT_SAMPLE_DATA) == 0) {
+      val serializedEvent = eventMessageEncoder.encode(eventStream.events[sampleIndex])
+      nonNullBuffer.ensureSpaceForWrite(serializedEvent.size)
+      nonNullBuffer.data!!.put(serializedEvent)
     }
-    buffer.timeUs = eventTimesUs[sampleIndex];
-    buffer.setFlags(C.BUFFER_FLAG_KEY_FRAME);
-    return C.RESULT_BUFFER_READ;
+    nonNullBuffer.timeUs = eventTimesUs[sampleIndex]
+    nonNullBuffer.setFlags(C.BUFFER_FLAG_KEY_FRAME)
+    return C.RESULT_BUFFER_READ
   }
 
-  @Override
-  public int skipData(long positionUs) {
-    int newIndex = max(currentIndex, Util.binarySearchCeil(eventTimesUs, positionUs, true, false));
-    int skipped = newIndex - currentIndex;
-    currentIndex = newIndex;
-    return skipped;
+  override fun skipData(positionUs: Long): Int {
+    val newIndex = max(currentIndex, Util.binarySearchCeil(eventTimesUs, positionUs, true, false))
+    val skipped = newIndex - currentIndex
+    currentIndex = newIndex
+    return skipped
   }
 }

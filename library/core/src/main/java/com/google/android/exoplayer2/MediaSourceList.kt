@@ -13,671 +13,614 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2;
+package com.google.android.exoplayer2
 
-import static java.lang.Math.max;
-import static java.lang.Math.min;
-
-import android.os.Handler;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.analytics.AnalyticsCollector;
-import com.google.android.exoplayer2.analytics.PlayerId;
-import com.google.android.exoplayer2.drm.DrmSession;
-import com.google.android.exoplayer2.drm.DrmSessionEventListener;
-import com.google.android.exoplayer2.source.LoadEventInfo;
-import com.google.android.exoplayer2.source.MaskingMediaPeriod;
-import com.google.android.exoplayer2.source.MaskingMediaSource;
-import com.google.android.exoplayer2.source.MediaLoadData;
-import com.google.android.exoplayer2.source.MediaPeriod;
-import com.google.android.exoplayer2.source.MediaSource;
-import com.google.android.exoplayer2.source.MediaSourceEventListener;
-import com.google.android.exoplayer2.source.ShuffleOrder;
-import com.google.android.exoplayer2.source.ShuffleOrder.DefaultShuffleOrder;
-import com.google.android.exoplayer2.upstream.Allocator;
-import com.google.android.exoplayer2.upstream.TransferListener;
-import com.google.android.exoplayer2.util.Assertions;
-import com.google.android.exoplayer2.util.Log;
-import com.google.android.exoplayer2.util.Util;
-import java.io.IOException;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.IdentityHashMap;
-import java.util.Iterator;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import android.os.Handler
+import com.google.android.exoplayer2.analytics.AnalyticsCollector
+import com.google.android.exoplayer2.analytics.PlayerId
+import com.google.android.exoplayer2.drm.DrmSession
+import com.google.android.exoplayer2.drm.DrmSessionEventListener
+import com.google.android.exoplayer2.source.LoadEventInfo
+import com.google.android.exoplayer2.source.MaskingMediaPeriod
+import com.google.android.exoplayer2.source.MaskingMediaSource
+import com.google.android.exoplayer2.source.MediaLoadData
+import com.google.android.exoplayer2.source.MediaPeriod
+import com.google.android.exoplayer2.source.MediaSource
+import com.google.android.exoplayer2.source.MediaSourceEventListener
+import com.google.android.exoplayer2.source.ShuffleOrder
+import com.google.android.exoplayer2.source.ShuffleOrder.DefaultShuffleOrder
+import com.google.android.exoplayer2.upstream.Allocator
+import com.google.android.exoplayer2.upstream.TransferListener
+import com.google.android.exoplayer2.util.Assertions
+import com.google.android.exoplayer2.util.Log
+import com.google.android.exoplayer2.util.Util
+import java.io.IOException
+import java.util.ArrayList
+import java.util.HashMap
+import java.util.HashSet
+import java.util.IdentityHashMap
 
 /**
- * Concatenates multiple {@link MediaSource}s. The list of {@link MediaSource}s can be modified
- * during playback. It is valid for the same {@link MediaSource} instance to be present more than
+ * Concatenates multiple [MediaSource]s. The list of [MediaSource]s can be modified
+ * during playback. It is valid for the same [MediaSource] instance to be present more than
  * once in the playlist.
  *
  * <p>With the exception of the constructor, all methods are called on the playback thread.
  */
-/* package */ final class MediaSourceList {
+internal class MediaSourceList(
+    private val mediaSourceListInfoListener: MediaSourceListInfoRefreshListener,
+    analyticsCollector: AnalyticsCollector,
+    analyticsCollectorHandler: Handler,
+    private val playerId: PlayerId
+) {
 
-  /** Listener for source events. */
-  public interface MediaSourceListInfoRefreshListener {
+    /** Listener for source events. */
+    interface MediaSourceListInfoRefreshListener {
+        /**
+         * Called when the timeline of a media item has changed and a new timeline that reflects the
+         * current playlist state needs to be created by calling [createTimeline].
+         *
+         * <p>Called on the playback thread.
+         */
+        fun onPlaylistUpdateRequested()
+    }
+
+    private val mediaSourceHolders: MutableList<MediaSourceHolder> = ArrayList()
+    private val mediaSourceByMediaPeriod: IdentityHashMap<MediaPeriod, MediaSourceHolder> =
+        IdentityHashMap()
+    private val mediaSourceByUid: MutableMap<Any, MediaSourceHolder> = HashMap()
+    private val mediaSourceEventDispatcher: MediaSourceEventListener.EventDispatcher =
+        MediaSourceEventListener.EventDispatcher()
+    private val drmEventDispatcher: DrmSessionEventListener.EventDispatcher =
+        DrmSessionEventListener.EventDispatcher()
+    private val childSources: MutableMap<MediaSourceHolder, MediaSourceAndListener> = HashMap()
+    private val enabledMediaSourceHolders: MutableSet<MediaSourceHolder> = HashSet()
+
+    private var shuffleOrder: ShuffleOrder = DefaultShuffleOrder(0)
+    var isPrepared: Boolean = false
+        private set
+
+    private var mediaTransferListener: TransferListener? = null
+
+    init {
+        mediaSourceEventDispatcher.addEventListener(analyticsCollectorHandler, analyticsCollector)
+        drmEventDispatcher.addEventListener(analyticsCollectorHandler, analyticsCollector)
+    }
 
     /**
-     * Called when the timeline of a media item has changed and a new timeline that reflects the
-     * current playlist state needs to be created by calling {@link #createTimeline()}.
+     * Sets the media sources replacing any sources previously contained in the playlist.
      *
-     * <p>Called on the playback thread.
+     * @param holders The list of [MediaSourceHolder]s to set.
+     * @param shuffleOrder The new shuffle order.
+     * @return The new [Timeline].
      */
-    void onPlaylistUpdateRequested();
-  }
+    fun setMediaSources(holders: List<MediaSourceHolder>, shuffleOrder: ShuffleOrder): Timeline {
+        removeMediaSourcesInternal(/* fromIndex= */ 0, /* toIndex= */ mediaSourceHolders.size)
+        return addMediaSources(/* index= */ mediaSourceHolders.size, holders, shuffleOrder)
+    }
 
-  private static final String TAG = "MediaSourceList";
-
-  private final PlayerId playerId;
-  private final List<MediaSourceHolder> mediaSourceHolders;
-  private final IdentityHashMap<MediaPeriod, MediaSourceHolder> mediaSourceByMediaPeriod;
-  private final Map<Object, MediaSourceHolder> mediaSourceByUid;
-  private final MediaSourceListInfoRefreshListener mediaSourceListInfoListener;
-  private final MediaSourceEventListener.EventDispatcher mediaSourceEventDispatcher;
-  private final DrmSessionEventListener.EventDispatcher drmEventDispatcher;
-  private final HashMap<MediaSourceList.MediaSourceHolder, MediaSourceAndListener> childSources;
-  private final Set<MediaSourceHolder> enabledMediaSourceHolders;
-
-  private ShuffleOrder shuffleOrder;
-  private boolean isPrepared;
-
-  @Nullable private TransferListener mediaTransferListener;
-
-  /**
-   * Creates the media source list.
-   *
-   * @param listener The {@link MediaSourceListInfoRefreshListener} to be informed of timeline
-   *     changes.
-   * @param analyticsCollector An {@link AnalyticsCollector} to be registered for media source
-   *     events.
-   * @param analyticsCollectorHandler The {@link Handler} to call {@link AnalyticsCollector} methods
-   *     on.
-   * @param playerId The {@link PlayerId} of the player using this list.
-   */
-  public MediaSourceList(
-      MediaSourceListInfoRefreshListener listener,
-      AnalyticsCollector analyticsCollector,
-      Handler analyticsCollectorHandler,
-      PlayerId playerId) {
-    this.playerId = playerId;
-    mediaSourceListInfoListener = listener;
-    shuffleOrder = new DefaultShuffleOrder(0);
-    mediaSourceByMediaPeriod = new IdentityHashMap<>();
-    mediaSourceByUid = new HashMap<>();
-    mediaSourceHolders = new ArrayList<>();
-    mediaSourceEventDispatcher = new MediaSourceEventListener.EventDispatcher();
-    drmEventDispatcher = new DrmSessionEventListener.EventDispatcher();
-    childSources = new HashMap<>();
-    enabledMediaSourceHolders = new HashSet<>();
-    mediaSourceEventDispatcher.addEventListener(analyticsCollectorHandler, analyticsCollector);
-    drmEventDispatcher.addEventListener(analyticsCollectorHandler, analyticsCollector);
-  }
-
-  /**
-   * Sets the media sources replacing any sources previously contained in the playlist.
-   *
-   * @param holders The list of {@link MediaSourceHolder}s to set.
-   * @param shuffleOrder The new shuffle order.
-   * @return The new {@link Timeline}.
-   */
-  public Timeline setMediaSources(List<MediaSourceHolder> holders, ShuffleOrder shuffleOrder) {
-    removeMediaSourcesInternal(/* fromIndex= */ 0, /* toIndex= */ mediaSourceHolders.size());
-    return addMediaSources(/* index= */ this.mediaSourceHolders.size(), holders, shuffleOrder);
-  }
-
-  /**
-   * Adds multiple {@link MediaSourceHolder}s to the playlist.
-   *
-   * @param index The index at which the new {@link MediaSourceHolder}s will be inserted. This index
-   *     must be in the range of 0 &lt;= index &lt;= {@link #getSize()}.
-   * @param holders A list of {@link MediaSourceHolder}s to be added.
-   * @param shuffleOrder The new shuffle order.
-   * @return The new {@link Timeline}.
-   */
-  public Timeline addMediaSources(
-      int index, List<MediaSourceHolder> holders, ShuffleOrder shuffleOrder) {
-    if (!holders.isEmpty()) {
-      this.shuffleOrder = shuffleOrder;
-      for (int insertionIndex = index; insertionIndex < index + holders.size(); insertionIndex++) {
-        MediaSourceHolder holder = holders.get(insertionIndex - index);
-        if (insertionIndex > 0) {
-          MediaSourceHolder previousHolder = mediaSourceHolders.get(insertionIndex - 1);
-          Timeline previousTimeline = previousHolder.mediaSource.getTimeline();
-          holder.reset(
-              /* firstWindowIndexInChild= */ previousHolder.firstWindowIndexInChild
-                  + previousTimeline.getWindowCount());
-        } else {
-          holder.reset(/* firstWindowIndexInChild= */ 0);
+    /**
+     * Adds multiple [MediaSourceHolder]s to the playlist.
+     *
+     * @param index The index at which the new [MediaSourceHolder]s will be inserted. This index
+     *     must be in the range of 0 &lt;= index &lt;= [size].
+     * @param holders A list of [MediaSourceHolder]s to be added.
+     * @param shuffleOrder The new shuffle order.
+     * @return The new [Timeline].
+     */
+    fun addMediaSources(
+        index: Int, holders: List<MediaSourceHolder>, shuffleOrder: ShuffleOrder
+    ): Timeline {
+        if (holders.isNotEmpty()) {
+            this.shuffleOrder = shuffleOrder
+            for (insertionIndex in index until index + holders.size) {
+                val holder = holders[insertionIndex - index]
+                if (insertionIndex > 0) {
+                    val previousHolder = mediaSourceHolders[insertionIndex - 1]
+                    val previousTimeline = previousHolder.mediaSource.timeline
+                    holder.reset(/* firstWindowIndexInChild= */ previousHolder.firstWindowIndexInChild + previousTimeline.windowCount
+                    )
+                } else {
+                    holder.reset(/* firstWindowIndexInChild= */ 0)
+                }
+                val newTimeline = holder.mediaSource.timeline
+                correctOffsets(/* startIndex= */ insertionIndex,/* windowOffsetUpdate= */
+                    newTimeline.windowCount
+                )
+                mediaSourceHolders.add(insertionIndex, holder)
+                mediaSourceByUid[holder.uid] = holder
+                if (isPrepared) {
+                    prepareChildSource(holder)
+                    if (mediaSourceByMediaPeriod.isEmpty()) {
+                        enabledMediaSourceHolders.add(holder)
+                    } else {
+                        disableChildSource(holder)
+                    }
+                }
+            }
         }
-        Timeline newTimeline = holder.mediaSource.getTimeline();
-        correctOffsets(
-            /* startIndex= */ insertionIndex,
-            /* windowOffsetUpdate= */ newTimeline.getWindowCount());
-        mediaSourceHolders.add(insertionIndex, holder);
-        mediaSourceByUid.put(holder.uid, holder);
-        if (isPrepared) {
-          prepareChildSource(holder);
-          if (mediaSourceByMediaPeriod.isEmpty()) {
-            enabledMediaSourceHolders.add(holder);
-          } else {
-            disableChildSource(holder);
-          }
+        return createTimeline()
+    }
+
+    /**
+     * Removes a range of [MediaSourceHolder]s from the playlist, by specifying an initial index
+     * (included) and a final index (excluded).
+     *
+     * @param fromIndex The initial range index, pointing to the first media source that will be
+     *     removed. This index must be in the range of 0 &lt;= index &lt;= [size].
+     * @param toIndex The final range index, pointing to the first media source that will be left
+     *     untouched. This index must be in the range of 0 &lt;= index &lt;= [size].
+     * @param shuffleOrder The new shuffle order.
+     * @return The new [Timeline].
+     */
+    fun removeMediaSourceRange(fromIndex: Int, toIndex: Int, shuffleOrder: ShuffleOrder): Timeline {
+        Assertions.checkArgument(fromIndex in 0..toIndex && toIndex <= size)
+        this.shuffleOrder = shuffleOrder
+        removeMediaSourcesInternal(fromIndex, toIndex)
+        return createTimeline()
+    }
+
+    /**
+     * Moves an existing media source within the playlist.
+     *
+     * @param currentIndex The current index of the media source in the playlist.
+     * @param newIndex The target index of the media source in the playlist.
+     * @param shuffleOrder The new shuffle order.
+     * @return The new [Timeline].
+     */
+    fun moveMediaSource(currentIndex: Int, newIndex: Int, shuffleOrder: ShuffleOrder): Timeline {
+        return moveMediaSourceRange(currentIndex, currentIndex + 1, newIndex, shuffleOrder)
+    }
+
+    /**
+     * Moves a range of media sources within the playlist.
+     *
+     * @param fromIndex The initial range index.
+     * @param toIndex The final range index.
+     * @param newFromIndex The target index of the first media source.
+     * @param shuffleOrder The new shuffle order.
+     * @return The new [Timeline].
+     */
+    fun moveMediaSourceRange(
+        fromIndex: Int, toIndex: Int, newFromIndex: Int, shuffleOrder: ShuffleOrder
+    ): Timeline {
+        Assertions.checkArgument(
+            fromIndex in 0..toIndex && toIndex <= size && newFromIndex >= 0
+        )
+        this.shuffleOrder = shuffleOrder
+        if (fromIndex == toIndex || fromIndex == newFromIndex) {
+            return createTimeline()
         }
-      }
-    }
-    return createTimeline();
-  }
-
-  /**
-   * Removes a range of {@link MediaSourceHolder}s from the playlist, by specifying an initial index
-   * (included) and a final index (excluded).
-   *
-   * <p>Note: when specified range is empty, no actual media source is removed and no exception is
-   * thrown.
-   *
-   * @param fromIndex The initial range index, pointing to the first media source that will be
-   *     removed. This index must be in the range of 0 &lt;= index &lt;= {@link #getSize()}.
-   * @param toIndex The final range index, pointing to the first media source that will be left
-   *     untouched. This index must be in the range of 0 &lt;= index &lt;= {@link #getSize()}.
-   * @param shuffleOrder The new shuffle order.
-   * @return The new {@link Timeline}.
-   * @throws IllegalArgumentException When the range is malformed, i.e. {@code fromIndex} &lt; 0,
-   *     {@code toIndex} &gt; {@link #getSize()}, {@code fromIndex} &gt; {@code toIndex}
-   */
-  public Timeline removeMediaSourceRange(int fromIndex, int toIndex, ShuffleOrder shuffleOrder) {
-    Assertions.checkArgument(fromIndex >= 0 && fromIndex <= toIndex && toIndex <= getSize());
-    this.shuffleOrder = shuffleOrder;
-    removeMediaSourcesInternal(fromIndex, toIndex);
-    return createTimeline();
-  }
-
-  /**
-   * Moves an existing media source within the playlist.
-   *
-   * @param currentIndex The current index of the media source in the playlist. This index must be
-   *     in the range of 0 &lt;= index &lt; {@link #getSize()}.
-   * @param newIndex The target index of the media source in the playlist. This index must be in the
-   *     range of 0 &lt;= index &lt; {@link #getSize()}.
-   * @param shuffleOrder The new shuffle order.
-   * @return The new {@link Timeline}.
-   * @throws IllegalArgumentException When an index is invalid, i.e. {@code currentIndex} &lt; 0,
-   *     {@code currentIndex} &gt;= {@link #getSize()}, {@code newIndex} &lt; 0
-   */
-  public Timeline moveMediaSource(int currentIndex, int newIndex, ShuffleOrder shuffleOrder) {
-    return moveMediaSourceRange(currentIndex, currentIndex + 1, newIndex, shuffleOrder);
-  }
-
-  /**
-   * Moves a range of media sources within the playlist.
-   *
-   * <p>Note: when specified range is empty or the from index equals the new from index, no actual
-   * media source is moved and no exception is thrown.
-   *
-   * @param fromIndex The initial range index, pointing to the first media source of the range that
-   *     will be moved. This index must be in the range of 0 &lt;= index &lt;= {@link #getSize()}.
-   * @param toIndex The final range index, pointing to the first media source that will be left
-   *     untouched. This index must be larger or equals than {@code fromIndex}.
-   * @param newFromIndex The target index of the first media source of the range that will be moved.
-   * @param shuffleOrder The new shuffle order.
-   * @return The new {@link Timeline}.
-   * @throws IllegalArgumentException When the range is malformed, i.e. {@code fromIndex} &lt; 0,
-   *     {@code toIndex} &lt; {@code fromIndex}, {@code fromIndex} &gt; {@code toIndex}, {@code
-   *     newFromIndex} &lt; 0
-   */
-  public Timeline moveMediaSourceRange(
-      int fromIndex, int toIndex, int newFromIndex, ShuffleOrder shuffleOrder) {
-    Assertions.checkArgument(
-        fromIndex >= 0 && fromIndex <= toIndex && toIndex <= getSize() && newFromIndex >= 0);
-    this.shuffleOrder = shuffleOrder;
-    if (fromIndex == toIndex || fromIndex == newFromIndex) {
-      return createTimeline();
-    }
-    int startIndex = min(fromIndex, newFromIndex);
-    int newEndIndex = newFromIndex + (toIndex - fromIndex) - 1;
-    int endIndex = max(newEndIndex, toIndex - 1);
-    int windowOffset = mediaSourceHolders.get(startIndex).firstWindowIndexInChild;
-    Util.moveItems(mediaSourceHolders, fromIndex, toIndex, newFromIndex);
-    for (int i = startIndex; i <= endIndex; i++) {
-      MediaSourceHolder holder = mediaSourceHolders.get(i);
-      holder.firstWindowIndexInChild = windowOffset;
-      windowOffset += holder.mediaSource.getTimeline().getWindowCount();
-    }
-    return createTimeline();
-  }
-
-  /** Clears the playlist. */
-  public Timeline clear(@Nullable ShuffleOrder shuffleOrder) {
-    this.shuffleOrder = shuffleOrder != null ? shuffleOrder : this.shuffleOrder.cloneAndClear();
-    removeMediaSourcesInternal(/* fromIndex= */ 0, /* toIndex= */ getSize());
-    return createTimeline();
-  }
-
-  /** Whether the playlist is prepared. */
-  public boolean isPrepared() {
-    return isPrepared;
-  }
-
-  /** Returns the number of media sources in the playlist. */
-  public int getSize() {
-    return mediaSourceHolders.size();
-  }
-
-  /**
-   * Sets a new shuffle order to use when shuffling the child media sources.
-   *
-   * @param shuffleOrder A {@link ShuffleOrder}.
-   */
-  public Timeline setShuffleOrder(ShuffleOrder shuffleOrder) {
-    int size = getSize();
-    if (shuffleOrder.getLength() != size) {
-      shuffleOrder =
-          shuffleOrder
-              .cloneAndClear()
-              .cloneAndInsert(/* insertionIndex= */ 0, /* insertionCount= */ size);
-    }
-    this.shuffleOrder = shuffleOrder;
-    return createTimeline();
-  }
-
-  /** Prepares the playlist. */
-  public void prepare(@Nullable TransferListener mediaTransferListener) {
-    Assertions.checkState(!isPrepared);
-    this.mediaTransferListener = mediaTransferListener;
-    for (int i = 0; i < mediaSourceHolders.size(); i++) {
-      MediaSourceHolder mediaSourceHolder = mediaSourceHolders.get(i);
-      prepareChildSource(mediaSourceHolder);
-      enabledMediaSourceHolders.add(mediaSourceHolder);
-    }
-    isPrepared = true;
-  }
-
-  /**
-   * Returns a new {@link MediaPeriod} identified by {@code periodId}.
-   *
-   * @param id The identifier of the period.
-   * @param allocator An {@link Allocator} from which to obtain media buffer allocations.
-   * @param startPositionUs The expected start position, in microseconds.
-   * @return A new {@link MediaPeriod}.
-   */
-  public MediaPeriod createPeriod(
-      MediaSource.MediaPeriodId id, Allocator allocator, long startPositionUs) {
-    Object mediaSourceHolderUid = getMediaSourceHolderUid(id.periodUid);
-    MediaSource.MediaPeriodId childMediaPeriodId =
-        id.copyWithPeriodUid(getChildPeriodUid(id.periodUid));
-    MediaSourceHolder holder = Assertions.checkNotNull(mediaSourceByUid.get(mediaSourceHolderUid));
-    enableMediaSource(holder);
-    holder.activeMediaPeriodIds.add(childMediaPeriodId);
-    MediaPeriod mediaPeriod =
-        holder.mediaSource.createPeriod(childMediaPeriodId, allocator, startPositionUs);
-    mediaSourceByMediaPeriod.put(mediaPeriod, holder);
-    disableUnusedMediaSources();
-    return mediaPeriod;
-  }
-
-  /**
-   * Releases the period.
-   *
-   * @param mediaPeriod The period to release.
-   */
-  public void releasePeriod(MediaPeriod mediaPeriod) {
-    MediaSourceHolder holder =
-        Assertions.checkNotNull(mediaSourceByMediaPeriod.remove(mediaPeriod));
-    holder.mediaSource.releasePeriod(mediaPeriod);
-    holder.activeMediaPeriodIds.remove(((MaskingMediaPeriod) mediaPeriod).id);
-    if (!mediaSourceByMediaPeriod.isEmpty()) {
-      disableUnusedMediaSources();
-    }
-    maybeReleaseChildSource(holder);
-  }
-
-  /** Releases the playlist. */
-  public void release() {
-    for (MediaSourceAndListener childSource : childSources.values()) {
-      try {
-        childSource.mediaSource.releaseSource(childSource.caller);
-      } catch (RuntimeException e) {
-        // There's nothing we can do.
-        Log.e(TAG, "Failed to release child source.", e);
-      }
-      childSource.mediaSource.removeEventListener(childSource.eventListener);
-      childSource.mediaSource.removeDrmEventListener(childSource.eventListener);
-    }
-    childSources.clear();
-    enabledMediaSourceHolders.clear();
-    isPrepared = false;
-  }
-
-  /** Creates a timeline reflecting the current state of the playlist. */
-  public Timeline createTimeline() {
-    if (mediaSourceHolders.isEmpty()) {
-      return Timeline.EMPTY;
-    }
-    int windowOffset = 0;
-    for (int i = 0; i < mediaSourceHolders.size(); i++) {
-      MediaSourceHolder mediaSourceHolder = mediaSourceHolders.get(i);
-      mediaSourceHolder.firstWindowIndexInChild = windowOffset;
-      windowOffset += mediaSourceHolder.mediaSource.getTimeline().getWindowCount();
-    }
-    return new PlaylistTimeline(mediaSourceHolders, shuffleOrder);
-  }
-
-  // Internal methods.
-
-  private void enableMediaSource(MediaSourceHolder mediaSourceHolder) {
-    enabledMediaSourceHolders.add(mediaSourceHolder);
-    @Nullable MediaSourceAndListener enabledChild = childSources.get(mediaSourceHolder);
-    if (enabledChild != null) {
-      enabledChild.mediaSource.enable(enabledChild.caller);
-    }
-  }
-
-  private void disableUnusedMediaSources() {
-    Iterator<MediaSourceHolder> iterator = enabledMediaSourceHolders.iterator();
-    while (iterator.hasNext()) {
-      MediaSourceHolder holder = iterator.next();
-      if (holder.activeMediaPeriodIds.isEmpty()) {
-        disableChildSource(holder);
-        iterator.remove();
-      }
-    }
-  }
-
-  private void disableChildSource(MediaSourceHolder holder) {
-    @Nullable MediaSourceAndListener disabledChild = childSources.get(holder);
-    if (disabledChild != null) {
-      disabledChild.mediaSource.disable(disabledChild.caller);
-    }
-  }
-
-  private void removeMediaSourcesInternal(int fromIndex, int toIndex) {
-    for (int index = toIndex - 1; index >= fromIndex; index--) {
-      MediaSourceHolder holder = mediaSourceHolders.remove(index);
-      mediaSourceByUid.remove(holder.uid);
-      Timeline oldTimeline = holder.mediaSource.getTimeline();
-      correctOffsets(
-          /* startIndex= */ index, /* windowOffsetUpdate= */ -oldTimeline.getWindowCount());
-      holder.isRemoved = true;
-      if (isPrepared) {
-        maybeReleaseChildSource(holder);
-      }
-    }
-  }
-
-  private void correctOffsets(int startIndex, int windowOffsetUpdate) {
-    for (int i = startIndex; i < mediaSourceHolders.size(); i++) {
-      MediaSourceHolder mediaSourceHolder = mediaSourceHolders.get(i);
-      mediaSourceHolder.firstWindowIndexInChild += windowOffsetUpdate;
-    }
-  }
-
-  // Internal methods to manage child sources.
-
-  @Nullable
-  private static MediaSource.MediaPeriodId getMediaPeriodIdForChildMediaPeriodId(
-      MediaSourceHolder mediaSourceHolder, MediaSource.MediaPeriodId mediaPeriodId) {
-    for (int i = 0; i < mediaSourceHolder.activeMediaPeriodIds.size(); i++) {
-      // Ensure the reported media period id has the same window sequence number as the one created
-      // by this media source. Otherwise it does not belong to this child source.
-      if (mediaSourceHolder.activeMediaPeriodIds.get(i).windowSequenceNumber
-          == mediaPeriodId.windowSequenceNumber) {
-        Object periodUid = getPeriodUid(mediaSourceHolder, mediaPeriodId.periodUid);
-        return mediaPeriodId.copyWithPeriodUid(periodUid);
-      }
-    }
-    return null;
-  }
-
-  private static int getWindowIndexForChildWindowIndex(
-      MediaSourceHolder mediaSourceHolder, int windowIndex) {
-    return windowIndex + mediaSourceHolder.firstWindowIndexInChild;
-  }
-
-  private void prepareChildSource(MediaSourceHolder holder) {
-    MediaSource mediaSource = holder.mediaSource;
-    MediaSource.MediaSourceCaller caller =
-        (source, timeline) -> mediaSourceListInfoListener.onPlaylistUpdateRequested();
-    ForwardingEventListener eventListener = new ForwardingEventListener(holder);
-    childSources.put(holder, new MediaSourceAndListener(mediaSource, caller, eventListener));
-    mediaSource.addEventListener(Util.createHandlerForCurrentOrMainLooper(), eventListener);
-    mediaSource.addDrmEventListener(Util.createHandlerForCurrentOrMainLooper(), eventListener);
-    mediaSource.prepareSource(caller, mediaTransferListener, playerId);
-  }
-
-  private void maybeReleaseChildSource(MediaSourceHolder mediaSourceHolder) {
-    // Release if the source has been removed from the playlist and no periods are still active.
-    if (mediaSourceHolder.isRemoved && mediaSourceHolder.activeMediaPeriodIds.isEmpty()) {
-      MediaSourceAndListener removedChild =
-          Assertions.checkNotNull(childSources.remove(mediaSourceHolder));
-      removedChild.mediaSource.releaseSource(removedChild.caller);
-      removedChild.mediaSource.removeEventListener(removedChild.eventListener);
-      removedChild.mediaSource.removeDrmEventListener(removedChild.eventListener);
-      enabledMediaSourceHolders.remove(mediaSourceHolder);
-    }
-  }
-
-  /** Return uid of media source holder from period uid of concatenated source. */
-  private static Object getMediaSourceHolderUid(Object periodUid) {
-    return PlaylistTimeline.getChildTimelineUidFromConcatenatedUid(periodUid);
-  }
-
-  /** Return uid of child period from period uid of concatenated source. */
-  private static Object getChildPeriodUid(Object periodUid) {
-    return PlaylistTimeline.getChildPeriodUidFromConcatenatedUid(periodUid);
-  }
-
-  private static Object getPeriodUid(MediaSourceHolder holder, Object childPeriodUid) {
-    return PlaylistTimeline.getConcatenatedUid(holder.uid, childPeriodUid);
-  }
-
-  /** Data class to hold playlist media sources together with meta data needed to process them. */
-  /* package */ static final class MediaSourceHolder implements MediaSourceInfoHolder {
-
-    public final MaskingMediaSource mediaSource;
-    public final Object uid;
-    public final List<MediaSource.MediaPeriodId> activeMediaPeriodIds;
-
-    public int firstWindowIndexInChild;
-    public boolean isRemoved;
-
-    public MediaSourceHolder(MediaSource mediaSource, boolean useLazyPreparation) {
-      this.mediaSource = new MaskingMediaSource(mediaSource, useLazyPreparation);
-      this.activeMediaPeriodIds = new ArrayList<>();
-      this.uid = new Object();
-    }
-
-    public void reset(int firstWindowIndexInChild) {
-      this.firstWindowIndexInChild = firstWindowIndexInChild;
-      this.isRemoved = false;
-      this.activeMediaPeriodIds.clear();
-    }
-
-    @Override
-    public Object getUid() {
-      return uid;
-    }
-
-    @Override
-    public Timeline getTimeline() {
-      return mediaSource.getTimeline();
-    }
-  }
-
-  private static final class MediaSourceAndListener {
-
-    public final MediaSource mediaSource;
-    public final MediaSource.MediaSourceCaller caller;
-    public final ForwardingEventListener eventListener;
-
-    public MediaSourceAndListener(
-        MediaSource mediaSource,
-        MediaSource.MediaSourceCaller caller,
-        ForwardingEventListener eventListener) {
-      this.mediaSource = mediaSource;
-      this.caller = caller;
-      this.eventListener = eventListener;
-    }
-  }
-
-  private final class ForwardingEventListener
-      implements MediaSourceEventListener, DrmSessionEventListener {
-
-    private final MediaSourceList.MediaSourceHolder id;
-    private MediaSourceEventListener.EventDispatcher mediaSourceEventDispatcher;
-    private DrmSessionEventListener.EventDispatcher drmEventDispatcher;
-
-    public ForwardingEventListener(MediaSourceList.MediaSourceHolder id) {
-      mediaSourceEventDispatcher = MediaSourceList.this.mediaSourceEventDispatcher;
-      drmEventDispatcher = MediaSourceList.this.drmEventDispatcher;
-      this.id = id;
-    }
-
-    // MediaSourceEventListener implementation
-
-    @Override
-    public void onLoadStarted(
-        int windowIndex,
-        @Nullable MediaSource.MediaPeriodId mediaPeriodId,
-        LoadEventInfo loadEventData,
-        MediaLoadData mediaLoadData) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        mediaSourceEventDispatcher.loadStarted(loadEventData, mediaLoadData);
-      }
-    }
-
-    @Override
-    public void onLoadCompleted(
-        int windowIndex,
-        @Nullable MediaSource.MediaPeriodId mediaPeriodId,
-        LoadEventInfo loadEventData,
-        MediaLoadData mediaLoadData) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        mediaSourceEventDispatcher.loadCompleted(loadEventData, mediaLoadData);
-      }
-    }
-
-    @Override
-    public void onLoadCanceled(
-        int windowIndex,
-        @Nullable MediaSource.MediaPeriodId mediaPeriodId,
-        LoadEventInfo loadEventData,
-        MediaLoadData mediaLoadData) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        mediaSourceEventDispatcher.loadCanceled(loadEventData, mediaLoadData);
-      }
-    }
-
-    @Override
-    public void onLoadError(
-        int windowIndex,
-        @Nullable MediaSource.MediaPeriodId mediaPeriodId,
-        LoadEventInfo loadEventData,
-        MediaLoadData mediaLoadData,
-        IOException error,
-        boolean wasCanceled) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        mediaSourceEventDispatcher.loadError(loadEventData, mediaLoadData, error, wasCanceled);
-      }
-    }
-
-    @Override
-    public void onUpstreamDiscarded(
-        int windowIndex,
-        @Nullable MediaSource.MediaPeriodId mediaPeriodId,
-        MediaLoadData mediaLoadData) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        mediaSourceEventDispatcher.upstreamDiscarded(mediaLoadData);
-      }
-    }
-
-    @Override
-    public void onDownstreamFormatChanged(
-        int windowIndex,
-        @Nullable MediaSource.MediaPeriodId mediaPeriodId,
-        MediaLoadData mediaLoadData) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        mediaSourceEventDispatcher.downstreamFormatChanged(mediaLoadData);
-      }
-    }
-
-    // DrmSessionEventListener implementation
-
-    @Override
-    public void onDrmSessionAcquired(
-        int windowIndex,
-        @Nullable MediaSource.MediaPeriodId mediaPeriodId,
-        @DrmSession.State int state) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        drmEventDispatcher.drmSessionAcquired(state);
-      }
-    }
-
-    @Override
-    public void onDrmKeysLoaded(
-        int windowIndex, @Nullable MediaSource.MediaPeriodId mediaPeriodId) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        drmEventDispatcher.drmKeysLoaded();
-      }
-    }
-
-    @Override
-    public void onDrmSessionManagerError(
-        int windowIndex, @Nullable MediaSource.MediaPeriodId mediaPeriodId, Exception error) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        drmEventDispatcher.drmSessionManagerError(error);
-      }
-    }
-
-    @Override
-    public void onDrmKeysRestored(
-        int windowIndex, @Nullable MediaSource.MediaPeriodId mediaPeriodId) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        drmEventDispatcher.drmKeysRestored();
-      }
-    }
-
-    @Override
-    public void onDrmKeysRemoved(
-        int windowIndex, @Nullable MediaSource.MediaPeriodId mediaPeriodId) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        drmEventDispatcher.drmKeysRemoved();
-      }
-    }
-
-    @Override
-    public void onDrmSessionReleased(
-        int windowIndex, @Nullable MediaSource.MediaPeriodId mediaPeriodId) {
-      if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
-        drmEventDispatcher.drmSessionReleased();
-      }
-    }
-
-    /** Updates the event dispatcher and returns whether the event should be dispatched. */
-    private boolean maybeUpdateEventDispatcher(
-        int childWindowIndex, @Nullable MediaSource.MediaPeriodId childMediaPeriodId) {
-      @Nullable MediaSource.MediaPeriodId mediaPeriodId = null;
-      if (childMediaPeriodId != null) {
-        mediaPeriodId = getMediaPeriodIdForChildMediaPeriodId(id, childMediaPeriodId);
-        if (mediaPeriodId == null) {
-          // Media period not found. Ignore event.
-          return false;
+        val startIndex = Math.min(fromIndex, newFromIndex)
+        val newEndIndex = newFromIndex + (toIndex - fromIndex) - 1
+        val endIndex = Math.max(newEndIndex, toIndex - 1)
+        var windowOffset = mediaSourceHolders[startIndex].firstWindowIndexInChild
+        Util.moveItems(mediaSourceHolders, fromIndex, toIndex, newFromIndex)
+        for (i in startIndex..endIndex) {
+            val holder = mediaSourceHolders[i]
+            holder.firstWindowIndexInChild = windowOffset
+            windowOffset += holder.mediaSource.timeline.windowCount
         }
-      }
-      int windowIndex = getWindowIndexForChildWindowIndex(id, childWindowIndex);
-      if (mediaSourceEventDispatcher.windowIndex != windowIndex
-          || !Util.areEqual(mediaSourceEventDispatcher.mediaPeriodId, mediaPeriodId)) {
-        mediaSourceEventDispatcher =
-            MediaSourceList.this.mediaSourceEventDispatcher.withParameters(
-                windowIndex, mediaPeriodId, /* mediaTimeOffsetMs= */ 0L);
-      }
-      if (drmEventDispatcher.windowIndex != windowIndex
-          || !Util.areEqual(drmEventDispatcher.mediaPeriodId, mediaPeriodId)) {
-        drmEventDispatcher =
-            MediaSourceList.this.drmEventDispatcher.withParameters(windowIndex, mediaPeriodId);
-      }
-      return true;
+        return createTimeline()
     }
-  }
+
+    /** Clears the playlist. */
+    fun clear(shuffleOrder: ShuffleOrder?): Timeline {
+        this.shuffleOrder = shuffleOrder ?: this.shuffleOrder.cloneAndClear()
+        removeMediaSourcesInternal(/* fromIndex= */ 0, /* toIndex= */ size)
+        return createTimeline()
+    }
+
+    /** Returns the number of media sources in the playlist. */
+    val size: Int
+        get() = mediaSourceHolders.size
+
+    /**
+     * Sets a new shuffle order to use when shuffling the child media sources.
+     *
+     * @param shuffleOrder A [ShuffleOrder].
+     */
+    fun setShuffleOrder(shuffleOrder: ShuffleOrder): Timeline {
+        var newShuffleOrder = shuffleOrder
+        val currentSize = size
+        if (newShuffleOrder.getLength() != currentSize) {
+            newShuffleOrder = newShuffleOrder.cloneAndClear()
+                .cloneAndInsert(/* insertionIndex= */ 0, /* insertionCount= */ currentSize)
+        }
+        this.shuffleOrder = newShuffleOrder
+        return createTimeline()
+    }
+
+    /** Prepares the playlist. */
+    fun prepare(mediaTransferListener: TransferListener?) {
+        Assertions.checkState(!isPrepared)
+        this.mediaTransferListener = mediaTransferListener
+        for (i in mediaSourceHolders.indices) {
+            val mediaSourceHolder = mediaSourceHolders[i]
+            prepareChildSource(mediaSourceHolder)
+            enabledMediaSourceHolders.add(mediaSourceHolder)
+        }
+        isPrepared = true
+    }
+
+    /**
+     * Returns a new [MediaPeriod] identified by [id].
+     *
+     * @param id The identifier of the period.
+     * @param allocator An [Allocator] from which to obtain media buffer allocations.
+     * @param startPositionUs The expected start position, in microseconds.
+     * @return A new [MediaPeriod].
+     */
+    fun createPeriod(
+        id: MediaSource.MediaPeriodId, allocator: Allocator, startPositionUs: Long
+    ): MediaPeriod {
+        val mediaSourceHolderUid = getMediaSourceHolderUid(id.periodUid)
+        val childMediaPeriodId = id.copyWithPeriodUid(getChildPeriodUid(id.periodUid))
+        val holder = Assertions.checkNotNull(mediaSourceByUid[mediaSourceHolderUid])!!
+        enableMediaSource(holder)
+        holder.activeMediaPeriodIds.add(childMediaPeriodId)
+        val mediaPeriod =
+            holder.mediaSource.createPeriod(childMediaPeriodId, allocator, startPositionUs)
+        mediaSourceByMediaPeriod[mediaPeriod] = holder
+        disableUnusedMediaSources()
+        return mediaPeriod
+    }
+
+    /**
+     * Releases the period.
+     *
+     * @param mediaPeriod The period to release.
+     */
+    fun releasePeriod(mediaPeriod: MediaPeriod) {
+        val holder = Assertions.checkNotNull(mediaSourceByMediaPeriod.remove(mediaPeriod))!!
+        holder.mediaSource.releasePeriod(mediaPeriod)
+        holder.activeMediaPeriodIds.remove((mediaPeriod as MaskingMediaPeriod).id)
+        if (mediaSourceByMediaPeriod.isNotEmpty()) {
+            disableUnusedMediaSources()
+        }
+        maybeReleaseChildSource(holder)
+    }
+
+    /** Releases the playlist. */
+    fun release() {
+        for (childSource in childSources.values) {
+            try {
+                childSource.mediaSource.releaseSource(childSource.caller)
+            } catch (e: RuntimeException) {
+                Log.e(TAG, "Failed to release child source.", e)
+            }
+            childSource.mediaSource.removeEventListener(childSource.eventListener)
+            childSource.mediaSource.removeDrmEventListener(childSource.eventListener)
+        }
+        childSources.clear()
+        enabledMediaSourceHolders.clear()
+        isPrepared = false
+    }
+
+    /** Creates a timeline reflecting the current state of the playlist. */
+    fun createTimeline(): Timeline {
+        if (mediaSourceHolders.isEmpty()) {
+            return Timeline.EMPTY
+        }
+        var windowOffset = 0
+        for (i in mediaSourceHolders.indices) {
+            val mediaSourceHolder = mediaSourceHolders[i]
+            mediaSourceHolder.firstWindowIndexInChild = windowOffset
+            windowOffset += mediaSourceHolder.mediaSource.timeline.windowCount
+        }
+        return PlaylistTimeline(mediaSourceHolders, shuffleOrder)
+    }
+
+    private fun enableMediaSource(mediaSourceHolder: MediaSourceHolder) {
+        enabledMediaSourceHolders.add(mediaSourceHolder)
+        val enabledChild = childSources[mediaSourceHolder]
+        enabledChild?.mediaSource?.enable(enabledChild.caller)
+    }
+
+    private fun disableUnusedMediaSources() {
+        val iterator = enabledMediaSourceHolders.iterator()
+        while (iterator.hasNext()) {
+            val holder = iterator.next()
+            if (holder.activeMediaPeriodIds.isEmpty()) {
+                disableChildSource(holder)
+                iterator.remove()
+            }
+        }
+    }
+
+    private fun disableChildSource(holder: MediaSourceHolder) {
+        val disabledChild = childSources[holder]
+        disabledChild?.mediaSource?.disable(disabledChild.caller)
+    }
+
+    private fun removeMediaSourcesInternal(fromIndex: Int, toIndex: Int) {
+        for (index in toIndex - 1 downTo fromIndex) {
+            val holder = mediaSourceHolders.removeAt(index)
+            mediaSourceByUid.remove(holder.uid)
+            val oldTimeline = holder.mediaSource.timeline
+            correctOffsets(/* startIndex= */ index, /* windowOffsetUpdate= */
+                -oldTimeline.windowCount
+            )
+            holder.isRemoved = true
+            if (isPrepared) {
+                maybeReleaseChildSource(holder)
+            }
+        }
+    }
+
+    private fun correctOffsets(startIndex: Int, windowOffsetUpdate: Int) {
+        for (i in startIndex until mediaSourceHolders.size) {
+            val mediaSourceHolder = mediaSourceHolders[i]
+            mediaSourceHolder.firstWindowIndexInChild += windowOffsetUpdate
+        }
+    }
+
+    private fun prepareChildSource(holder: MediaSourceHolder) {
+        val mediaSource = holder.mediaSource
+        val caller = object : MediaSource.MediaSourceCaller {
+            override fun onSourceInfoRefreshed(source: MediaSource?, timeline: Timeline?) {
+                mediaSourceListInfoListener.onPlaylistUpdateRequested()
+            }
+        }
+        val eventListener = ForwardingEventListener(holder)
+        childSources[holder] = MediaSourceAndListener(mediaSource, caller, eventListener)
+        mediaSource.addEventListener(Util.createHandlerForCurrentOrMainLooper(), eventListener)
+        mediaSource.addDrmEventListener(Util.createHandlerForCurrentOrMainLooper(), eventListener)
+        mediaSource.prepareSource(caller, mediaTransferListener, playerId)
+    }
+
+    private fun maybeReleaseChildSource(mediaSourceHolder: MediaSourceHolder) {
+        if (mediaSourceHolder.isRemoved && mediaSourceHolder.activeMediaPeriodIds.isEmpty()) {
+            val removedChild = Assertions.checkNotNull(childSources.remove(mediaSourceHolder))!!
+            removedChild.mediaSource.releaseSource(removedChild.caller)
+            removedChild.mediaSource.removeEventListener(removedChild.eventListener)
+            removedChild.mediaSource.removeDrmEventListener(removedChild.eventListener)
+            enabledMediaSourceHolders.remove(mediaSourceHolder)
+        }
+    }
+
+    /** Data class to hold playlist media sources together with meta data needed to process them. */
+    class MediaSourceHolder(
+        mediaSource: MediaSource, useLazyPreparation: Boolean
+    ) : MediaSourceInfoHolder {
+
+        @JvmField
+        val mediaSource: MaskingMediaSource = MaskingMediaSource(mediaSource, useLazyPreparation)
+
+        @JvmField
+        val uid: Any = Any()
+
+        @JvmField
+        val activeMediaPeriodIds: MutableList<MediaSource.MediaPeriodId> = ArrayList()
+
+        @JvmField
+        var firstWindowIndexInChild: Int = 0
+
+        @JvmField
+        var isRemoved: Boolean = false
+
+        fun reset(firstWindowIndexInChild: Int) {
+            this.firstWindowIndexInChild = firstWindowIndexInChild
+            this.isRemoved = false
+            this.activeMediaPeriodIds.clear()
+        }
+
+        override fun getUid(): Any = uid
+
+        override fun getTimeline(): Timeline = mediaSource.timeline
+    }
+
+    private class MediaSourceAndListener(
+        val mediaSource: MediaSource,
+        val caller: MediaSource.MediaSourceCaller,
+        val eventListener: ForwardingEventListener
+    )
+
+    private inner class ForwardingEventListener(
+        private val id: MediaSourceHolder
+    ) : MediaSourceEventListener, DrmSessionEventListener {
+
+        private var mediaSourceEventDispatcher: MediaSourceEventListener.EventDispatcher =
+            this@MediaSourceList.mediaSourceEventDispatcher
+        private var drmEventDispatcher: DrmSessionEventListener.EventDispatcher =
+            this@MediaSourceList.drmEventDispatcher
+
+        override fun onLoadStarted(
+            windowIndex: Int,
+            mediaPeriodId: MediaSource.MediaPeriodId?,
+            loadEventInfo: LoadEventInfo?,
+            mediaLoadData: MediaLoadData?
+        ) {
+            if (maybeUpdateEventDispatcher(
+                    windowIndex, mediaPeriodId
+                ) && loadEventInfo != null && mediaLoadData != null
+            ) {
+                mediaSourceEventDispatcher.loadStarted(loadEventInfo, mediaLoadData)
+            }
+        }
+
+        override fun onLoadCompleted(
+            windowIndex: Int,
+            mediaPeriodId: MediaSource.MediaPeriodId?,
+            loadEventInfo: LoadEventInfo?,
+            mediaLoadData: MediaLoadData?
+        ) {
+            if (maybeUpdateEventDispatcher(
+                    windowIndex, mediaPeriodId
+                ) && loadEventInfo != null && mediaLoadData != null
+            ) {
+                mediaSourceEventDispatcher.loadCompleted(loadEventInfo, mediaLoadData)
+            }
+        }
+
+        override fun onLoadCanceled(
+            windowIndex: Int,
+            mediaPeriodId: MediaSource.MediaPeriodId?,
+            loadEventInfo: LoadEventInfo?,
+            mediaLoadData: MediaLoadData?
+        ) {
+            if (maybeUpdateEventDispatcher(
+                    windowIndex, mediaPeriodId
+                ) && loadEventInfo != null && mediaLoadData != null
+            ) {
+                mediaSourceEventDispatcher.loadCanceled(loadEventInfo, mediaLoadData)
+            }
+        }
+
+        override fun onLoadError(
+            windowIndex: Int,
+            mediaPeriodId: MediaSource.MediaPeriodId?,
+            loadEventInfo: LoadEventInfo?,
+            mediaLoadData: MediaLoadData?,
+            error: IOException?,
+            wasCanceled: Boolean
+        ) {
+            if (maybeUpdateEventDispatcher(
+                    windowIndex, mediaPeriodId
+                ) && loadEventInfo != null && mediaLoadData != null && error != null
+            ) {
+                mediaSourceEventDispatcher.loadError(
+                    loadEventInfo, mediaLoadData, error, wasCanceled
+                )
+            }
+        }
+
+        override fun onUpstreamDiscarded(
+            windowIndex: Int,
+            mediaPeriodId: MediaSource.MediaPeriodId?,
+            mediaLoadData: MediaLoadData?
+        ) {
+            if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId) && mediaLoadData != null) {
+                mediaSourceEventDispatcher.upstreamDiscarded(mediaLoadData)
+            }
+        }
+
+        override fun onDownstreamFormatChanged(
+            windowIndex: Int,
+            mediaPeriodId: MediaSource.MediaPeriodId?,
+            mediaLoadData: MediaLoadData?
+        ) {
+            if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId) && mediaLoadData != null) {
+                mediaSourceEventDispatcher.downstreamFormatChanged(mediaLoadData)
+            }
+        }
+
+        override fun onDrmSessionAcquired(
+            windowIndex: Int,
+            mediaPeriodId: MediaSource.MediaPeriodId?,
+            @DrmSession.State state: Int
+        ) {
+            if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
+                drmEventDispatcher.drmSessionAcquired(state)
+            }
+        }
+
+        override fun onDrmKeysLoaded(
+            windowIndex: Int, mediaPeriodId: MediaSource.MediaPeriodId?
+        ) {
+            if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
+                drmEventDispatcher.drmKeysLoaded()
+            }
+        }
+
+        override fun onDrmSessionManagerError(
+            windowIndex: Int, mediaPeriodId: MediaSource.MediaPeriodId?, error: Exception?
+        ) {
+            if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId) && error != null) {
+                drmEventDispatcher.drmSessionManagerError(error)
+            }
+        }
+
+        override fun onDrmKeysRestored(
+            windowIndex: Int, mediaPeriodId: MediaSource.MediaPeriodId?
+        ) {
+            if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
+                drmEventDispatcher.drmKeysRestored()
+            }
+        }
+
+        override fun onDrmKeysRemoved(
+            windowIndex: Int, mediaPeriodId: MediaSource.MediaPeriodId?
+        ) {
+            if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
+                drmEventDispatcher.drmKeysRemoved()
+            }
+        }
+
+        override fun onDrmSessionReleased(
+            windowIndex: Int, mediaPeriodId: MediaSource.MediaPeriodId?
+        ) {
+            if (maybeUpdateEventDispatcher(windowIndex, mediaPeriodId)) {
+                drmEventDispatcher.drmSessionReleased()
+            }
+        }
+
+        private fun maybeUpdateEventDispatcher(
+            childWindowIndex: Int, childMediaPeriodId: MediaSource.MediaPeriodId?
+        ): Boolean {
+            var mediaPeriodId: MediaSource.MediaPeriodId? = null
+            if (childMediaPeriodId != null) {
+                mediaPeriodId = getMediaPeriodIdForChildMediaPeriodId(id, childMediaPeriodId)
+                if (mediaPeriodId == null) {
+                    return false
+                }
+            }
+            val windowIndex = getWindowIndexForChildWindowIndex(id, childWindowIndex)
+            if (mediaSourceEventDispatcher.windowIndex != windowIndex || !Util.areEqual(
+                    mediaSourceEventDispatcher.mediaPeriodId, mediaPeriodId
+                )
+            ) {
+                mediaSourceEventDispatcher =
+                    this@MediaSourceList.mediaSourceEventDispatcher.withParameters(
+                        windowIndex, mediaPeriodId, /* mediaTimeOffsetMs= */ 0L
+                    )
+            }
+            if (drmEventDispatcher.windowIndex != windowIndex || !Util.areEqual(
+                    drmEventDispatcher.mediaPeriodId, mediaPeriodId
+                )
+            ) {
+                val newDispatcher = this@MediaSourceList.drmEventDispatcher.withParameters(
+                    windowIndex, mediaPeriodId
+                )
+                if (newDispatcher != null) {
+                    drmEventDispatcher = newDispatcher
+                }
+            }
+            return true
+        }
+    }
+
+    companion object {
+        private const val TAG = "MediaSourceList"
+
+        private fun getMediaPeriodIdForChildMediaPeriodId(
+            mediaSourceHolder: MediaSourceHolder, mediaPeriodId: MediaSource.MediaPeriodId
+        ): MediaSource.MediaPeriodId? {
+            for (i in mediaSourceHolder.activeMediaPeriodIds.indices) {
+                if (mediaSourceHolder.activeMediaPeriodIds[i].windowSequenceNumber == mediaPeriodId.windowSequenceNumber) {
+                    val periodUid = getPeriodUid(mediaSourceHolder, mediaPeriodId.periodUid)
+                    return mediaPeriodId.copyWithPeriodUid(periodUid)
+                }
+            }
+            return null
+        }
+
+        private fun getWindowIndexForChildWindowIndex(
+            mediaSourceHolder: MediaSourceHolder, windowIndex: Int
+        ): Int {
+            return windowIndex + mediaSourceHolder.firstWindowIndexInChild
+        }
+
+        private fun getMediaSourceHolderUid(periodUid: Any): Any {
+            return AbstractConcatenatedTimeline.getChildTimelineUidFromConcatenatedUid(periodUid)
+        }
+
+        private fun getChildPeriodUid(periodUid: Any): Any {
+            return AbstractConcatenatedTimeline.getChildPeriodUidFromConcatenatedUid(periodUid)
+        }
+
+        private fun getPeriodUid(holder: MediaSourceHolder, childPeriodUid: Any): Any {
+            return AbstractConcatenatedTimeline.getConcatenatedUid(holder.uid, childPeriodUid)
+        }
+    }
 }

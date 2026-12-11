@@ -13,771 +13,463 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.dash;
+package com.google.android.exoplayer2.source.dash
 
-import static java.lang.Math.min;
-import static java.lang.annotation.ElementType.TYPE_USE;
+import android.util.Pair
+import android.util.SparseArray
+import android.util.SparseIntArray
+import androidx.annotation.IntDef
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.C.TrackType
+import com.google.android.exoplayer2.Format
+import com.google.android.exoplayer2.SeekParameters
+import com.google.android.exoplayer2.analytics.PlayerId
+import com.google.android.exoplayer2.drm.DrmSessionEventListener
+import com.google.android.exoplayer2.drm.DrmSessionManager
+import com.google.android.exoplayer2.offline.StreamKey
+import com.google.android.exoplayer2.source.CompositeSequenceableLoaderFactory
+import com.google.android.exoplayer2.source.EmptySampleStream
+import com.google.android.exoplayer2.source.MediaPeriod
+import com.google.android.exoplayer2.source.MediaSourceEventListener
+import com.google.android.exoplayer2.source.SampleStream
+import com.google.android.exoplayer2.source.SequenceableLoader
+import com.google.android.exoplayer2.source.TrackGroup
+import com.google.android.exoplayer2.source.TrackGroupArray
+import com.google.android.exoplayer2.source.chunk.ChunkSampleStream
+import com.google.android.exoplayer2.source.dash.PlayerEmsgHandler.PlayerEmsgCallback
+import com.google.android.exoplayer2.source.dash.PlayerEmsgHandler.PlayerTrackEmsgHandler
+import com.google.android.exoplayer2.source.dash.manifest.AdaptationSet
+import com.google.android.exoplayer2.source.dash.manifest.DashManifest
+import com.google.android.exoplayer2.source.dash.manifest.Descriptor
+import com.google.android.exoplayer2.source.dash.manifest.EventStream
+import com.google.android.exoplayer2.source.dash.manifest.Representation
+import com.google.android.exoplayer2.trackselection.ExoTrackSelection
+import com.google.android.exoplayer2.upstream.Allocator
+import com.google.android.exoplayer2.upstream.LoadErrorHandlingPolicy
+import com.google.android.exoplayer2.upstream.LoaderErrorThrower
+import com.google.android.exoplayer2.upstream.TransferListener
+import com.google.android.exoplayer2.util.MimeTypes
+import com.google.android.exoplayer2.util.Util
+import com.google.common.primitives.Ints
+import java.io.IOException
+import java.util.ArrayList
+import java.util.Arrays
+import java.util.IdentityHashMap
+import java.util.regex.Pattern
+import kotlin.math.min
 
-import android.util.Pair;
-import android.util.SparseArray;
-import android.util.SparseIntArray;
-import androidx.annotation.IntDef;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.SeekParameters;
-import com.google.android.exoplayer2.analytics.PlayerId;
-import com.google.android.exoplayer2.drm.DrmSessionEventListener;
-import com.google.android.exoplayer2.drm.DrmSessionManager;
-import com.google.android.exoplayer2.offline.StreamKey;
-import com.google.android.exoplayer2.source.CompositeSequenceableLoaderFactory;
-import com.google.android.exoplayer2.source.EmptySampleStream;
-import com.google.android.exoplayer2.source.MediaPeriod;
-import com.google.android.exoplayer2.source.MediaSourceEventListener;
-import com.google.android.exoplayer2.source.MediaSourceEventListener.EventDispatcher;
-import com.google.android.exoplayer2.source.SampleStream;
-import com.google.android.exoplayer2.source.SequenceableLoader;
-import com.google.android.exoplayer2.source.TrackGroup;
-import com.google.android.exoplayer2.source.TrackGroupArray;
-import com.google.android.exoplayer2.source.chunk.ChunkSampleStream;
-import com.google.android.exoplayer2.source.chunk.ChunkSampleStream.EmbeddedSampleStream;
-import com.google.android.exoplayer2.source.dash.PlayerEmsgHandler.PlayerEmsgCallback;
-import com.google.android.exoplayer2.source.dash.PlayerEmsgHandler.PlayerTrackEmsgHandler;
-import com.google.android.exoplayer2.source.dash.manifest.AdaptationSet;
-import com.google.android.exoplayer2.source.dash.manifest.DashManifest;
-import com.google.android.exoplayer2.source.dash.manifest.Descriptor;
-import com.google.android.exoplayer2.source.dash.manifest.EventStream;
-import com.google.android.exoplayer2.source.dash.manifest.Period;
-import com.google.android.exoplayer2.source.dash.manifest.Representation;
-import com.google.android.exoplayer2.trackselection.ExoTrackSelection;
-import com.google.android.exoplayer2.upstream.Allocator;
-import com.google.android.exoplayer2.upstream.LoadErrorHandlingPolicy;
-import com.google.android.exoplayer2.upstream.LoaderErrorThrower;
-import com.google.android.exoplayer2.upstream.TransferListener;
-import com.google.android.exoplayer2.util.MimeTypes;
-import com.google.android.exoplayer2.util.Util;
-import com.google.common.primitives.Ints;
-import java.io.IOException;
-import java.lang.annotation.Documented;
-import java.lang.annotation.Retention;
-import java.lang.annotation.RetentionPolicy;
-import java.lang.annotation.Target;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.IdentityHashMap;
-import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-import org.checkerframework.checker.nullness.compatqual.NullableType;
+/** A DASH [MediaPeriod]. */
+internal class DashMediaPeriod(
+    @JvmField val id: Int,
+    private var manifest: DashManifest,
+    private val baseUrlExclusionList: BaseUrlExclusionList,
+    private var periodIndex: Int,
+    private val chunkSourceFactory: DashChunkSource.Factory,
+    private val transferListener: TransferListener?,
+    private val drmSessionManager: DrmSessionManager,
+    private val drmEventDispatcher: DrmSessionEventListener.EventDispatcher,
+    private val loadErrorHandlingPolicy: LoadErrorHandlingPolicy,
+    private val mediaSourceEventDispatcher: MediaSourceEventListener.EventDispatcher,
+    private val elapsedRealtimeOffsetMs: Long,
+    private val manifestLoaderErrorThrower: LoaderErrorThrower,
+    private val allocator: Allocator,
+    private val compositeSequenceableLoaderFactory: CompositeSequenceableLoaderFactory,
+    playerEmsgCallback: PlayerEmsgCallback,
+    private val playerId: PlayerId
+) : MediaPeriod,
+    SequenceableLoader.Callback<ChunkSampleStream<DashChunkSource>>,
+    ChunkSampleStream.ReleaseCallback<DashChunkSource> {
 
-/** A DASH {@link MediaPeriod}. */
-/* package */ final class DashMediaPeriod
-    implements MediaPeriod,
-        SequenceableLoader.Callback<ChunkSampleStream<DashChunkSource>>,
-        ChunkSampleStream.ReleaseCallback<DashChunkSource> {
+  private val trackGroups: TrackGroupArray
+  private val trackGroupInfos: Array<TrackGroupInfo>
+  private val playerEmsgHandler: PlayerEmsgHandler = PlayerEmsgHandler(manifest, playerEmsgCallback, allocator)
+  private val trackEmsgHandlerBySampleStream: IdentityHashMap<ChunkSampleStream<DashChunkSource>, PlayerTrackEmsgHandler> =
+      IdentityHashMap()
 
-  // Defined by ANSI/SCTE 214-1 2016 7.2.3.
-  private static final Pattern CEA608_SERVICE_DESCRIPTOR_REGEX = Pattern.compile("CC([1-4])=(.+)");
-  // Defined by ANSI/SCTE 214-1 2016 7.2.2.
-  private static final Pattern CEA708_SERVICE_DESCRIPTOR_REGEX =
-      Pattern.compile("([1-4])=lang:(\\w+)(,.+)?");
+  private var callback: MediaPeriod.Callback? = null
+  private var sampleStreams: Array<ChunkSampleStream<DashChunkSource>>
+  private var eventSampleStreams: Array<EventSampleStream>
+  private var compositeSequenceableLoader: SequenceableLoader
+  private var eventStreams: List<EventStream>
 
-  /* package */ final int id;
-  private final DashChunkSource.Factory chunkSourceFactory;
-  @Nullable private final TransferListener transferListener;
-  private final DrmSessionManager drmSessionManager;
-  private final LoadErrorHandlingPolicy loadErrorHandlingPolicy;
-  private final BaseUrlExclusionList baseUrlExclusionList;
-  private final long elapsedRealtimeOffsetMs;
-  private final LoaderErrorThrower manifestLoaderErrorThrower;
-  private final Allocator allocator;
-  private final TrackGroupArray trackGroups;
-  private final TrackGroupInfo[] trackGroupInfos;
-  private final CompositeSequenceableLoaderFactory compositeSequenceableLoaderFactory;
-  private final PlayerEmsgHandler playerEmsgHandler;
-  private final IdentityHashMap<ChunkSampleStream<DashChunkSource>, PlayerTrackEmsgHandler>
-      trackEmsgHandlerBySampleStream;
-  private final MediaSourceEventListener.EventDispatcher mediaSourceEventDispatcher;
-  private final DrmSessionEventListener.EventDispatcher drmEventDispatcher;
-  private final PlayerId playerId;
-
-  @Nullable private Callback callback;
-  private ChunkSampleStream<DashChunkSource>[] sampleStreams;
-  private EventSampleStream[] eventSampleStreams;
-  private SequenceableLoader compositeSequenceableLoader;
-  private DashManifest manifest;
-  private int periodIndex;
-  private List<EventStream> eventStreams;
-
-  public DashMediaPeriod(
-      int id,
-      DashManifest manifest,
-      BaseUrlExclusionList baseUrlExclusionList,
-      int periodIndex,
-      DashChunkSource.Factory chunkSourceFactory,
-      @Nullable TransferListener transferListener,
-      DrmSessionManager drmSessionManager,
-      DrmSessionEventListener.EventDispatcher drmEventDispatcher,
-      LoadErrorHandlingPolicy loadErrorHandlingPolicy,
-      EventDispatcher mediaSourceEventDispatcher,
-      long elapsedRealtimeOffsetMs,
-      LoaderErrorThrower manifestLoaderErrorThrower,
-      Allocator allocator,
-      CompositeSequenceableLoaderFactory compositeSequenceableLoaderFactory,
-      PlayerEmsgCallback playerEmsgCallback,
-      PlayerId playerId) {
-    this.id = id;
-    this.manifest = manifest;
-    this.baseUrlExclusionList = baseUrlExclusionList;
-    this.periodIndex = periodIndex;
-    this.chunkSourceFactory = chunkSourceFactory;
-    this.transferListener = transferListener;
-    this.drmSessionManager = drmSessionManager;
-    this.drmEventDispatcher = drmEventDispatcher;
-    this.loadErrorHandlingPolicy = loadErrorHandlingPolicy;
-    this.mediaSourceEventDispatcher = mediaSourceEventDispatcher;
-    this.elapsedRealtimeOffsetMs = elapsedRealtimeOffsetMs;
-    this.manifestLoaderErrorThrower = manifestLoaderErrorThrower;
-    this.allocator = allocator;
-    this.compositeSequenceableLoaderFactory = compositeSequenceableLoaderFactory;
-    this.playerId = playerId;
-    playerEmsgHandler = new PlayerEmsgHandler(manifest, playerEmsgCallback, allocator);
-    sampleStreams = newSampleStreamArray(0);
-    eventSampleStreams = new EventSampleStream[0];
-    trackEmsgHandlerBySampleStream = new IdentityHashMap<>();
+  init {
+    sampleStreams = newSampleStreamArray(0)
+    eventSampleStreams = arrayOf()
     compositeSequenceableLoader =
-        compositeSequenceableLoaderFactory.createCompositeSequenceableLoader(sampleStreams);
-    Period period = manifest.getPeriod(periodIndex);
-    eventStreams = period.eventStreams;
-    Pair<TrackGroupArray, TrackGroupInfo[]> result =
-        buildTrackGroups(drmSessionManager, period.adaptationSets, eventStreams);
-    trackGroups = result.first;
-    trackGroupInfos = result.second;
+        compositeSequenceableLoaderFactory.createCompositeSequenceableLoader(*sampleStreams)!!
+    val period = manifest.getPeriod(periodIndex)
+    eventStreams = period.eventStreams
+    val result = buildTrackGroups(drmSessionManager, period.adaptationSets, eventStreams)
+    trackGroups = result.first
+    trackGroupInfos = result.second
   }
 
   /**
-   * Updates the {@link DashManifest} and the index of this period in the manifest.
+   * Updates the [DashManifest] and the index of this period in the manifest.
    *
    * @param manifest The updated manifest.
    * @param periodIndex the new index of this period in the updated manifest.
    */
-  public void updateManifest(DashManifest manifest, int periodIndex) {
-    this.manifest = manifest;
-    this.periodIndex = periodIndex;
-    playerEmsgHandler.updateManifest(manifest);
-    if (sampleStreams != null) {
-      for (ChunkSampleStream<DashChunkSource> sampleStream : sampleStreams) {
-        sampleStream.getChunkSource().updateManifest(manifest, periodIndex);
-      }
-      callback.onContinueLoadingRequested(this);
+  fun updateManifest(manifest: DashManifest, periodIndex: Int) {
+    this.manifest = manifest
+    this.periodIndex = periodIndex
+    playerEmsgHandler.updateManifest(manifest)
+    for (sampleStream in sampleStreams) {
+      sampleStream.chunkSource.updateManifest(manifest, periodIndex)
     }
-    eventStreams = manifest.getPeriod(periodIndex).eventStreams;
-    for (EventSampleStream eventSampleStream : eventSampleStreams) {
-      for (EventStream eventStream : eventStreams) {
-        if (eventStream.id().equals(eventSampleStream.eventStreamId())) {
-          int lastPeriodIndex = manifest.getPeriodCount() - 1;
+    callback?.onContinueLoadingRequested(this)
+    eventStreams = manifest.getPeriod(periodIndex).eventStreams
+    for (eventSampleStream in eventSampleStreams) {
+      for (eventStream in eventStreams) {
+        if (eventStream.id() == eventSampleStream.eventStreamId()) {
+          val lastPeriodIndex = manifest.periodCount - 1
           eventSampleStream.updateEventStream(
               eventStream,
-              /* eventStreamAppendable= */ manifest.dynamic && periodIndex == lastPeriodIndex);
-          break;
+              /* eventStreamAppendable= */ manifest.dynamic && periodIndex == lastPeriodIndex)
+          break
         }
       }
     }
   }
 
-  public void release() {
-    playerEmsgHandler.release();
-    for (ChunkSampleStream<DashChunkSource> sampleStream : sampleStreams) {
-      sampleStream.release(this);
+  fun release() {
+    playerEmsgHandler.release()
+    for (sampleStream in sampleStreams) {
+      sampleStream.release(this)
     }
-    callback = null;
+    callback = null
   }
 
   // ChunkSampleStream.ReleaseCallback implementation.
 
-  @Override
-  public synchronized void onSampleStreamReleased(ChunkSampleStream<DashChunkSource> stream) {
-    PlayerTrackEmsgHandler trackEmsgHandler = trackEmsgHandlerBySampleStream.remove(stream);
-    if (trackEmsgHandler != null) {
-      trackEmsgHandler.release();
-    }
+  @Synchronized
+  override fun onSampleStreamReleased(chunkSampleStream: ChunkSampleStream<DashChunkSource>) {
+    val trackEmsgHandler = trackEmsgHandlerBySampleStream.remove(chunkSampleStream)
+    trackEmsgHandler?.release()
   }
 
   // MediaPeriod implementation.
 
-  @Override
-  public void prepare(Callback callback, long positionUs) {
-    this.callback = callback;
-    callback.onPrepared(this);
+  override fun prepare(callback: MediaPeriod.Callback?, positionUs: Long) {
+    this.callback = callback
+    callback?.onPrepared(this)
   }
 
-  @Override
-  public void maybeThrowPrepareError() throws IOException {
-    manifestLoaderErrorThrower.maybeThrowError();
+  @Throws(IOException::class)
+  override fun maybeThrowPrepareError() {
+    manifestLoaderErrorThrower.maybeThrowError()
   }
 
-  @Override
-  public TrackGroupArray getTrackGroups() {
-    return trackGroups;
+  override fun getTrackGroups(): TrackGroupArray {
+    return trackGroups
   }
 
-  @Override
-  public List<StreamKey> getStreamKeys(List<ExoTrackSelection> trackSelections) {
-    List<AdaptationSet> manifestAdaptationSets = manifest.getPeriod(periodIndex).adaptationSets;
-    List<StreamKey> streamKeys = new ArrayList<>();
-    for (ExoTrackSelection trackSelection : trackSelections) {
-      int trackGroupIndex = trackGroups.indexOf(trackSelection.getTrackGroup());
-      TrackGroupInfo trackGroupInfo = trackGroupInfos[trackGroupIndex];
+  override fun getStreamKeys(trackSelections: List<ExoTrackSelection?>?): List<StreamKey> {
+    if (trackSelections == null) return emptyList()
+    val manifestAdaptationSets = manifest.getPeriod(periodIndex).adaptationSets
+    val streamKeys = ArrayList<StreamKey>()
+    for (trackSelection in trackSelections) {
+      if (trackSelection == null) continue
+      val trackGroupIndex = trackGroups.indexOf(trackSelection.getTrackGroup())
+      val trackGroupInfo = trackGroupInfos[trackGroupIndex]
       if (trackGroupInfo.trackGroupCategory != TrackGroupInfo.CATEGORY_PRIMARY) {
         // Ignore non-primary tracks.
-        continue;
+        continue
       }
-      int[] adaptationSetIndices = trackGroupInfo.adaptationSetIndices;
-      int[] trackIndices = new int[trackSelection.length()];
-      for (int i = 0; i < trackSelection.length(); i++) {
-        trackIndices[i] = trackSelection.getIndexInTrackGroup(i);
+      val adaptationSetIndices = trackGroupInfo.adaptationSetIndices
+      val trackIndices = IntArray(trackSelection.length())
+      for (i in 0 until trackSelection.length()) {
+        trackIndices[i] = trackSelection.getIndexInTrackGroup(i)
       }
-      Arrays.sort(trackIndices);
+      Arrays.sort(trackIndices)
 
-      int currentAdaptationSetIndex = 0;
-      int totalTracksInPreviousAdaptationSets = 0;
-      int tracksInCurrentAdaptationSet =
-          manifestAdaptationSets.get(adaptationSetIndices[0]).representations.size();
-      for (int trackIndex : trackIndices) {
+      var currentAdaptationSetIndex = 0
+      var totalTracksInPreviousAdaptationSets = 0
+      var tracksInCurrentAdaptationSet =
+          manifestAdaptationSets[adaptationSetIndices[0]].representations.size
+      for (trackIndex in trackIndices) {
         while (trackIndex >= totalTracksInPreviousAdaptationSets + tracksInCurrentAdaptationSet) {
-          currentAdaptationSetIndex++;
-          totalTracksInPreviousAdaptationSets += tracksInCurrentAdaptationSet;
+          currentAdaptationSetIndex++
+          totalTracksInPreviousAdaptationSets += tracksInCurrentAdaptationSet
           tracksInCurrentAdaptationSet =
-              manifestAdaptationSets
-                  .get(adaptationSetIndices[currentAdaptationSetIndex])
+              manifestAdaptationSets[adaptationSetIndices[currentAdaptationSetIndex]]
                   .representations
-                  .size();
+                  .size
         }
         streamKeys.add(
-            new StreamKey(
+            StreamKey(
                 periodIndex,
                 adaptationSetIndices[currentAdaptationSetIndex],
-                trackIndex - totalTracksInPreviousAdaptationSets));
+                trackIndex - totalTracksInPreviousAdaptationSets))
       }
     }
-    return streamKeys;
+    return streamKeys
   }
 
-  @Override
-  public long selectTracks(
-      @NullableType ExoTrackSelection[] selections,
-      boolean[] mayRetainStreamFlags,
-      @NullableType SampleStream[] streams,
-      boolean[] streamResetFlags,
-      long positionUs) {
-    int[] streamIndexToTrackGroupIndex = getStreamIndexToTrackGroupIndex(selections);
-    releaseDisabledStreams(selections, mayRetainStreamFlags, streams);
-    releaseOrphanEmbeddedStreams(selections, streams, streamIndexToTrackGroupIndex);
-    selectNewStreams(
-        selections, streams, streamResetFlags, positionUs, streamIndexToTrackGroupIndex);
+  override fun selectTracks(
+      selections: Array<ExoTrackSelection?>?,
+      mayRetainStreamFlags: BooleanArray?,
+      streams: Array<SampleStream?>?,
+      streamResetFlags: BooleanArray?,
+      positionUs: Long
+  ): Long {
+    val nonNullSelections = selections ?: arrayOfNulls(0)
+    val nonNullMayRetain = mayRetainStreamFlags ?: BooleanArray(0)
+    val nonNullStreams = streams ?: arrayOfNulls(0)
+    val nonNullResetFlags = streamResetFlags ?: BooleanArray(0)
 
-    ArrayList<ChunkSampleStream<DashChunkSource>> sampleStreamList = new ArrayList<>();
-    ArrayList<EventSampleStream> eventSampleStreamList = new ArrayList<>();
-    for (SampleStream sampleStream : streams) {
-      if (sampleStream instanceof ChunkSampleStream) {
-        @SuppressWarnings("unchecked")
-        ChunkSampleStream<DashChunkSource> stream =
-            (ChunkSampleStream<DashChunkSource>) sampleStream;
-        sampleStreamList.add(stream);
-      } else if (sampleStream instanceof EventSampleStream) {
-        eventSampleStreamList.add((EventSampleStream) sampleStream);
+    val streamIndexToTrackGroupIndex = getStreamIndexToTrackGroupIndex(nonNullSelections)
+    releaseDisabledStreams(nonNullSelections, nonNullMayRetain, nonNullStreams)
+    releaseOrphanEmbeddedStreams(nonNullSelections, nonNullStreams, streamIndexToTrackGroupIndex)
+    selectNewStreams(
+        nonNullSelections, nonNullStreams, nonNullResetFlags, positionUs, streamIndexToTrackGroupIndex)
+
+    val sampleStreamList = ArrayList<ChunkSampleStream<DashChunkSource>>()
+    val eventSampleStreamList = ArrayList<EventSampleStream>()
+    for (sampleStream in nonNullStreams) {
+      if (sampleStream is ChunkSampleStream<*>) {
+        @Suppress("UNCHECKED_CAST")
+        val stream = sampleStream as ChunkSampleStream<DashChunkSource>
+        sampleStreamList.add(stream)
+      } else if (sampleStream is EventSampleStream) {
+        eventSampleStreamList.add(sampleStream)
       }
     }
-    sampleStreams = newSampleStreamArray(sampleStreamList.size());
-    sampleStreamList.toArray(sampleStreams);
-    eventSampleStreams = new EventSampleStream[eventSampleStreamList.size()];
-    eventSampleStreamList.toArray(eventSampleStreams);
+    sampleStreams = newSampleStreamArray(sampleStreamList.size)
+    sampleStreamList.toArray(sampleStreams)
+    eventSampleStreams = eventSampleStreamList.toTypedArray()
 
     compositeSequenceableLoader =
-        compositeSequenceableLoaderFactory.createCompositeSequenceableLoader(sampleStreams);
-    return positionUs;
+        compositeSequenceableLoaderFactory.createCompositeSequenceableLoader(*sampleStreams)!!
+    return positionUs
   }
 
-  @Override
-  public void discardBuffer(long positionUs, boolean toKeyframe) {
-    for (ChunkSampleStream<DashChunkSource> sampleStream : sampleStreams) {
-      sampleStream.discardBuffer(positionUs, toKeyframe);
+  override fun discardBuffer(positionUs: Long, toKeyframe: Boolean) {
+    for (sampleStream in sampleStreams) {
+      sampleStream.discardBuffer(positionUs, toKeyframe)
     }
   }
 
-  @Override
-  public void reevaluateBuffer(long positionUs) {
-    compositeSequenceableLoader.reevaluateBuffer(positionUs);
+  override fun reevaluateBuffer(positionUs: Long) {
+    compositeSequenceableLoader.reevaluateBuffer(positionUs)
   }
 
-  @Override
-  public boolean continueLoading(long positionUs) {
-    return compositeSequenceableLoader.continueLoading(positionUs);
+  override fun continueLoading(positionUs: Long): Boolean {
+    return compositeSequenceableLoader.continueLoading(positionUs)
   }
 
-  @Override
-  public boolean isLoading() {
-    return compositeSequenceableLoader.isLoading();
+  override fun isLoading(): Boolean {
+    return compositeSequenceableLoader.isLoading()
   }
 
-  @Override
-  public long getNextLoadPositionUs() {
-    return compositeSequenceableLoader.getNextLoadPositionUs();
+  override fun getNextLoadPositionUs(): Long {
+    return compositeSequenceableLoader.getNextLoadPositionUs()
   }
 
-  @Override
-  public long readDiscontinuity() {
-    return C.TIME_UNSET;
+  override fun readDiscontinuity(): Long {
+    return C.TIME_UNSET
   }
 
-  @Override
-  public long getBufferedPositionUs() {
-    return compositeSequenceableLoader.getBufferedPositionUs();
+  override fun getBufferedPositionUs(): Long {
+    return compositeSequenceableLoader.getBufferedPositionUs()
   }
 
-  @Override
-  public long seekToUs(long positionUs) {
-    for (ChunkSampleStream<DashChunkSource> sampleStream : sampleStreams) {
-      sampleStream.seekToUs(positionUs);
+  override fun seekToUs(positionUs: Long): Long {
+    for (sampleStream in sampleStreams) {
+      sampleStream.seekToUs(positionUs)
     }
-    for (EventSampleStream sampleStream : eventSampleStreams) {
-      sampleStream.seekToUs(positionUs);
+    for (sampleStream in eventSampleStreams) {
+      sampleStream.seekToUs(positionUs)
     }
-    return positionUs;
+    return positionUs
   }
 
-  @Override
-  public long getAdjustedSeekPositionUs(long positionUs, SeekParameters seekParameters) {
-    for (ChunkSampleStream<DashChunkSource> sampleStream : sampleStreams) {
+  override fun getAdjustedSeekPositionUs(positionUs: Long, seekParameters: SeekParameters?): Long {
+    val parameters = seekParameters ?: SeekParameters.DEFAULT
+    for (sampleStream in sampleStreams) {
       if (sampleStream.primaryTrackType == C.TRACK_TYPE_VIDEO) {
-        return sampleStream.getAdjustedSeekPositionUs(positionUs, seekParameters);
+        return sampleStream.getAdjustedSeekPositionUs(positionUs, parameters)
       }
     }
-    return positionUs;
+    return positionUs
   }
 
   // SequenceableLoader.Callback implementation.
 
-  @Override
-  public void onContinueLoadingRequested(ChunkSampleStream<DashChunkSource> sampleStream) {
-    callback.onContinueLoadingRequested(this);
+  override fun onContinueLoadingRequested(source: ChunkSampleStream<DashChunkSource>) {
+    callback?.onContinueLoadingRequested(this)
   }
 
   // Internal methods.
 
-  private int[] getStreamIndexToTrackGroupIndex(ExoTrackSelection[] selections) {
-    int[] streamIndexToTrackGroupIndex = new int[selections.length];
-    for (int i = 0; i < selections.length; i++) {
-      if (selections[i] != null) {
-        streamIndexToTrackGroupIndex[i] = trackGroups.indexOf(selections[i].getTrackGroup());
+  private fun getStreamIndexToTrackGroupIndex(selections: Array<out ExoTrackSelection?>): IntArray {
+    val streamIndexToTrackGroupIndex = IntArray(selections.size)
+    for (i in selections.indices) {
+      val selection = selections[i]
+      if (selection != null) {
+        streamIndexToTrackGroupIndex[i] = trackGroups.indexOf(selection.getTrackGroup())
       } else {
-        streamIndexToTrackGroupIndex[i] = C.INDEX_UNSET;
+        streamIndexToTrackGroupIndex[i] = C.INDEX_UNSET
       }
     }
-    return streamIndexToTrackGroupIndex;
+    return streamIndexToTrackGroupIndex
   }
 
-  private void releaseDisabledStreams(
-      ExoTrackSelection[] selections, boolean[] mayRetainStreamFlags, SampleStream[] streams) {
-    for (int i = 0; i < selections.length; i++) {
+  private fun releaseDisabledStreams(
+      selections: Array<out ExoTrackSelection?>,
+      mayRetainStreamFlags: BooleanArray,
+      streams: Array<SampleStream?>
+  ) {
+    for (i in selections.indices) {
       if (selections[i] == null || !mayRetainStreamFlags[i]) {
-        if (streams[i] instanceof ChunkSampleStream) {
-          @SuppressWarnings("unchecked")
-          ChunkSampleStream<DashChunkSource> stream =
-              (ChunkSampleStream<DashChunkSource>) streams[i];
-          stream.release(this);
-        } else if (streams[i] instanceof EmbeddedSampleStream) {
-          ((EmbeddedSampleStream) streams[i]).release();
+        val stream = streams[i]
+        if (stream is ChunkSampleStream<*>) {
+          @Suppress("UNCHECKED_CAST")
+          (stream as ChunkSampleStream<DashChunkSource>).release(this)
+        } else if (stream is ChunkSampleStream<*>.EmbeddedSampleStream) {
+          stream.release()
         }
-        streams[i] = null;
+        streams[i] = null
       }
     }
   }
 
-  private void releaseOrphanEmbeddedStreams(
-      ExoTrackSelection[] selections, SampleStream[] streams, int[] streamIndexToTrackGroupIndex) {
-    for (int i = 0; i < selections.length; i++) {
-      if (streams[i] instanceof EmptySampleStream || streams[i] instanceof EmbeddedSampleStream) {
-        // We need to release an embedded stream if the corresponding primary stream is released.
-        int primaryStreamIndex = getPrimaryStreamIndex(i, streamIndexToTrackGroupIndex);
-        boolean mayRetainStream;
-        if (primaryStreamIndex == C.INDEX_UNSET) {
-          // If the corresponding primary stream is not selected, we may retain an existing
-          // EmptySampleStream.
-          mayRetainStream = streams[i] instanceof EmptySampleStream;
-        } else {
-          // If the corresponding primary stream is selected, we may retain the embedded stream if
-          // the stream's parent still matches.
-          mayRetainStream =
-              (streams[i] instanceof EmbeddedSampleStream)
-                  && ((EmbeddedSampleStream) streams[i]).parent == streams[primaryStreamIndex];
-        }
+  private fun releaseOrphanEmbeddedStreams(
+      selections: Array<out ExoTrackSelection?>,
+      streams: Array<SampleStream?>,
+      streamIndexToTrackGroupIndex: IntArray
+  ) {
+    for (i in selections.indices) {
+      val stream = streams[i]
+      if (stream is EmptySampleStream || stream is ChunkSampleStream<*>.EmbeddedSampleStream) {
+        val primaryStreamIndex = getPrimaryStreamIndex(i, streamIndexToTrackGroupIndex)
+        val mayRetainStream =
+            if (primaryStreamIndex == C.INDEX_UNSET) {
+              stream is EmptySampleStream
+            } else {
+              (stream is ChunkSampleStream<*>.EmbeddedSampleStream) && stream.parent == streams[primaryStreamIndex]
+            }
         if (!mayRetainStream) {
-          if (streams[i] instanceof EmbeddedSampleStream) {
-            ((EmbeddedSampleStream) streams[i]).release();
+          if (stream is ChunkSampleStream<*>.EmbeddedSampleStream) {
+            stream.release()
           }
-          streams[i] = null;
+          streams[i] = null
         }
       }
     }
   }
 
-  private void selectNewStreams(
-      ExoTrackSelection[] selections,
-      SampleStream[] streams,
-      boolean[] streamResetFlags,
-      long positionUs,
-      int[] streamIndexToTrackGroupIndex) {
-    // Create newly selected primary and event streams.
-    for (int i = 0; i < selections.length; i++) {
-      ExoTrackSelection selection = selections[i];
-      if (selection == null) {
-        continue;
-      }
+  private fun selectNewStreams(
+      selections: Array<out ExoTrackSelection?>,
+      streams: Array<SampleStream?>,
+      streamResetFlags: BooleanArray,
+      positionUs: Long,
+      streamIndexToTrackGroupIndex: IntArray
+  ) {
+    for (i in selections.indices) {
+      val selection = selections[i] ?: continue
       if (streams[i] == null) {
-        // Create new stream for selection.
-        streamResetFlags[i] = true;
-        int trackGroupIndex = streamIndexToTrackGroupIndex[i];
-        TrackGroupInfo trackGroupInfo = trackGroupInfos[trackGroupIndex];
+        streamResetFlags[i] = true
+        val trackGroupIndex = streamIndexToTrackGroupIndex[i]
+        val trackGroupInfo = trackGroupInfos[trackGroupIndex]
         if (trackGroupInfo.trackGroupCategory == TrackGroupInfo.CATEGORY_PRIMARY) {
-          streams[i] = buildSampleStream(trackGroupInfo, selection, positionUs);
+          streams[i] = buildSampleStream(trackGroupInfo, selection, positionUs)
         } else if (trackGroupInfo.trackGroupCategory == TrackGroupInfo.CATEGORY_MANIFEST_EVENTS) {
-          EventStream eventStream = eventStreams.get(trackGroupInfo.eventStreamGroupIndex);
-          Format format = selection.getTrackGroup().getFormat(0);
-          streams[i] = new EventSampleStream(eventStream, format, manifest.dynamic);
+          val eventStream = eventStreams[trackGroupInfo.eventStreamGroupIndex]
+          val format = selection.getTrackGroup()!!.getFormat(0)
+          streams[i] = EventSampleStream(eventStream, format, manifest.dynamic)
         }
-      } else if (streams[i] instanceof ChunkSampleStream) {
-        // Update selection in existing stream.
-        @SuppressWarnings("unchecked")
-        ChunkSampleStream<DashChunkSource> stream = (ChunkSampleStream<DashChunkSource>) streams[i];
-        stream.getChunkSource().updateTrackSelection(selection);
+      } else if (streams[i] is ChunkSampleStream<*>) {
+        @Suppress("UNCHECKED_CAST")
+        val stream = streams[i] as ChunkSampleStream<DashChunkSource>
+        stream.chunkSource.updateTrackSelection(selection)
       }
     }
-    // Create newly selected embedded streams from the corresponding primary stream. Note that this
-    // second pass is needed because the primary stream may not have been created yet in a first
-    // pass if the index of the primary stream is greater than the index of the embedded stream.
-    for (int i = 0; i < selections.length; i++) {
+    for (i in selections.indices) {
       if (streams[i] == null && selections[i] != null) {
-        int trackGroupIndex = streamIndexToTrackGroupIndex[i];
-        TrackGroupInfo trackGroupInfo = trackGroupInfos[trackGroupIndex];
+        val trackGroupIndex = streamIndexToTrackGroupIndex[i]
+        val trackGroupInfo = trackGroupInfos[trackGroupIndex]
         if (trackGroupInfo.trackGroupCategory == TrackGroupInfo.CATEGORY_EMBEDDED) {
-          int primaryStreamIndex = getPrimaryStreamIndex(i, streamIndexToTrackGroupIndex);
+          val primaryStreamIndex = getPrimaryStreamIndex(i, streamIndexToTrackGroupIndex)
           if (primaryStreamIndex == C.INDEX_UNSET) {
-            // If an embedded track is selected without the corresponding primary track, create an
-            // empty sample stream instead.
-            streams[i] = new EmptySampleStream();
+            streams[i] = EmptySampleStream()
           } else {
             streams[i] =
-                ((ChunkSampleStream) streams[primaryStreamIndex])
-                    .selectEmbeddedTrack(positionUs, trackGroupInfo.trackType);
+                (streams[primaryStreamIndex] as ChunkSampleStream<*>)
+                    .selectEmbeddedTrack(positionUs, trackGroupInfo.trackType)
           }
         }
       }
     }
   }
 
-  private int getPrimaryStreamIndex(int embeddedStreamIndex, int[] streamIndexToTrackGroupIndex) {
-    int embeddedTrackGroupIndex = streamIndexToTrackGroupIndex[embeddedStreamIndex];
+  private fun getPrimaryStreamIndex(
+      embeddedStreamIndex: Int,
+      streamIndexToTrackGroupIndex: IntArray
+  ): Int {
+    val embeddedTrackGroupIndex = streamIndexToTrackGroupIndex[embeddedStreamIndex]
     if (embeddedTrackGroupIndex == C.INDEX_UNSET) {
-      return C.INDEX_UNSET;
+      return C.INDEX_UNSET
     }
-    int primaryTrackGroupIndex = trackGroupInfos[embeddedTrackGroupIndex].primaryTrackGroupIndex;
-    for (int i = 0; i < streamIndexToTrackGroupIndex.length; i++) {
-      int trackGroupIndex = streamIndexToTrackGroupIndex[i];
-      if (trackGroupIndex == primaryTrackGroupIndex
-          && trackGroupInfos[trackGroupIndex].trackGroupCategory
-              == TrackGroupInfo.CATEGORY_PRIMARY) {
-        return i;
+    val primaryTrackGroupIndex = trackGroupInfos[embeddedTrackGroupIndex].primaryTrackGroupIndex
+    for (i in streamIndexToTrackGroupIndex.indices) {
+      val trackGroupIndex = streamIndexToTrackGroupIndex[i]
+      if (trackGroupIndex == primaryTrackGroupIndex &&
+          trackGroupInfos[trackGroupIndex].trackGroupCategory == TrackGroupInfo.CATEGORY_PRIMARY) {
+        return i
       }
     }
-    return C.INDEX_UNSET;
+    return C.INDEX_UNSET
   }
 
-  private static Pair<TrackGroupArray, TrackGroupInfo[]> buildTrackGroups(
-      DrmSessionManager drmSessionManager,
-      List<AdaptationSet> adaptationSets,
-      List<EventStream> eventStreams) {
-    int[][] groupedAdaptationSetIndices = getGroupedAdaptationSetIndices(adaptationSets);
-
-    int primaryGroupCount = groupedAdaptationSetIndices.length;
-    boolean[] primaryGroupHasEventMessageTrackFlags = new boolean[primaryGroupCount];
-    Format[][] primaryGroupClosedCaptionTrackFormats = new Format[primaryGroupCount][];
-    int totalEmbeddedTrackGroupCount =
-        identifyEmbeddedTracks(
-            primaryGroupCount,
-            adaptationSets,
-            groupedAdaptationSetIndices,
-            primaryGroupHasEventMessageTrackFlags,
-            primaryGroupClosedCaptionTrackFormats);
-
-    int totalGroupCount = primaryGroupCount + totalEmbeddedTrackGroupCount + eventStreams.size();
-    TrackGroup[] trackGroups = new TrackGroup[totalGroupCount];
-    TrackGroupInfo[] trackGroupInfos = new TrackGroupInfo[totalGroupCount];
-
-    int trackGroupCount =
-        buildPrimaryAndEmbeddedTrackGroupInfos(
-            drmSessionManager,
-            adaptationSets,
-            groupedAdaptationSetIndices,
-            primaryGroupCount,
-            primaryGroupHasEventMessageTrackFlags,
-            primaryGroupClosedCaptionTrackFormats,
-            trackGroups,
-            trackGroupInfos);
-
-    buildManifestEventTrackGroupInfos(eventStreams, trackGroups, trackGroupInfos, trackGroupCount);
-
-    return Pair.create(new TrackGroupArray(trackGroups), trackGroupInfos);
-  }
-
-  /**
-   * Groups adaptation sets. Two adaptations sets belong to the same group if either:
-   *
-   * <ul>
-   *   <li>One is a trick-play adaptation set and uses a {@code
-   *       http://dashif.org/guidelines/trickmode} essential or supplemental property to indicate
-   *       that the other is the main adaptation set to which it corresponds.
-   *   <li>The two adaptation sets are marked as safe for switching using {@code
-   *       urn:mpeg:dash:adaptation-set-switching:2016} supplemental properties.
-   * </ul>
-   *
-   * @param adaptationSets The adaptation sets to merge.
-   * @return An array of groups, where each group is an array of adaptation set indices.
-   */
-  private static int[][] getGroupedAdaptationSetIndices(List<AdaptationSet> adaptationSets) {
-    int adaptationSetCount = adaptationSets.size();
-    SparseIntArray adaptationSetIdToIndex = new SparseIntArray(adaptationSetCount);
-    List<List<Integer>> adaptationSetGroupedIndices = new ArrayList<>(adaptationSetCount);
-    SparseArray<List<Integer>> adaptationSetIndexToGroupedIndices =
-        new SparseArray<>(adaptationSetCount);
-
-    // Initially make each adaptation set belong to its own group. Also build the
-    // adaptationSetIdToIndex map.
-    for (int i = 0; i < adaptationSetCount; i++) {
-      adaptationSetIdToIndex.put(adaptationSets.get(i).id, i);
-      List<Integer> initialGroup = new ArrayList<>();
-      initialGroup.add(i);
-      adaptationSetGroupedIndices.add(initialGroup);
-      adaptationSetIndexToGroupedIndices.put(i, initialGroup);
-    }
-
-    // Merge adaptation set groups.
-    for (int i = 0; i < adaptationSetCount; i++) {
-      int mergedGroupIndex = i;
-      AdaptationSet adaptationSet = adaptationSets.get(i);
-
-      // Trick-play adaptation sets are merged with their corresponding main adaptation sets.
-      @Nullable
-      Descriptor trickPlayProperty = findTrickPlayProperty(adaptationSet.essentialProperties);
-      if (trickPlayProperty == null) {
-        // Trick-play can also be specified using a supplemental property.
-        trickPlayProperty = findTrickPlayProperty(adaptationSet.supplementalProperties);
-      }
-      if (trickPlayProperty != null) {
-        int mainAdaptationSetId = Integer.parseInt(trickPlayProperty.value);
-        int mainAdaptationSetIndex =
-            adaptationSetIdToIndex.get(mainAdaptationSetId, /* valueIfKeyNotFound= */ -1);
-        if (mainAdaptationSetIndex != -1) {
-          mergedGroupIndex = mainAdaptationSetIndex;
-        }
-      }
-
-      // Adaptation sets that are safe for switching are merged, using the smallest index for the
-      // merged group.
-      if (mergedGroupIndex == i) {
-        @Nullable
-        Descriptor adaptationSetSwitchingProperty =
-            findAdaptationSetSwitchingProperty(adaptationSet.supplementalProperties);
-        if (adaptationSetSwitchingProperty != null) {
-          String[] otherAdaptationSetIds = Util.split(adaptationSetSwitchingProperty.value, ",");
-          for (String adaptationSetId : otherAdaptationSetIds) {
-            int otherAdaptationSetId =
-                adaptationSetIdToIndex.get(
-                    Integer.parseInt(adaptationSetId), /* valueIfKeyNotFound= */ -1);
-            if (otherAdaptationSetId != -1) {
-              mergedGroupIndex = min(mergedGroupIndex, otherAdaptationSetId);
-            }
-          }
-        }
-      }
-
-      // Merge the groups if necessary.
-      if (mergedGroupIndex != i) {
-        List<Integer> thisGroup = adaptationSetIndexToGroupedIndices.get(i);
-        List<Integer> mergedGroup = adaptationSetIndexToGroupedIndices.get(mergedGroupIndex);
-        mergedGroup.addAll(thisGroup);
-        adaptationSetIndexToGroupedIndices.put(i, mergedGroup);
-        adaptationSetGroupedIndices.remove(thisGroup);
-      }
-    }
-
-    int[][] groupedAdaptationSetIndices = new int[adaptationSetGroupedIndices.size()][];
-    for (int i = 0; i < groupedAdaptationSetIndices.length; i++) {
-      groupedAdaptationSetIndices[i] = Ints.toArray(adaptationSetGroupedIndices.get(i));
-      // Restore the original adaptation set order within each group.
-      Arrays.sort(groupedAdaptationSetIndices[i]);
-    }
-    return groupedAdaptationSetIndices;
-  }
-
-  /**
-   * Iterates through list of primary track groups and identifies embedded tracks.
-   *
-   * @param primaryGroupCount The number of primary track groups.
-   * @param adaptationSets The list of {@link AdaptationSet} of the current DASH period.
-   * @param groupedAdaptationSetIndices The indices of {@link AdaptationSet} that belongs to the
-   *     same primary group, grouped in primary track groups order.
-   * @param primaryGroupHasEventMessageTrackFlags An output array to be filled with flags indicating
-   *     whether each of the primary track groups contains an embedded event message track.
-   * @param primaryGroupClosedCaptionTrackFormats An output array to be filled with track formats
-   *     for closed caption tracks embedded in each of the primary track groups.
-   * @return Total number of embedded track groups.
-   */
-  private static int identifyEmbeddedTracks(
-      int primaryGroupCount,
-      List<AdaptationSet> adaptationSets,
-      int[][] groupedAdaptationSetIndices,
-      boolean[] primaryGroupHasEventMessageTrackFlags,
-      Format[][] primaryGroupClosedCaptionTrackFormats) {
-    int numEmbeddedTrackGroups = 0;
-    for (int i = 0; i < primaryGroupCount; i++) {
-      if (hasEventMessageTrack(adaptationSets, groupedAdaptationSetIndices[i])) {
-        primaryGroupHasEventMessageTrackFlags[i] = true;
-        numEmbeddedTrackGroups++;
-      }
-      primaryGroupClosedCaptionTrackFormats[i] =
-          getClosedCaptionTrackFormats(adaptationSets, groupedAdaptationSetIndices[i]);
-      if (primaryGroupClosedCaptionTrackFormats[i].length != 0) {
-        numEmbeddedTrackGroups++;
-      }
-    }
-    return numEmbeddedTrackGroups;
-  }
-
-  private static int buildPrimaryAndEmbeddedTrackGroupInfos(
-      DrmSessionManager drmSessionManager,
-      List<AdaptationSet> adaptationSets,
-      int[][] groupedAdaptationSetIndices,
-      int primaryGroupCount,
-      boolean[] primaryGroupHasEventMessageTrackFlags,
-      Format[][] primaryGroupClosedCaptionTrackFormats,
-      TrackGroup[] trackGroups,
-      TrackGroupInfo[] trackGroupInfos) {
-    int trackGroupCount = 0;
-    for (int i = 0; i < primaryGroupCount; i++) {
-      int[] adaptationSetIndices = groupedAdaptationSetIndices[i];
-      List<Representation> representations = new ArrayList<>();
-      for (int adaptationSetIndex : adaptationSetIndices) {
-        representations.addAll(adaptationSets.get(adaptationSetIndex).representations);
-      }
-      Format[] formats = new Format[representations.size()];
-      for (int j = 0; j < formats.length; j++) {
-        Format format = representations.get(j).format;
-        formats[j] = format.copyWithCryptoType(drmSessionManager.getCryptoType(format));
-      }
-
-      AdaptationSet firstAdaptationSet = adaptationSets.get(adaptationSetIndices[0]);
-      String trackGroupId =
-          firstAdaptationSet.id != AdaptationSet.ID_UNSET
-              ? Integer.toString(firstAdaptationSet.id)
-              : ("unset:" + i);
-      int primaryTrackGroupIndex = trackGroupCount++;
-      int eventMessageTrackGroupIndex =
-          primaryGroupHasEventMessageTrackFlags[i] ? trackGroupCount++ : C.INDEX_UNSET;
-      int closedCaptionTrackGroupIndex =
-          primaryGroupClosedCaptionTrackFormats[i].length != 0 ? trackGroupCount++ : C.INDEX_UNSET;
-
-      trackGroups[primaryTrackGroupIndex] = new TrackGroup(trackGroupId, formats);
-      trackGroupInfos[primaryTrackGroupIndex] =
-          TrackGroupInfo.primaryTrack(
-              firstAdaptationSet.type,
-              adaptationSetIndices,
-              primaryTrackGroupIndex,
-              eventMessageTrackGroupIndex,
-              closedCaptionTrackGroupIndex);
-      if (eventMessageTrackGroupIndex != C.INDEX_UNSET) {
-        String eventMessageTrackGroupId = trackGroupId + ":emsg";
-        Format format =
-            new Format.Builder()
-                .setId(eventMessageTrackGroupId)
-                .setSampleMimeType(MimeTypes.APPLICATION_EMSG)
-                .build();
-        trackGroups[eventMessageTrackGroupIndex] = new TrackGroup(eventMessageTrackGroupId, format);
-        trackGroupInfos[eventMessageTrackGroupIndex] =
-            TrackGroupInfo.embeddedEmsgTrack(adaptationSetIndices, primaryTrackGroupIndex);
-      }
-      if (closedCaptionTrackGroupIndex != C.INDEX_UNSET) {
-        String closedCaptionTrackGroupId = trackGroupId + ":cc";
-        trackGroups[closedCaptionTrackGroupIndex] =
-            new TrackGroup(closedCaptionTrackGroupId, primaryGroupClosedCaptionTrackFormats[i]);
-        trackGroupInfos[closedCaptionTrackGroupIndex] =
-            TrackGroupInfo.embeddedClosedCaptionTrack(adaptationSetIndices, primaryTrackGroupIndex);
-      }
-    }
-    return trackGroupCount;
-  }
-
-  private static void buildManifestEventTrackGroupInfos(
-      List<EventStream> eventStreams,
-      TrackGroup[] trackGroups,
-      TrackGroupInfo[] trackGroupInfos,
-      int existingTrackGroupCount) {
-    for (int i = 0; i < eventStreams.size(); i++) {
-      EventStream eventStream = eventStreams.get(i);
-      Format format =
-          new Format.Builder()
-              .setId(eventStream.id())
-              .setSampleMimeType(MimeTypes.APPLICATION_EMSG)
-              .build();
-      String uniqueTrackGroupId = eventStream.id() + ":" + i;
-      trackGroups[existingTrackGroupCount] = new TrackGroup(uniqueTrackGroupId, format);
-      trackGroupInfos[existingTrackGroupCount++] = TrackGroupInfo.mpdEventTrack(i);
-    }
-  }
-
-  private ChunkSampleStream<DashChunkSource> buildSampleStream(
-      TrackGroupInfo trackGroupInfo, ExoTrackSelection selection, long positionUs) {
-    int embeddedTrackCount = 0;
-    boolean enableEventMessageTrack =
-        trackGroupInfo.embeddedEventMessageTrackGroupIndex != C.INDEX_UNSET;
-    TrackGroup embeddedEventMessageTrackGroup = null;
+  private fun buildSampleStream(
+      trackGroupInfo: TrackGroupInfo,
+      selection: ExoTrackSelection,
+      positionUs: Long
+  ): ChunkSampleStream<DashChunkSource> {
+    var embeddedTrackCount = 0
+    val enableEventMessageTrack =
+        trackGroupInfo.embeddedEventMessageTrackGroupIndex != C.INDEX_UNSET
+    var embeddedEventMessageTrackGroup: TrackGroup? = null
     if (enableEventMessageTrack) {
       embeddedEventMessageTrackGroup =
-          trackGroups.get(trackGroupInfo.embeddedEventMessageTrackGroupIndex);
-      embeddedTrackCount++;
+          trackGroups.get(trackGroupInfo.embeddedEventMessageTrackGroupIndex)
+      embeddedTrackCount++
     }
-    boolean enableClosedCaptionTrack =
-        trackGroupInfo.embeddedClosedCaptionTrackGroupIndex != C.INDEX_UNSET;
-    TrackGroup embeddedClosedCaptionTrackGroup = null;
+    val enableClosedCaptionTrack =
+        trackGroupInfo.embeddedClosedCaptionTrackGroupIndex != C.INDEX_UNSET
+    var embeddedClosedCaptionTrackGroup: TrackGroup? = null
     if (enableClosedCaptionTrack) {
       embeddedClosedCaptionTrackGroup =
-          trackGroups.get(trackGroupInfo.embeddedClosedCaptionTrackGroupIndex);
-      embeddedTrackCount += embeddedClosedCaptionTrackGroup.length;
+          trackGroups.get(trackGroupInfo.embeddedClosedCaptionTrackGroupIndex)
+      embeddedTrackCount += embeddedClosedCaptionTrackGroup.length
     }
 
-    Format[] embeddedTrackFormats = new Format[embeddedTrackCount];
-    int[] embeddedTrackTypes = new int[embeddedTrackCount];
-    embeddedTrackCount = 0;
+    val embeddedTrackFormats = arrayOfNulls<Format>(embeddedTrackCount)
+    val embeddedTrackTypes = IntArray(embeddedTrackCount)
+    embeddedTrackCount = 0
     if (enableEventMessageTrack) {
-      embeddedTrackFormats[embeddedTrackCount] = embeddedEventMessageTrackGroup.getFormat(0);
-      embeddedTrackTypes[embeddedTrackCount] = C.TRACK_TYPE_METADATA;
-      embeddedTrackCount++;
+      embeddedTrackFormats[embeddedTrackCount] = embeddedEventMessageTrackGroup!!.getFormat(0)
+      embeddedTrackTypes[embeddedTrackCount] = C.TRACK_TYPE_METADATA
+      embeddedTrackCount++
     }
-    List<Format> embeddedClosedCaptionTrackFormats = new ArrayList<>();
+    val embeddedClosedCaptionTrackFormats = ArrayList<Format>()
     if (enableClosedCaptionTrack) {
-      for (int i = 0; i < embeddedClosedCaptionTrackGroup.length; i++) {
-        embeddedTrackFormats[embeddedTrackCount] = embeddedClosedCaptionTrackGroup.getFormat(i);
-        embeddedTrackTypes[embeddedTrackCount] = C.TRACK_TYPE_TEXT;
-        embeddedClosedCaptionTrackFormats.add(embeddedTrackFormats[embeddedTrackCount]);
-        embeddedTrackCount++;
+      for (i in 0 until embeddedClosedCaptionTrackGroup!!.length) {
+        val format = embeddedClosedCaptionTrackGroup.getFormat(i)
+        embeddedTrackFormats[embeddedTrackCount] = format
+        embeddedTrackTypes[embeddedTrackCount] = C.TRACK_TYPE_TEXT
+        embeddedClosedCaptionTrackFormats.add(format)
+        embeddedTrackCount++
       }
     }
 
-    PlayerTrackEmsgHandler trackPlayerEmsgHandler =
-        manifest.dynamic && enableEventMessageTrack
-            ? playerEmsgHandler.newPlayerTrackEmsgHandler()
-            : null;
-    DashChunkSource chunkSource =
+    val trackPlayerEmsgHandler =
+        if (manifest.dynamic && enableEventMessageTrack)
+          playerEmsgHandler.newPlayerTrackEmsgHandler()
+        else
+          null
+    val chunkSource =
         chunkSourceFactory.createDashChunkSource(
             manifestLoaderErrorThrower,
             manifest,
@@ -791,12 +483,13 @@ import org.checkerframework.checker.nullness.compatqual.NullableType;
             embeddedClosedCaptionTrackFormats,
             trackPlayerEmsgHandler,
             transferListener,
-            playerId);
-    ChunkSampleStream<DashChunkSource> stream =
-        new ChunkSampleStream<>(
+            playerId)!!
+    @Suppress("UNCHECKED_CAST")
+    val stream =
+        ChunkSampleStream(
             trackGroupInfo.trackType,
             embeddedTrackTypes,
-            embeddedTrackFormats,
+            embeddedTrackFormats as Array<Format>,
             chunkSource,
             this,
             allocator,
@@ -804,212 +497,416 @@ import org.checkerframework.checker.nullness.compatqual.NullableType;
             drmSessionManager,
             drmEventDispatcher,
             loadErrorHandlingPolicy,
-            mediaSourceEventDispatcher);
-    synchronized (this) {
-      // The map is also accessed on the loading thread so synchronize access.
-      trackEmsgHandlerBySampleStream.put(stream, trackPlayerEmsgHandler);
+            mediaSourceEventDispatcher)
+    synchronized(this) {
+      trackEmsgHandlerBySampleStream[stream] = trackPlayerEmsgHandler
     }
-    return stream;
+    return stream
   }
 
-  @Nullable
-  private static Descriptor findAdaptationSetSwitchingProperty(List<Descriptor> descriptors) {
-    return findDescriptor(descriptors, "urn:mpeg:dash:adaptation-set-switching:2016");
-  }
+  companion object {
+    // Defined by ANSI/SCTE 214-1 2016 7.2.3.
+    private val CEA608_SERVICE_DESCRIPTOR_REGEX = Pattern.compile("CC([1-4])=(.+)")
 
-  @Nullable
-  private static Descriptor findTrickPlayProperty(List<Descriptor> descriptors) {
-    return findDescriptor(descriptors, "http://dashif.org/guidelines/trickmode");
-  }
+    // Defined by ANSI/SCTE 214-1 2016 7.2.2.
+    private val CEA708_SERVICE_DESCRIPTOR_REGEX =
+        Pattern.compile("([1-4])=lang:(\\w+)(,.+)?")
 
-  @Nullable
-  private static Descriptor findDescriptor(List<Descriptor> descriptors, String schemeIdUri) {
-    for (int i = 0; i < descriptors.size(); i++) {
-      Descriptor descriptor = descriptors.get(i);
-      if (schemeIdUri.equals(descriptor.schemeIdUri)) {
-        return descriptor;
+    private fun buildTrackGroups(
+        drmSessionManager: DrmSessionManager,
+        adaptationSets: List<AdaptationSet>,
+        eventStreams: List<EventStream>
+    ): Pair<TrackGroupArray, Array<TrackGroupInfo>> {
+      val groupedAdaptationSetIndices = getGroupedAdaptationSetIndices(adaptationSets)
+
+      val primaryGroupCount = groupedAdaptationSetIndices.size
+      val primaryGroupHasEventMessageTrackFlags = BooleanArray(primaryGroupCount)
+      val primaryGroupClosedCaptionTrackFormats = arrayOfNulls<Array<Format>>(primaryGroupCount)
+      val totalEmbeddedTrackGroupCount =
+          identifyEmbeddedTracks(
+              primaryGroupCount,
+              adaptationSets,
+              groupedAdaptationSetIndices,
+              primaryGroupHasEventMessageTrackFlags,
+              primaryGroupClosedCaptionTrackFormats)
+
+      val totalGroupCount = primaryGroupCount + totalEmbeddedTrackGroupCount + eventStreams.size
+      val trackGroups = arrayOfNulls<TrackGroup>(totalGroupCount)
+      val trackGroupInfos = arrayOfNulls<TrackGroupInfo>(totalGroupCount)
+
+      val trackGroupCount =
+          buildPrimaryAndEmbeddedTrackGroupInfos(
+              drmSessionManager,
+              adaptationSets,
+              groupedAdaptationSetIndices,
+              primaryGroupCount,
+              primaryGroupHasEventMessageTrackFlags,
+              primaryGroupClosedCaptionTrackFormats,
+              trackGroups,
+              trackGroupInfos)
+
+      buildManifestEventTrackGroupInfos(eventStreams, trackGroups, trackGroupInfos, trackGroupCount)
+
+      @Suppress("UNCHECKED_CAST")
+      return Pair.create(
+          TrackGroupArray(*(trackGroups as Array<TrackGroup>)),
+          trackGroupInfos as Array<TrackGroupInfo>)
+    }
+
+    private fun getGroupedAdaptationSetIndices(adaptationSets: List<AdaptationSet>): Array<IntArray> {
+      val adaptationSetCount = adaptationSets.size
+      val adaptationSetIdToIndex = SparseIntArray(adaptationSetCount)
+      val adaptationSetGroupedIndices = ArrayList<MutableList<Int>>(adaptationSetCount)
+      val adaptationSetIndexToGroupedIndices = SparseArray<MutableList<Int>>(adaptationSetCount)
+
+      for (i in 0 until adaptationSetCount) {
+        adaptationSetIdToIndex.put(adaptationSets[i].id, i)
+        val initialGroup = ArrayList<Int>()
+        initialGroup.add(i)
+        adaptationSetGroupedIndices.add(initialGroup)
+        adaptationSetIndexToGroupedIndices.put(i, initialGroup)
       }
-    }
-    return null;
-  }
 
-  private static boolean hasEventMessageTrack(
-      List<AdaptationSet> adaptationSets, int[] adaptationSetIndices) {
-    for (int i : adaptationSetIndices) {
-      List<Representation> representations = adaptationSets.get(i).representations;
-      for (int j = 0; j < representations.size(); j++) {
-        Representation representation = representations.get(j);
-        if (!representation.inbandEventStreams.isEmpty()) {
-          return true;
+      for (i in 0 until adaptationSetCount) {
+        var mergedGroupIndex = i
+        val adaptationSet = adaptationSets[i]
+
+        var trickPlayProperty = findTrickPlayProperty(adaptationSet.essentialProperties)
+        if (trickPlayProperty == null) {
+          trickPlayProperty = findTrickPlayProperty(adaptationSet.supplementalProperties)
+        }
+        if (trickPlayProperty != null) {
+          val mainAdaptationSetId = trickPlayProperty.value!!.toInt()
+          val mainAdaptationSetIndex =
+              adaptationSetIdToIndex.get(mainAdaptationSetId, /* valueIfKeyNotFound= */ -1)
+          if (mainAdaptationSetIndex != -1) {
+            mergedGroupIndex = mainAdaptationSetIndex
+          }
+        }
+
+        if (mergedGroupIndex == i) {
+          val adaptationSetSwitchingProperty =
+              findAdaptationSetSwitchingProperty(adaptationSet.supplementalProperties)
+          if (adaptationSetSwitchingProperty != null) {
+            val otherAdaptationSetIds = Util.split(adaptationSetSwitchingProperty.value!!, ",")
+            for (adaptationSetId in otherAdaptationSetIds) {
+              val otherAdaptationSetId =
+                  adaptationSetIdToIndex.get(
+                      adaptationSetId!!.trim().toInt(), /* valueIfKeyNotFound= */ -1)
+              if (otherAdaptationSetId != -1) {
+                mergedGroupIndex = min(mergedGroupIndex, otherAdaptationSetId)
+              }
+            }
+          }
+        }
+
+        if (mergedGroupIndex != i) {
+          val thisGroup = adaptationSetIndexToGroupedIndices.get(i)
+          val mergedGroup = adaptationSetIndexToGroupedIndices.get(mergedGroupIndex)
+          mergedGroup.addAll(thisGroup)
+          adaptationSetIndexToGroupedIndices.put(i, mergedGroup)
+          adaptationSetGroupedIndices.remove(thisGroup)
         }
       }
-    }
-    return false;
-  }
 
-  private static Format[] getClosedCaptionTrackFormats(
-      List<AdaptationSet> adaptationSets, int[] adaptationSetIndices) {
-    for (int i : adaptationSetIndices) {
-      AdaptationSet adaptationSet = adaptationSets.get(i);
-      List<Descriptor> descriptors = adaptationSets.get(i).accessibilityDescriptors;
-      for (int j = 0; j < descriptors.size(); j++) {
-        Descriptor descriptor = descriptors.get(j);
-        if ("urn:scte:dash:cc:cea-608:2015".equals(descriptor.schemeIdUri)) {
-          Format cea608Format =
-              new Format.Builder()
-                  .setSampleMimeType(MimeTypes.APPLICATION_CEA608)
-                  .setId(adaptationSet.id + ":cea608")
-                  .build();
-          return parseClosedCaptionDescriptor(
-              descriptor, CEA608_SERVICE_DESCRIPTOR_REGEX, cea608Format);
-        } else if ("urn:scte:dash:cc:cea-708:2015".equals(descriptor.schemeIdUri)) {
-          Format cea708Format =
-              new Format.Builder()
-                  .setSampleMimeType(MimeTypes.APPLICATION_CEA708)
-                  .setId(adaptationSet.id + ":cea708")
-                  .build();
-          return parseClosedCaptionDescriptor(
-              descriptor, CEA708_SERVICE_DESCRIPTOR_REGEX, cea708Format);
+      val groupedAdaptationSetIndices = Array(adaptationSetGroupedIndices.size) { IntArray(0) }
+      for (i in groupedAdaptationSetIndices.indices) {
+        groupedAdaptationSetIndices[i] = Ints.toArray(adaptationSetGroupedIndices[i])
+        Arrays.sort(groupedAdaptationSetIndices[i])
+      }
+      return groupedAdaptationSetIndices
+    }
+
+    private fun identifyEmbeddedTracks(
+        primaryGroupCount: Int,
+        adaptationSets: List<AdaptationSet>,
+        groupedAdaptationSetIndices: Array<IntArray>,
+        primaryGroupHasEventMessageTrackFlags: BooleanArray,
+        primaryGroupClosedCaptionTrackFormats: Array<Array<Format>?>
+    ): Int {
+      var numEmbeddedTrackGroups = 0
+      for (i in 0 until primaryGroupCount) {
+        if (hasEventMessageTrack(adaptationSets, groupedAdaptationSetIndices[i])) {
+          primaryGroupHasEventMessageTrackFlags[i] = true
+          numEmbeddedTrackGroups++
+        }
+        primaryGroupClosedCaptionTrackFormats[i] =
+            getClosedCaptionTrackFormats(adaptationSets, groupedAdaptationSetIndices[i])
+        if (primaryGroupClosedCaptionTrackFormats[i]!!.isNotEmpty()) {
+          numEmbeddedTrackGroups++
         }
       }
+      return numEmbeddedTrackGroups
     }
-    return new Format[0];
-  }
 
-  private static Format[] parseClosedCaptionDescriptor(
-      Descriptor descriptor, Pattern serviceDescriptorRegex, Format baseFormat) {
-    @Nullable String value = descriptor.value;
-    if (value == null) {
-      // There are embedded closed caption tracks, but service information is not declared.
-      return new Format[] {baseFormat};
-    }
-    String[] services = Util.split(value, ";");
-    Format[] formats = new Format[services.length];
-    for (int i = 0; i < services.length; i++) {
-      Matcher matcher = serviceDescriptorRegex.matcher(services[i]);
-      if (!matcher.matches()) {
-        // If we can't parse service information for all services, assume a single track.
-        return new Format[] {baseFormat};
+    private fun buildPrimaryAndEmbeddedTrackGroupInfos(
+        drmSessionManager: DrmSessionManager,
+        adaptationSets: List<AdaptationSet>,
+        groupedAdaptationSetIndices: Array<IntArray>,
+        primaryGroupCount: Int,
+        primaryGroupHasEventMessageTrackFlags: BooleanArray,
+        primaryGroupClosedCaptionTrackFormats: Array<Array<Format>?>,
+        trackGroups: Array<TrackGroup?>,
+        trackGroupInfos: Array<TrackGroupInfo?>
+    ): Int {
+      var trackGroupCount = 0
+      for (i in 0 until primaryGroupCount) {
+        val adaptationSetIndices = groupedAdaptationSetIndices[i]
+        val representations = ArrayList<Representation>()
+        for (adaptationSetIndex in adaptationSetIndices) {
+          representations.addAll(adaptationSets[adaptationSetIndex].representations)
+        }
+        val formats = arrayOfNulls<Format>(representations.size)
+        for (j in formats.indices) {
+          val format = representations[j].format
+          formats[j] = format.copyWithCryptoType(drmSessionManager.getCryptoType(format))
+        }
+
+        val firstAdaptationSet = adaptationSets[adaptationSetIndices[0]]
+        val trackGroupId =
+            if (firstAdaptationSet.id != AdaptationSet.ID_UNSET)
+              firstAdaptationSet.id.toString()
+            else
+              "unset:$i"
+        val primaryTrackGroupIndex = trackGroupCount++
+        val eventMessageTrackGroupIndex =
+            if (primaryGroupHasEventMessageTrackFlags[i]) trackGroupCount++ else C.INDEX_UNSET
+        val closedCaptionTrackGroupIndex =
+            if (primaryGroupClosedCaptionTrackFormats[i]!!.isNotEmpty()) trackGroupCount++ else C.INDEX_UNSET
+
+        @Suppress("UNCHECKED_CAST")
+        trackGroups[primaryTrackGroupIndex] = TrackGroup(trackGroupId, *(formats as Array<Format>))
+        trackGroupInfos[primaryTrackGroupIndex] =
+            TrackGroupInfo.primaryTrack(
+                firstAdaptationSet.type,
+                adaptationSetIndices,
+                primaryTrackGroupIndex,
+                eventMessageTrackGroupIndex,
+                closedCaptionTrackGroupIndex)
+        if (eventMessageTrackGroupIndex != C.INDEX_UNSET) {
+          val eventMessageTrackGroupId = "$trackGroupId:emsg"
+          val format =
+              Format.Builder()
+                  .setId(eventMessageTrackGroupId)
+                  .setSampleMimeType(MimeTypes.APPLICATION_EMSG)
+                  .build()
+          trackGroups[eventMessageTrackGroupIndex] = TrackGroup(eventMessageTrackGroupId, format)
+          trackGroupInfos[eventMessageTrackGroupIndex] =
+              TrackGroupInfo.embeddedEmsgTrack(adaptationSetIndices, primaryTrackGroupIndex)
+        }
+        if (closedCaptionTrackGroupIndex != C.INDEX_UNSET) {
+          val closedCaptionTrackGroupId = "$trackGroupId:cc"
+          trackGroups[closedCaptionTrackGroupIndex] =
+              TrackGroup(closedCaptionTrackGroupId, *primaryGroupClosedCaptionTrackFormats[i]!!)
+          trackGroupInfos[closedCaptionTrackGroupIndex] =
+              TrackGroupInfo.embeddedClosedCaptionTrack(adaptationSetIndices, primaryTrackGroupIndex)
+        }
       }
-      int accessibilityChannel = Integer.parseInt(matcher.group(1));
-      formats[i] =
-          baseFormat
-              .buildUpon()
-              .setId(baseFormat.id + ":" + accessibilityChannel)
-              .setAccessibilityChannel(accessibilityChannel)
-              .setLanguage(matcher.group(2))
-              .build();
+      return trackGroupCount
     }
-    return formats;
+
+    private fun buildManifestEventTrackGroupInfos(
+        eventStreams: List<EventStream>,
+        trackGroups: Array<TrackGroup?>,
+        trackGroupInfos: Array<TrackGroupInfo?>,
+        existingTrackGroupCount: Int
+    ) {
+      var trackGroupCount = existingTrackGroupCount
+      for (i in eventStreams.indices) {
+        val eventStream = eventStreams[i]
+        val format =
+            Format.Builder()
+                .setId(eventStream.id())
+                .setSampleMimeType(MimeTypes.APPLICATION_EMSG)
+                .build()
+        val uniqueTrackGroupId = "${eventStream.id()}:$i"
+        trackGroups[trackGroupCount] = TrackGroup(uniqueTrackGroupId, format)
+        trackGroupInfos[trackGroupCount++] = TrackGroupInfo.mpdEventTrack(i)
+      }
+    }
+
+    private fun findAdaptationSetSwitchingProperty(descriptors: List<Descriptor>): Descriptor? {
+      return findDescriptor(descriptors, "urn:mpeg:dash:adaptation-set-switching:2016")
+    }
+
+    private fun findTrickPlayProperty(descriptors: List<Descriptor>): Descriptor? {
+      return findDescriptor(descriptors, "http://dashif.org/guidelines/trickmode")
+    }
+
+    private fun findDescriptor(descriptors: List<Descriptor>, schemeIdUri: String): Descriptor? {
+      for (i in descriptors.indices) {
+        val descriptor = descriptors[i]
+        if (schemeIdUri == descriptor.schemeIdUri) {
+          return descriptor
+        }
+      }
+      return null
+    }
+
+    private fun hasEventMessageTrack(
+        adaptationSets: List<AdaptationSet>,
+        adaptationSetIndices: IntArray
+    ): Boolean {
+      for (i in adaptationSetIndices) {
+        val representations = adaptationSets[i].representations
+        for (j in representations.indices) {
+          val representation = representations[j]
+          if (representation.inbandEventStreams.isNotEmpty()) {
+            return true
+          }
+        }
+      }
+      return false
+    }
+
+    private fun getClosedCaptionTrackFormats(
+        adaptationSets: List<AdaptationSet>,
+        adaptationSetIndices: IntArray
+    ): Array<Format> {
+      for (i in adaptationSetIndices) {
+        val adaptationSet = adaptationSets[i]
+        val descriptors = adaptationSet.accessibilityDescriptors
+        for (j in descriptors.indices) {
+          val descriptor = descriptors[j]
+          if ("urn:scte:dash:cc:cea-608:2015" == descriptor.schemeIdUri) {
+            val cea608Format =
+                Format.Builder()
+                    .setSampleMimeType(MimeTypes.APPLICATION_CEA608)
+                    .setId("${adaptationSet.id}:cea608")
+                    .build()
+            return parseClosedCaptionDescriptor(
+                descriptor, CEA608_SERVICE_DESCRIPTOR_REGEX, cea608Format)
+          } else if ("urn:scte:dash:cc:cea-708:2015" == descriptor.schemeIdUri) {
+            val cea708Format =
+                Format.Builder()
+                    .setSampleMimeType(MimeTypes.APPLICATION_CEA708)
+                    .setId("${adaptationSet.id}:cea708")
+                    .build()
+            return parseClosedCaptionDescriptor(
+                descriptor, CEA708_SERVICE_DESCRIPTOR_REGEX, cea708Format)
+          }
+        }
+      }
+      return arrayOf()
+    }
+
+    private fun parseClosedCaptionDescriptor(
+        descriptor: Descriptor,
+        serviceDescriptorRegex: Pattern,
+        baseFormat: Format
+    ): Array<Format> {
+      val value = descriptor.value
+          ?: return arrayOf(baseFormat)
+      val services = Util.split(value, ";")
+      val formats = arrayOfNulls<Format>(services.size)
+      for (i in services.indices) {
+        val matcher = serviceDescriptorRegex.matcher(services[i]!!)
+        if (!matcher.matches()) {
+          return arrayOf(baseFormat)
+        }
+        val accessibilityChannel = matcher.group(1)!!.toInt()
+        formats[i] =
+            baseFormat
+                .buildUpon()
+                .setId("${baseFormat.id}:$accessibilityChannel")
+                .setAccessibilityChannel(accessibilityChannel)
+                .setLanguage(matcher.group(2))
+                .build()
+      }
+      @Suppress("UNCHECKED_CAST")
+      return formats as Array<Format>
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun newSampleStreamArray(length: Int): Array<ChunkSampleStream<DashChunkSource>> {
+      return arrayOfNulls<ChunkSampleStream<*>>(length) as Array<ChunkSampleStream<DashChunkSource>>
+    }
   }
 
-  // We won't assign the array to a variable that erases the generic type, and then write into it.
-  @SuppressWarnings({"unchecked", "rawtypes"})
-  private static ChunkSampleStream<DashChunkSource>[] newSampleStreamArray(int length) {
-    return new ChunkSampleStream[length];
-  }
+  private class TrackGroupInfo private constructor(
+      @TrackType val trackType: Int,
+      @TrackGroupCategory val trackGroupCategory: Int,
+      val adaptationSetIndices: IntArray,
+      val primaryTrackGroupIndex: Int,
+      val embeddedEventMessageTrackGroupIndex: Int,
+      val embeddedClosedCaptionTrackGroupIndex: Int,
+      val eventStreamGroupIndex: Int
+  ) {
 
-  private static final class TrackGroupInfo {
+    @MustBeDocumented
+    @Retention(AnnotationRetention.SOURCE)
+    @Target(
+        AnnotationTarget.FIELD,
+        AnnotationTarget.FUNCTION,
+        AnnotationTarget.PROPERTY_GETTER,
+        AnnotationTarget.PROPERTY_SETTER,
+        AnnotationTarget.VALUE_PARAMETER,
+        AnnotationTarget.LOCAL_VARIABLE,
+        AnnotationTarget.TYPE
+    )
+    @IntDef(CATEGORY_PRIMARY, CATEGORY_EMBEDDED, CATEGORY_MANIFEST_EVENTS)
+    annotation class TrackGroupCategory
 
-    @Documented
-    @Retention(RetentionPolicy.SOURCE)
-    @Target(TYPE_USE)
-    @IntDef({CATEGORY_PRIMARY, CATEGORY_EMBEDDED, CATEGORY_MANIFEST_EVENTS})
-    public @interface TrackGroupCategory {}
+    companion object {
+      const val CATEGORY_PRIMARY = 0
+      const val CATEGORY_EMBEDDED = 1
+      const val CATEGORY_MANIFEST_EVENTS = 2
 
-    /**
-     * A normal track group that has its samples drawn from the stream. For example: a video Track
-     * Group or an audio Track Group.
-     */
-    private static final int CATEGORY_PRIMARY = 0;
+      fun primaryTrack(
+          trackType: Int,
+          adaptationSetIndices: IntArray,
+          primaryTrackGroupIndex: Int,
+          embeddedEventMessageTrackGroupIndex: Int,
+          embeddedClosedCaptionTrackGroupIndex: Int
+      ): TrackGroupInfo {
+        return TrackGroupInfo(
+            trackType,
+            CATEGORY_PRIMARY,
+            adaptationSetIndices,
+            primaryTrackGroupIndex,
+            embeddedEventMessageTrackGroupIndex,
+            embeddedClosedCaptionTrackGroupIndex,
+            /* eventStreamGroupIndex= */ -1)
+      }
 
-    /**
-     * A track group whose samples are embedded within one of the primary streams. For example: an
-     * EMSG track has its sample embedded in emsg atoms in one of the primary streams.
-     */
-    private static final int CATEGORY_EMBEDDED = 1;
+      fun embeddedEmsgTrack(
+          adaptationSetIndices: IntArray,
+          primaryTrackGroupIndex: Int
+      ): TrackGroupInfo {
+        return TrackGroupInfo(
+            C.TRACK_TYPE_METADATA,
+            CATEGORY_EMBEDDED,
+            adaptationSetIndices,
+            primaryTrackGroupIndex,
+            C.INDEX_UNSET,
+            C.INDEX_UNSET,
+            /* eventStreamGroupIndex= */ -1)
+      }
 
-    /**
-     * A track group that has its samples listed explicitly in the DASH manifest file. For example:
-     * an EventStream track has its sample (Events) included directly in the DASH manifest file.
-     */
-    private static final int CATEGORY_MANIFEST_EVENTS = 2;
+      fun embeddedClosedCaptionTrack(
+          adaptationSetIndices: IntArray,
+          primaryTrackGroupIndex: Int
+      ): TrackGroupInfo {
+        return TrackGroupInfo(
+            C.TRACK_TYPE_TEXT,
+            CATEGORY_EMBEDDED,
+            adaptationSetIndices,
+            primaryTrackGroupIndex,
+            C.INDEX_UNSET,
+            C.INDEX_UNSET,
+            /* eventStreamGroupIndex= */ -1)
+      }
 
-    public final int[] adaptationSetIndices;
-    public final @C.TrackType int trackType;
-    public final @TrackGroupCategory int trackGroupCategory;
-
-    public final int eventStreamGroupIndex;
-    public final int primaryTrackGroupIndex;
-    public final int embeddedEventMessageTrackGroupIndex;
-    public final int embeddedClosedCaptionTrackGroupIndex;
-
-    public static TrackGroupInfo primaryTrack(
-        int trackType,
-        int[] adaptationSetIndices,
-        int primaryTrackGroupIndex,
-        int embeddedEventMessageTrackGroupIndex,
-        int embeddedClosedCaptionTrackGroupIndex) {
-      return new TrackGroupInfo(
-          trackType,
-          CATEGORY_PRIMARY,
-          adaptationSetIndices,
-          primaryTrackGroupIndex,
-          embeddedEventMessageTrackGroupIndex,
-          embeddedClosedCaptionTrackGroupIndex,
-          /* eventStreamGroupIndex= */ -1);
-    }
-
-    public static TrackGroupInfo embeddedEmsgTrack(
-        int[] adaptationSetIndices, int primaryTrackGroupIndex) {
-      return new TrackGroupInfo(
-          C.TRACK_TYPE_METADATA,
-          CATEGORY_EMBEDDED,
-          adaptationSetIndices,
-          primaryTrackGroupIndex,
-          C.INDEX_UNSET,
-          C.INDEX_UNSET,
-          /* eventStreamGroupIndex= */ -1);
-    }
-
-    public static TrackGroupInfo embeddedClosedCaptionTrack(
-        int[] adaptationSetIndices, int primaryTrackGroupIndex) {
-      return new TrackGroupInfo(
-          C.TRACK_TYPE_TEXT,
-          CATEGORY_EMBEDDED,
-          adaptationSetIndices,
-          primaryTrackGroupIndex,
-          C.INDEX_UNSET,
-          C.INDEX_UNSET,
-          /* eventStreamGroupIndex= */ -1);
-    }
-
-    public static TrackGroupInfo mpdEventTrack(int eventStreamIndex) {
-      return new TrackGroupInfo(
-          C.TRACK_TYPE_METADATA,
-          CATEGORY_MANIFEST_EVENTS,
-          new int[0],
-          /* primaryTrackGroupIndex= */ -1,
-          C.INDEX_UNSET,
-          C.INDEX_UNSET,
-          eventStreamIndex);
-    }
-
-    private TrackGroupInfo(
-        @C.TrackType int trackType,
-        @TrackGroupCategory int trackGroupCategory,
-        int[] adaptationSetIndices,
-        int primaryTrackGroupIndex,
-        int embeddedEventMessageTrackGroupIndex,
-        int embeddedClosedCaptionTrackGroupIndex,
-        int eventStreamGroupIndex) {
-      this.trackType = trackType;
-      this.adaptationSetIndices = adaptationSetIndices;
-      this.trackGroupCategory = trackGroupCategory;
-      this.primaryTrackGroupIndex = primaryTrackGroupIndex;
-      this.embeddedEventMessageTrackGroupIndex = embeddedEventMessageTrackGroupIndex;
-      this.embeddedClosedCaptionTrackGroupIndex = embeddedClosedCaptionTrackGroupIndex;
-      this.eventStreamGroupIndex = eventStreamGroupIndex;
+      fun mpdEventTrack(eventStreamIndex: Int): TrackGroupInfo {
+        return TrackGroupInfo(
+            C.TRACK_TYPE_METADATA,
+            CATEGORY_MANIFEST_EVENTS,
+            IntArray(0),
+            /* primaryTrackGroupIndex= */ -1,
+            C.INDEX_UNSET,
+            C.INDEX_UNSET,
+            eventStreamIndex)
+      }
     }
   }
 }

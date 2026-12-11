@@ -13,78 +13,60 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.dash;
+package com.google.android.exoplayer2.source.dash
 
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.extractor.ChunkIndex;
-import com.google.android.exoplayer2.source.dash.manifest.RangedUri;
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.extractor.ChunkIndex
+import com.google.android.exoplayer2.source.dash.manifest.RangedUri
 
 /**
- * An implementation of {@link DashSegmentIndex} that wraps a {@link ChunkIndex} parsed from a media
+ * An implementation of [DashSegmentIndex] that wraps a [ChunkIndex] parsed from a media
  * stream.
  */
-public final class DashWrappingSegmentIndex implements DashSegmentIndex {
+class DashWrappingSegmentIndex(
+    private val chunkIndex: ChunkIndex,
+    private val timeOffsetUs: Long
+) : DashSegmentIndex {
 
-  private final ChunkIndex chunkIndex;
-  private final long timeOffsetUs;
-
-  /**
-   * @param chunkIndex The {@link ChunkIndex} to wrap.
-   * @param timeOffsetUs An offset to subtract from the times in the wrapped index, in microseconds.
-   */
-  public DashWrappingSegmentIndex(ChunkIndex chunkIndex, long timeOffsetUs) {
-    this.chunkIndex = chunkIndex;
-    this.timeOffsetUs = timeOffsetUs;
+  override fun getFirstSegmentNum(): Long {
+    return 0
   }
 
-  @Override
-  public long getFirstSegmentNum() {
-    return 0;
+  override fun getFirstAvailableSegmentNum(periodDurationUs: Long, nowUnixTimeUs: Long): Long {
+    return 0
   }
 
-  @Override
-  public long getFirstAvailableSegmentNum(long periodDurationUs, long nowUnixTimeUs) {
-    return 0;
+  override fun getSegmentCount(periodDurationUs: Long): Long {
+    return chunkIndex.length.toLong()
   }
 
-  @Override
-  public long getSegmentCount(long periodDurationUs) {
-    return chunkIndex.length;
+  override fun getAvailableSegmentCount(periodDurationUs: Long, nowUnixTimeUs: Long): Long {
+    return chunkIndex.length.toLong()
   }
 
-  @Override
-  public long getAvailableSegmentCount(long periodDurationUs, long nowUnixTimeUs) {
-    return chunkIndex.length;
+  override fun getNextSegmentAvailableTimeUs(periodDurationUs: Long, nowUnixTimeUs: Long): Long {
+    return C.TIME_UNSET
   }
 
-  @Override
-  public long getNextSegmentAvailableTimeUs(long periodDurationUs, long nowUnixTimeUs) {
-    return C.TIME_UNSET;
+  override fun getTimeUs(segmentNum: Long): Long {
+    return chunkIndex.timesUs[segmentNum.toInt()] - timeOffsetUs
   }
 
-  @Override
-  public long getTimeUs(long segmentNum) {
-    return chunkIndex.timesUs[(int) segmentNum] - timeOffsetUs;
+  override fun getDurationUs(segmentNum: Long, periodDurationUs: Long): Long {
+    return chunkIndex.durationsUs[segmentNum.toInt()]
   }
 
-  @Override
-  public long getDurationUs(long segmentNum, long periodDurationUs) {
-    return chunkIndex.durationsUs[(int) segmentNum];
+  override fun getSegmentUrl(segmentNum: Long): RangedUri {
+    val index = segmentNum.toInt()
+    return RangedUri(
+        /* referenceUri= */ null, chunkIndex.offsets[index], chunkIndex.sizes[index].toLong())
   }
 
-  @Override
-  public RangedUri getSegmentUrl(long segmentNum) {
-    return new RangedUri(
-        null, chunkIndex.offsets[(int) segmentNum], chunkIndex.sizes[(int) segmentNum]);
+  override fun getSegmentNum(timeUs: Long, periodDurationUs: Long): Long {
+    return chunkIndex.getChunkIndex(timeUs + timeOffsetUs).toLong()
   }
 
-  @Override
-  public long getSegmentNum(long timeUs, long periodDurationUs) {
-    return chunkIndex.getChunkIndex(timeUs + timeOffsetUs);
-  }
-
-  @Override
-  public boolean isExplicit() {
-    return true;
+  override fun isExplicit(): Boolean {
+    return true
   }
 }

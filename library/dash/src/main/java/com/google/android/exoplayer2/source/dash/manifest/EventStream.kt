@@ -13,43 +13,26 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.dash.manifest;
+package com.google.android.exoplayer2.source.dash.manifest
 
-import com.google.android.exoplayer2.metadata.emsg.EventMessage;
+import com.google.android.exoplayer2.metadata.emsg.EventMessage
 
 /** A DASH in-MPD EventStream element, as defined by ISO/IEC 23009-1, 2nd edition, section 5.10. */
-public final class EventStream {
+class EventStream(
+    /** The scheme URI. */
+    @JvmField val schemeIdUri: String,
+    /** The value of the event stream. Use empty string if not defined in manifest. */
+    @JvmField val value: String,
+    /** The timescale in units per seconds, as defined in the manifest. */
+    @JvmField val timescale: Long,
+    /** Presentation time of the events in microsecond, sorted in ascending order. */
+    @JvmField val presentationTimesUs: LongArray,
+    /** [EventMessage]s in the event stream. */
+    @JvmField val events: Array<EventMessage>
+) {
 
-  /** {@link EventMessage}s in the event stream. */
-  public final EventMessage[] events;
-
-  /** Presentation time of the events in microsecond, sorted in ascending order. */
-  public final long[] presentationTimesUs;
-
-  /** The scheme URI. */
-  public final String schemeIdUri;
-
-  /** The value of the event stream. Use empty string if not defined in manifest. */
-  public final String value;
-
-  /** The timescale in units per seconds, as defined in the manifest. */
-  public final long timescale;
-
-  public EventStream(
-      String schemeIdUri,
-      String value,
-      long timescale,
-      long[] presentationTimesUs,
-      EventMessage[] events) {
-    this.schemeIdUri = schemeIdUri;
-    this.value = value;
-    this.timescale = timescale;
-    this.presentationTimesUs = presentationTimesUs;
-    this.events = events;
-  }
-
-  /** A constructed id of this {@link EventStream}. Equal to {@code schemeIdUri + "/" + value}. */
-  public String id() {
-    return schemeIdUri + "/" + value;
+  /** A constructed id of this [EventStream]. Equal to `schemeIdUri + "/" + value`. */
+  fun id(): String {
+    return "$schemeIdUri/$value"
   }
 }

@@ -13,60 +13,40 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.dash.manifest;
+package com.google.android.exoplayer2.source.dash.manifest
 
-import com.google.android.exoplayer2.C;
-import java.util.Collections;
-import java.util.List;
+import com.google.android.exoplayer2.C.TrackType
+import java.util.Collections
 
 /** Represents a set of interchangeable encoded versions of a media content component. */
-public class AdaptationSet {
+open class AdaptationSet(
+    /**
+     * A non-negative identifier for the adaptation set that's unique in the scope of its containing
+     * period, or [ID_UNSET] if not specified.
+     */
+    @JvmField val id: Int,
+    /** The [TrackType] of the adaptation set. */
+    @JvmField @TrackType val type: Int,
+    representations: List<Representation>,
+    accessibilityDescriptors: List<Descriptor>,
+    essentialProperties: List<Descriptor>,
+    supplementalProperties: List<Descriptor>
+) {
 
-  /** Value of {@link #id} indicating no value is set.= */
-  public static final int ID_UNSET = -1;
-
-  /**
-   * A non-negative identifier for the adaptation set that's unique in the scope of its containing
-   * period, or {@link #ID_UNSET} if not specified.
-   */
-  public final int id;
-
-  /** The {@link C.TrackType track type} of the adaptation set. */
-  public final @C.TrackType int type;
-
-  /** {@link Representation}s in the adaptation set. */
-  public final List<Representation> representations;
+  /** [Representation]s in the adaptation set. */
+  @JvmField val representations: List<Representation> = Collections.unmodifiableList(representations)
 
   /** Accessibility descriptors in the adaptation set. */
-  public final List<Descriptor> accessibilityDescriptors;
+  @JvmField val accessibilityDescriptors: List<Descriptor> = Collections.unmodifiableList(accessibilityDescriptors)
 
   /** Essential properties in the adaptation set. */
-  public final List<Descriptor> essentialProperties;
+  @JvmField val essentialProperties: List<Descriptor> = Collections.unmodifiableList(essentialProperties)
 
   /** Supplemental properties in the adaptation set. */
-  public final List<Descriptor> supplementalProperties;
+  @JvmField val supplementalProperties: List<Descriptor> = Collections.unmodifiableList(supplementalProperties)
 
-  /**
-   * @param id A non-negative identifier for the adaptation set that's unique in the scope of its
-   *     containing period, or {@link #ID_UNSET} if not specified.
-   * @param type The {@link C.TrackType track type} of the adaptation set.
-   * @param representations {@link Representation}s in the adaptation set.
-   * @param accessibilityDescriptors Accessibility descriptors in the adaptation set.
-   * @param essentialProperties Essential properties in the adaptation set.
-   * @param supplementalProperties Supplemental properties in the adaptation set.
-   */
-  public AdaptationSet(
-      int id,
-      @C.TrackType int type,
-      List<Representation> representations,
-      List<Descriptor> accessibilityDescriptors,
-      List<Descriptor> essentialProperties,
-      List<Descriptor> supplementalProperties) {
-    this.id = id;
-    this.type = type;
-    this.representations = Collections.unmodifiableList(representations);
-    this.accessibilityDescriptors = Collections.unmodifiableList(accessibilityDescriptors);
-    this.essentialProperties = Collections.unmodifiableList(essentialProperties);
-    this.supplementalProperties = Collections.unmodifiableList(supplementalProperties);
+  companion object {
+    /** Value of [id] indicating no value is set. */
+    const val ID_UNSET = -1
   }
 }

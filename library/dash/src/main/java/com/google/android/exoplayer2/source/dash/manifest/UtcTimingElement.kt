@@ -13,21 +13,15 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.dash.manifest;
+package com.google.android.exoplayer2.source.dash.manifest
 
 /** Represents a UTCTiming element. */
-public final class UtcTimingElement {
+class UtcTimingElement(
+    @JvmField val schemeIdUri: String,
+    @JvmField val value: String
+) {
 
-  public final String schemeIdUri;
-  public final String value;
-
-  public UtcTimingElement(String schemeIdUri, String value) {
-    this.schemeIdUri = schemeIdUri;
-    this.value = value;
-  }
-
-  @Override
-  public String toString() {
-    return schemeIdUri + ", " + value;
+  override fun toString(): String {
+    return "$schemeIdUri, $value"
   }
 }

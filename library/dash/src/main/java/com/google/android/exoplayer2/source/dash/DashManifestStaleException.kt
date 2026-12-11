@@ -13,9 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.source.dash;
+package com.google.android.exoplayer2.source.dash
 
-import java.io.IOException;
+import java.io.IOException
 
-/** Thrown when a live playback's manifest is stale and a new manifest could not be loaded. */
-public final class DashManifestStaleException extends IOException {}
+/** Thrown when a live playback's manifest is stale and a new manifest could not be loaded.  */
+class DashManifestStaleException : IOException()

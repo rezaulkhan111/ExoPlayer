@@ -13,114 +13,85 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.metadata.flac;
+package com.google.android.exoplayer2.metadata.flac
 
-import static com.google.android.exoplayer2.util.Util.castNonNull;
+import android.os.Parcel
+import android.os.Parcelable
+import com.google.android.exoplayer2.MediaMetadata
+import com.google.android.exoplayer2.metadata.Metadata
 
-import android.os.Parcel;
-import android.os.Parcelable;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.MediaMetadata;
-import com.google.android.exoplayer2.metadata.Metadata;
-
-/**
- * @deprecated Use {@link com.google.android.exoplayer2.metadata.vorbis.VorbisComment} instead.
- */
-@Deprecated
-public class VorbisComment implements Metadata.Entry {
+@Deprecated("Use com.google.android.exoplayer2.metadata.vorbis.VorbisComment instead.")
+open class VorbisComment : Metadata.Entry {
 
   /** The key. */
-  public final String key;
+  @JvmField val key: String
 
   /** The value. */
-  public final String value;
+  @JvmField val value: String
 
-  /**
-   * @param key The key.
-   * @param value The value.
-   */
-  public VorbisComment(String key, String value) {
-    this.key = key;
-    this.value = value;
+  constructor(key: String, value: String) {
+    this.key = key
+    this.value = value
   }
 
-  protected VorbisComment(Parcel in) {
-    this.key = castNonNull(in.readString());
-    this.value = castNonNull(in.readString());
+  protected constructor(`in`: Parcel) {
+    this.key = checkNotNull(`in`.readString())
+    this.value = checkNotNull(`in`.readString())
   }
 
-  @Override
-  public void populateMediaMetadata(MediaMetadata.Builder builder) {
-    switch (key) {
-      case "TITLE":
-        builder.setTitle(value);
-        break;
-      case "ARTIST":
-        builder.setArtist(value);
-        break;
-      case "ALBUM":
-        builder.setAlbumTitle(value);
-        break;
-      case "ALBUMARTIST":
-        builder.setAlbumArtist(value);
-        break;
-      case "DESCRIPTION":
-        builder.setDescription(value);
-        break;
-      default:
-        break;
+  override fun populateMediaMetadata(builder: MediaMetadata.Builder?) {
+    if (builder == null) return
+    when (key) {
+      "TITLE" -> builder.setTitle(value)
+      "ARTIST" -> builder.setArtist(value)
+      "ALBUM" -> builder.setAlbumTitle(value)
+      "ALBUMARTIST" -> builder.setAlbumArtist(value)
+      "DESCRIPTION" -> builder.setDescription(value)
     }
   }
 
-  @Override
-  public String toString() {
-    return "VC: " + key + "=" + value;
+  override fun toString(): String {
+    return "VC: $key=$value"
   }
 
-  @Override
-  public boolean equals(@Nullable Object obj) {
-    if (this == obj) {
-      return true;
+  override fun equals(other: Any?): Boolean {
+    if (this === other) {
+      return true
     }
-    if (obj == null || getClass() != obj.getClass()) {
-      return false;
+    if (other == null || javaClass != other.javaClass) {
+      return false
     }
-    VorbisComment other = (VorbisComment) obj;
-    return key.equals(other.key) && value.equals(other.value);
+    val otherComment = other as VorbisComment
+    return key == otherComment.key && value == otherComment.value
   }
 
-  @Override
-  public int hashCode() {
-    int result = 17;
-    result = 31 * result + key.hashCode();
-    result = 31 * result + value.hashCode();
-    return result;
+  override fun hashCode(): Int {
+    var result = 17
+    result = 31 * result + key.hashCode()
+    result = 31 * result + value.hashCode()
+    return result
   }
 
-  // Parcelable implementation.
-
-  @Override
-  public void writeToParcel(Parcel dest, int flags) {
-    dest.writeString(key);
-    dest.writeString(value);
+  override fun writeToParcel(dest: Parcel, flags: Int) {
+    dest.writeString(key)
+    dest.writeString(value)
   }
 
-  @Override
-  public int describeContents() {
-    return 0;
+  override fun describeContents(): Int {
+    return 0
   }
 
-  public static final Parcelable.Creator<VorbisComment> CREATOR =
-      new Parcelable.Creator<VorbisComment>() {
+  companion object {
+    @JvmField
+    val CREATOR: Parcelable.Creator<VorbisComment> =
+        object : Parcelable.Creator<VorbisComment> {
+          override fun createFromParcel(`in`: Parcel): VorbisComment {
+            return VorbisComment(`in`)
+          }
 
-        @Override
-        public VorbisComment createFromParcel(Parcel in) {
-          return new VorbisComment(in);
+          override fun newArray(size: Int): Array<VorbisComment?> {
+            return arrayOfNulls(size)
+          }
         }
-
-        @Override
-        public VorbisComment[] newArray(int size) {
-          return new VorbisComment[size];
-        }
-      };
+  }
 }

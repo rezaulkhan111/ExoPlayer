@@ -13,92 +13,82 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream;
+package com.google.android.exoplayer2.upstream
 
-import android.content.Context;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.upstream.DataSource.Factory;
+import android.content.Context
 
 /**
- * @deprecated Use {@link DefaultDataSource.Factory} instead.
+ * @deprecated Use [DefaultDataSource.Factory] instead.
  */
-@Deprecated
-public final class DefaultDataSourceFactory implements Factory {
+@Deprecated("Use DefaultDataSource.Factory instead.")
+class DefaultDataSourceFactory : DataSource.Factory {
 
-  private final Context context;
-  @Nullable private final TransferListener listener;
-  private final DataSource.Factory baseDataSourceFactory;
+  private val context: Context
+  private val listener: TransferListener?
+  private val baseDataSourceFactory: DataSource.Factory
 
   /**
    * Creates an instance.
    *
    * @param context A context.
    */
-  public DefaultDataSourceFactory(Context context) {
-    this(context, /* userAgent= */ (String) null, /* listener= */ null);
-  }
+  constructor(context: Context) : this(context, /* userAgent= */ null as String?, /* listener= */ null)
 
   /**
    * Creates an instance.
    *
    * @param context A context.
-   * @param userAgent The user agent that will be used when requesting remote data, or {@code null}
-   *     to use the default user agent of the underlying platform.
+   * @param userAgent The user agent that will be used when requesting remote data.
    */
-  public DefaultDataSourceFactory(Context context, @Nullable String userAgent) {
-    this(context, userAgent, /* listener= */ null);
-  }
+  constructor(context: Context, userAgent: String?) : this(context, userAgent, /* listener= */ null)
 
   /**
    * Creates an instance.
    *
    * @param context A context.
-   * @param userAgent The user agent that will be used when requesting remote data, or {@code null}
-   *     to use the default user agent of the underlying platform.
+   * @param userAgent The user agent that will be used when requesting remote data.
    * @param listener An optional listener.
    */
-  public DefaultDataSourceFactory(
-      Context context, @Nullable String userAgent, @Nullable TransferListener listener) {
-    this(context, listener, new DefaultHttpDataSource.Factory().setUserAgent(userAgent));
-  }
+  constructor(
+      context: Context,
+      userAgent: String?,
+      listener: TransferListener?
+  ) : this(context, listener, DefaultHttpDataSource.Factory().setUserAgent(userAgent))
 
   /**
    * Creates an instance.
    *
    * @param context A context.
-   * @param baseDataSourceFactory A {@link Factory} to be used to create a base {@link DataSource}
-   *     for {@link DefaultDataSource}.
-   * @see DefaultDataSource#DefaultDataSource(Context, DataSource)
+   * @param baseDataSourceFactory A [DataSource.Factory] to be used to create a base [DataSource].
    */
-  public DefaultDataSourceFactory(Context context, DataSource.Factory baseDataSourceFactory) {
-    this(context, /* listener= */ null, baseDataSourceFactory);
-  }
+  constructor(context: Context, baseDataSourceFactory: DataSource.Factory) : this(
+      context,
+      /* listener= */ null,
+      baseDataSourceFactory
+  )
 
   /**
    * Creates an instance.
    *
    * @param context A context.
    * @param listener An optional listener.
-   * @param baseDataSourceFactory A {@link Factory} to be used to create a base {@link DataSource}
-   *     for {@link DefaultDataSource}.
-   * @see DefaultDataSource#DefaultDataSource(Context, DataSource)
+   * @param baseDataSourceFactory A [DataSource.Factory] to be used to create a base [DataSource].
    */
-  public DefaultDataSourceFactory(
-      Context context,
-      @Nullable TransferListener listener,
-      DataSource.Factory baseDataSourceFactory) {
-    this.context = context.getApplicationContext();
-    this.listener = listener;
-    this.baseDataSourceFactory = baseDataSourceFactory;
+  constructor(
+      context: Context,
+      listener: TransferListener?,
+      baseDataSourceFactory: DataSource.Factory
+  ) {
+    this.context = context.applicationContext
+    this.listener = listener
+    this.baseDataSourceFactory = baseDataSourceFactory
   }
 
-  @Override
-  public DefaultDataSource createDataSource() {
-    DefaultDataSource dataSource =
-        new DefaultDataSource(context, baseDataSourceFactory.createDataSource());
+  override fun createDataSource(): DefaultDataSource {
+    val dataSource = DefaultDataSource(context, baseDataSourceFactory.createDataSource()!!)
     if (listener != null) {
-      dataSource.addTransferListener(listener);
+      dataSource.addTransferListener(listener)
     }
-    return dataSource;
+    return dataSource
   }
 }

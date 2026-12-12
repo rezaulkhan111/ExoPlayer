@@ -13,52 +13,42 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.video;
+package com.google.android.exoplayer2.video
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.util.ParsableByteArray;
+import com.google.android.exoplayer2.util.ParsableByteArray
 
 /** Dolby Vision configuration data. */
-public final class DolbyVisionConfig {
+class DolbyVisionConfig private constructor(
+    /** The profile number. */
+    @JvmField val profile: Int,
+    /** The level number. */
+    @JvmField val level: Int,
+    /** The RFC 6381 codecs string. */
+    @JvmField val codecs: String
+) {
 
-  /**
-   * Parses Dolby Vision configuration data.
-   *
-   * @param data A {@link ParsableByteArray}, whose position is set to the start of the Dolby Vision
-   *     configuration data to parse.
-   * @return The {@link DolbyVisionConfig} corresponding to the configuration, or {@code null} if
-   *     the configuration isn't supported.
-   */
-  @Nullable
-  public static DolbyVisionConfig parse(ParsableByteArray data) {
-    data.skipBytes(2); // dv_version_major, dv_version_minor
-    int profileData = data.readUnsignedByte();
-    int dvProfile = (profileData >> 1);
-    int dvLevel = ((profileData & 0x1) << 5) | ((data.readUnsignedByte() >> 3) & 0x1F);
-    String codecsPrefix;
-    if (dvProfile == 4 || dvProfile == 5 || dvProfile == 7) {
-      codecsPrefix = "dvhe";
-    } else if (dvProfile == 8) {
-      codecsPrefix = "hev1";
-    } else if (dvProfile == 9) {
-      codecsPrefix = "avc3";
-    } else {
-      return null;
+  companion object {
+
+    /**
+     * Parses Dolby Vision configuration data.
+     *
+     * @param data A [ParsableByteArray], whose position is set to the start of the Dolby Vision configuration data to parse.
+     * @return The [DolbyVisionConfig] corresponding to the configuration, or `null` if the configuration isn't supported.
+     */
+    @JvmStatic
+    fun parse(data: ParsableByteArray): DolbyVisionConfig? {
+      data.skipBytes(2)
+      val profileData = data.readUnsignedByte()
+      val dvProfile = profileData shr 1
+      val dvLevel = ((profileData and 0x1) shl 5) or ((data.readUnsignedByte() shr 3) and 0x1F)
+      val codecsPrefix = when (dvProfile) {
+        4, 5, 7 -> "dvhe"
+        8 -> "hev1"
+        9 -> "avc3"
+        else -> return null
+      }
+      val codecs = codecsPrefix + ".0" + dvProfile + (if (dvLevel < 10) ".0" else ".") + dvLevel
+      return DolbyVisionConfig(dvProfile, dvLevel, codecs)
     }
-    String codecs = codecsPrefix + ".0" + dvProfile + (dvLevel < 10 ? ".0" : ".") + dvLevel;
-    return new DolbyVisionConfig(dvProfile, dvLevel, codecs);
-  }
-
-  /** The profile number. */
-  public final int profile;
-  /** The level number. */
-  public final int level;
-  /** The RFC 6381 codecs string. */
-  public final String codecs;
-
-  private DolbyVisionConfig(int profile, int level, String codecs) {
-    this.profile = profile;
-    this.level = level;
-    this.codecs = codecs;
   }
 }

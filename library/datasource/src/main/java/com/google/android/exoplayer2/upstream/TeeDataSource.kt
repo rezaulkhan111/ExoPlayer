@@ -13,90 +13,77 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream;
+package com.google.android.exoplayer2.upstream
 
-import android.net.Uri;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.util.Assertions;
-import java.io.IOException;
-import java.util.List;
-import java.util.Map;
+import android.net.Uri
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.util.Assertions.checkNotNull
+import java.io.IOException
 
-/** Tees data into a {@link DataSink} as the data is read. */
-public final class TeeDataSource implements DataSource {
+/** Tees data into a [DataSink] as the data is read. */
+class TeeDataSource(
+    upstream: DataSource,
+    dataSink: DataSink
+) : DataSource {
 
-  private final DataSource upstream;
-  private final DataSink dataSink;
+  private val upstream: DataSource = checkNotNull(upstream)!!
+  private val dataSink: DataSink = checkNotNull(dataSink)!!
 
-  private boolean dataSinkNeedsClosing;
-  private long bytesRemaining;
+  private var dataSinkNeedsClosing = false
+  private var bytesRemaining: Long = 0
 
-  /**
-   * @param upstream The upstream {@link DataSource}.
-   * @param dataSink The {@link DataSink} into which data is written.
-   */
-  public TeeDataSource(DataSource upstream, DataSink dataSink) {
-    this.upstream = Assertions.checkNotNull(upstream);
-    this.dataSink = Assertions.checkNotNull(dataSink);
+  override fun addTransferListener(transferListener: TransferListener?) {
+    checkNotNull(transferListener)
+    upstream.addTransferListener(transferListener)
   }
 
-  @Override
-  public void addTransferListener(TransferListener transferListener) {
-    Assertions.checkNotNull(transferListener);
-    upstream.addTransferListener(transferListener);
+  @Throws(IOException::class)
+  override fun open(dataSpec: DataSpec?): Long {
+    val spec = dataSpec!!
+    bytesRemaining = upstream.open(spec)
+    if (bytesRemaining == 0L) {
+      return 0
+    }
+    var targetSpec = spec
+    if (spec.length == C.LENGTH_UNSET.toLong() && bytesRemaining != C.LENGTH_UNSET.toLong()) {
+      targetSpec = spec.subrange(0, bytesRemaining)
+    }
+    dataSinkNeedsClosing = true
+    dataSink.open(targetSpec)
+    return bytesRemaining
   }
 
-  @Override
-  public long open(DataSpec dataSpec) throws IOException {
-    bytesRemaining = upstream.open(dataSpec);
-    if (bytesRemaining == 0) {
-      return 0;
+  @Throws(IOException::class)
+  override fun read(buffer: ByteArray?, offset: Int, length: Int): Int {
+    if (bytesRemaining == 0L) {
+      return C.RESULT_END_OF_INPUT
     }
-    if (dataSpec.length == C.LENGTH_UNSET && bytesRemaining != C.LENGTH_UNSET) {
-      // Reconstruct dataSpec in order to provide the resolved length to the sink.
-      dataSpec = dataSpec.subrange(0, bytesRemaining);
-    }
-    dataSinkNeedsClosing = true;
-    dataSink.open(dataSpec);
-    return bytesRemaining;
-  }
-
-  @Override
-  public int read(byte[] buffer, int offset, int length) throws IOException {
-    if (bytesRemaining == 0) {
-      return C.RESULT_END_OF_INPUT;
-    }
-    int bytesRead = upstream.read(buffer, offset, length);
+    val bytesRead = upstream.read(buffer, offset, length)
     if (bytesRead > 0) {
-      // TODO: Consider continuing even if writes to the sink fail.
-      dataSink.write(buffer, offset, bytesRead);
-      if (bytesRemaining != C.LENGTH_UNSET) {
-        bytesRemaining -= bytesRead;
+      dataSink.write(buffer, offset, bytesRead)
+      if (bytesRemaining != C.LENGTH_UNSET.toLong()) {
+        bytesRemaining -= bytesRead.toLong()
       }
     }
-    return bytesRead;
+    return bytesRead
   }
 
-  @Override
-  @Nullable
-  public Uri getUri() {
-    return upstream.getUri();
+  override fun getUri(): Uri? {
+    return upstream.getUri()
   }
 
-  @Override
-  public Map<String, List<String>> getResponseHeaders() {
-    return upstream.getResponseHeaders();
+  override fun getResponseHeaders(): Map<String, List<String>> {
+    return upstream.getResponseHeaders()
   }
 
-  @Override
-  public void close() throws IOException {
+  @Throws(IOException::class)
+  override fun close() {
     try {
-      upstream.close();
+      upstream.close()
     } finally {
       if (dataSinkNeedsClosing) {
-        dataSinkNeedsClosing = false;
-        dataSink.close();
+        dataSinkNeedsClosing = false
+        dataSink.close()
       }
     }
   }

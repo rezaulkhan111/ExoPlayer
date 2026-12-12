@@ -13,39 +13,28 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.text.pgs;
+package com.google.android.exoplayer2.text.pgs
 
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.text.Cue;
-import com.google.android.exoplayer2.text.Subtitle;
-import java.util.List;
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.text.Cue
+import com.google.android.exoplayer2.text.Subtitle
 
 /** A representation of a PGS subtitle. */
-/* package */ final class PgsSubtitle implements Subtitle {
+internal class PgsSubtitle(private val cues: List<Cue>) : Subtitle {
 
-  private final List<Cue> cues;
-
-  public PgsSubtitle(List<Cue> cues) {
-    this.cues = cues;
+  override fun getNextEventTimeIndex(timeUs: Long): Int {
+    return C.INDEX_UNSET
   }
 
-  @Override
-  public int getNextEventTimeIndex(long timeUs) {
-    return C.INDEX_UNSET;
+  override fun getEventTimeCount(): Int {
+    return 1
   }
 
-  @Override
-  public int getEventTimeCount() {
-    return 1;
+  override fun getEventTime(index: Int): Long {
+    return 0
   }
 
-  @Override
-  public long getEventTime(int index) {
-    return 0;
-  }
-
-  @Override
-  public List<Cue> getCues(long timeUs) {
-    return cues;
+  override fun getCues(timeUs: Long): List<Cue> {
+    return cues
   }
 }

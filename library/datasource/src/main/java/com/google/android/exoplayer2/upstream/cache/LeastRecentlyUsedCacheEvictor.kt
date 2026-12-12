@@ -13,72 +13,62 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream.cache;
+package com.google.android.exoplayer2.upstream.cache
 
-import com.google.android.exoplayer2.C;
-import java.util.TreeSet;
+import com.google.android.exoplayer2.C
+import java.util.TreeSet
 
 /** Evicts least recently used cache files first. */
-public final class LeastRecentlyUsedCacheEvictor implements CacheEvictor {
+class LeastRecentlyUsedCacheEvictor(private val maxBytes: Long) : CacheEvictor {
 
-  private final long maxBytes;
-  private final TreeSet<CacheSpan> leastRecentlyUsed;
+  private val leastRecentlyUsed: TreeSet<CacheSpan> = TreeSet { lhs, rhs -> compare(lhs, rhs) }
+  private var currentSize: Long = 0
 
-  private long currentSize;
-
-  public LeastRecentlyUsedCacheEvictor(long maxBytes) {
-    this.maxBytes = maxBytes;
-    this.leastRecentlyUsed = new TreeSet<>(LeastRecentlyUsedCacheEvictor::compare);
+  override fun requiresCacheSpanTouches(): Boolean {
+    return true
   }
 
-  @Override
-  public boolean requiresCacheSpanTouches() {
-    return true;
-  }
-
-  @Override
-  public void onCacheInitialized() {
+  override fun onCacheInitialized() {
     // Do nothing.
   }
 
-  @Override
-  public void onStartFile(Cache cache, String key, long position, long length) {
-    if (length != C.LENGTH_UNSET) {
-      evictCache(cache, length);
+  override fun onStartFile(cache: Cache?, key: String?, position: Long, length: Long) {
+    if (length != C.LENGTH_UNSET.toLong()) {
+      evictCache(cache!!, length)
     }
   }
 
-  @Override
-  public void onSpanAdded(Cache cache, CacheSpan span) {
-    leastRecentlyUsed.add(span);
-    currentSize += span.length;
-    evictCache(cache, 0);
+  override fun onSpanAdded(cache: Cache?, span: CacheSpan?) {
+    val nonNullSpan = span!!
+    leastRecentlyUsed.add(nonNullSpan)
+    currentSize += nonNullSpan.length
+    evictCache(cache!!, 0)
   }
 
-  @Override
-  public void onSpanRemoved(Cache cache, CacheSpan span) {
-    leastRecentlyUsed.remove(span);
-    currentSize -= span.length;
+  override fun onSpanRemoved(cache: Cache?, span: CacheSpan?) {
+    val nonNullSpan = span!!
+    leastRecentlyUsed.remove(nonNullSpan)
+    currentSize -= nonNullSpan.length
   }
 
-  @Override
-  public void onSpanTouched(Cache cache, CacheSpan oldSpan, CacheSpan newSpan) {
-    onSpanRemoved(cache, oldSpan);
-    onSpanAdded(cache, newSpan);
+  override fun onSpanTouched(cache: Cache?, oldSpan: CacheSpan?, newSpan: CacheSpan?) {
+    onSpanRemoved(cache, oldSpan)
+    onSpanAdded(cache, newSpan)
   }
 
-  private void evictCache(Cache cache, long requiredSpace) {
-    while (currentSize + requiredSpace > maxBytes && !leastRecentlyUsed.isEmpty()) {
-      cache.removeSpan(leastRecentlyUsed.first());
+  private fun evictCache(cache: Cache, requiredSpace: Long) {
+    while (currentSize + requiredSpace > maxBytes && leastRecentlyUsed.isNotEmpty()) {
+      cache.removeSpan(leastRecentlyUsed.first())
     }
   }
 
-  private static int compare(CacheSpan lhs, CacheSpan rhs) {
-    long lastTouchTimestampDelta = lhs.lastTouchTimestamp - rhs.lastTouchTimestamp;
-    if (lastTouchTimestampDelta == 0) {
-      // Use the standard compareTo method as a tie-break.
-      return lhs.compareTo(rhs);
+  companion object {
+    private fun compare(lhs: CacheSpan, rhs: CacheSpan): Int {
+      val lastTouchTimestampDelta = lhs.lastTouchTimestamp - rhs.lastTouchTimestamp
+      if (lastTouchTimestampDelta == 0L) {
+        return lhs.compareTo(rhs)
+      }
+      return if (lhs.lastTouchTimestamp < rhs.lastTouchTimestamp) -1 else 1
     }
-    return lhs.lastTouchTimestamp < rhs.lastTouchTimestamp ? -1 : 1;
   }
 }

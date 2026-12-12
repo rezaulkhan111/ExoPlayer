@@ -13,93 +13,25 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream.cache;
+package com.google.android.exoplayer2.upstream.cache
 
-import static com.google.android.exoplayer2.util.Assertions.checkNotNull;
-
-import android.content.ContentValues;
-import android.database.Cursor;
-import android.database.SQLException;
-import android.database.sqlite.SQLiteDatabase;
-import androidx.annotation.WorkerThread;
-import com.google.android.exoplayer2.database.DatabaseIOException;
-import com.google.android.exoplayer2.database.DatabaseProvider;
-import com.google.android.exoplayer2.database.VersionTable;
-import com.google.android.exoplayer2.util.Assertions;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.Set;
-import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+import android.content.ContentValues
+import android.database.Cursor
+import android.database.SQLException
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
+import androidx.annotation.WorkerThread
+import com.google.android.exoplayer2.database.DatabaseIOException
+import com.google.android.exoplayer2.database.DatabaseProvider
+import com.google.android.exoplayer2.database.VersionTable
+import com.google.android.exoplayer2.util.Assertions
+import com.google.android.exoplayer2.util.Assertions.checkNotNull
+import java.util.HashMap
 
 /** Maintains an index of cache file metadata. */
-/* package */ final class CacheFileMetadataIndex {
+internal class CacheFileMetadataIndex(private val databaseProvider: DatabaseProvider) {
 
-  private static final String TABLE_PREFIX = DatabaseProvider.TABLE_PREFIX + "CacheFileMetadata";
-  private static final int TABLE_VERSION = 1;
-
-  private static final String COLUMN_NAME = "name";
-  private static final String COLUMN_LENGTH = "length";
-  private static final String COLUMN_LAST_TOUCH_TIMESTAMP = "last_touch_timestamp";
-
-  private static final int COLUMN_INDEX_NAME = 0;
-  private static final int COLUMN_INDEX_LENGTH = 1;
-  private static final int COLUMN_INDEX_LAST_TOUCH_TIMESTAMP = 2;
-
-  private static final String WHERE_NAME_EQUALS = COLUMN_NAME + " = ?";
-
-  private static final String[] COLUMNS =
-      new String[] {
-        COLUMN_NAME, COLUMN_LENGTH, COLUMN_LAST_TOUCH_TIMESTAMP,
-      };
-  private static final String TABLE_SCHEMA =
-      "("
-          + COLUMN_NAME
-          + " TEXT PRIMARY KEY NOT NULL,"
-          + COLUMN_LENGTH
-          + " INTEGER NOT NULL,"
-          + COLUMN_LAST_TOUCH_TIMESTAMP
-          + " INTEGER NOT NULL)";
-
-  private final DatabaseProvider databaseProvider;
-
-  private @MonotonicNonNull String tableName;
-
-  /**
-   * Deletes index data for the specified cache.
-   *
-   * <p>This method may be slow and shouldn't normally be called on the main thread.
-   *
-   * @param databaseProvider Provides the database in which the index is stored.
-   * @param uid The cache UID.
-   * @throws DatabaseIOException If an error occurs deleting the index data.
-   */
-  @WorkerThread
-  public static void delete(DatabaseProvider databaseProvider, long uid)
-      throws DatabaseIOException {
-    String hexUid = Long.toHexString(uid);
-    try {
-      String tableName = getTableName(hexUid);
-      SQLiteDatabase writableDatabase = databaseProvider.getWritableDatabase();
-      writableDatabase.beginTransactionNonExclusive();
-      try {
-        VersionTable.removeVersion(
-            writableDatabase, VersionTable.FEATURE_CACHE_FILE_METADATA, hexUid);
-        dropTable(writableDatabase, tableName);
-        writableDatabase.setTransactionSuccessful();
-      } finally {
-        writableDatabase.endTransaction();
-      }
-    } catch (SQLException e) {
-      throw new DatabaseIOException(e);
-    }
-  }
-
-  /**
-   * @param databaseProvider Provides the database in which the index is stored.
-   */
-  public CacheFileMetadataIndex(DatabaseProvider databaseProvider) {
-    this.databaseProvider = databaseProvider;
-  }
+  private var tableName: String? = null
 
   /**
    * Initializes the index for the given cache UID.
@@ -110,29 +42,31 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
    * @throws DatabaseIOException If an error occurs initializing the index.
    */
   @WorkerThread
-  public void initialize(long uid) throws DatabaseIOException {
+  @Throws(DatabaseIOException::class)
+  fun initialize(uid: Long) {
     try {
-      String hexUid = Long.toHexString(uid);
-      tableName = getTableName(hexUid);
-      SQLiteDatabase readableDatabase = databaseProvider.getReadableDatabase();
-      int version =
+      val hexUid = java.lang.Long.toHexString(uid)
+      val name = getTableName(hexUid)
+      tableName = name
+      val readableDatabase = databaseProvider.getReadableDatabase()!!
+      val version =
           VersionTable.getVersion(
-              readableDatabase, VersionTable.FEATURE_CACHE_FILE_METADATA, hexUid);
+              readableDatabase, VersionTable.FEATURE_CACHE_FILE_METADATA, hexUid)
       if (version != TABLE_VERSION) {
-        SQLiteDatabase writableDatabase = databaseProvider.getWritableDatabase();
-        writableDatabase.beginTransactionNonExclusive();
+        val writableDatabase = databaseProvider.getWritableDatabase()!!
+        writableDatabase.beginTransactionNonExclusive()
         try {
           VersionTable.setVersion(
-              writableDatabase, VersionTable.FEATURE_CACHE_FILE_METADATA, hexUid, TABLE_VERSION);
-          dropTable(writableDatabase, tableName);
-          writableDatabase.execSQL("CREATE TABLE " + tableName + " " + TABLE_SCHEMA);
-          writableDatabase.setTransactionSuccessful();
+              writableDatabase, VersionTable.FEATURE_CACHE_FILE_METADATA, hexUid, TABLE_VERSION)
+          dropTable(writableDatabase, name)
+          writableDatabase.execSQL("CREATE TABLE $name $TABLE_SCHEMA")
+          writableDatabase.setTransactionSuccessful()
         } finally {
-          writableDatabase.endTransaction();
+          writableDatabase.endTransaction()
         }
       }
-    } catch (SQLException e) {
-      throw new DatabaseIOException(e);
+    } catch (e: SQLiteException) {
+      throw DatabaseIOException(e)
     }
   }
 
@@ -146,18 +80,21 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
    * @throws DatabaseIOException If an error occurs loading the metadata.
    */
   @WorkerThread
-  public Map<String, CacheFileMetadata> getAll() throws DatabaseIOException {
-    try (Cursor cursor = getCursor()) {
-      Map<String, CacheFileMetadata> fileMetadata = new HashMap<>(cursor.getCount());
-      while (cursor.moveToNext()) {
-        String name = checkNotNull(cursor.getString(COLUMN_INDEX_NAME));
-        long length = cursor.getLong(COLUMN_INDEX_LENGTH);
-        long lastTouchTimestamp = cursor.getLong(COLUMN_INDEX_LAST_TOUCH_TIMESTAMP);
-        fileMetadata.put(name, new CacheFileMetadata(length, lastTouchTimestamp));
+  @Throws(DatabaseIOException::class)
+  fun getAll(): Map<String, CacheFileMetadata> {
+    try {
+      getCursor().use { cursor ->
+        val fileMetadata = HashMap<String, CacheFileMetadata>(cursor.count)
+        while (cursor.moveToNext()) {
+          val name = checkNotNull(cursor.getString(COLUMN_INDEX_NAME))!!
+          val length = cursor.getLong(COLUMN_INDEX_LENGTH)
+          val lastTouchTimestamp = cursor.getLong(COLUMN_INDEX_LAST_TOUCH_TIMESTAMP)
+          fileMetadata[name] = CacheFileMetadata(length, lastTouchTimestamp)
+        }
+        return fileMetadata
       }
-      return fileMetadata;
-    } catch (SQLException e) {
-      throw new DatabaseIOException(e);
+    } catch (e: SQLException) {
+      throw DatabaseIOException(e)
     }
   }
 
@@ -172,17 +109,18 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
    * @throws DatabaseIOException If an error occurs setting the metadata.
    */
   @WorkerThread
-  public void set(String name, long length, long lastTouchTimestamp) throws DatabaseIOException {
-    Assertions.checkNotNull(tableName);
+  @Throws(DatabaseIOException::class)
+  fun set(name: String, length: Long, lastTouchTimestamp: Long) {
+    Assertions.checkNotNull(tableName)
     try {
-      SQLiteDatabase writableDatabase = databaseProvider.getWritableDatabase();
-      ContentValues values = new ContentValues();
-      values.put(COLUMN_NAME, name);
-      values.put(COLUMN_LENGTH, length);
-      values.put(COLUMN_LAST_TOUCH_TIMESTAMP, lastTouchTimestamp);
-      writableDatabase.replaceOrThrow(tableName, /* nullColumnHack= */ null, values);
-    } catch (SQLException e) {
-      throw new DatabaseIOException(e);
+      val writableDatabase = databaseProvider.getWritableDatabase()!!
+      val values = ContentValues()
+      values.put(COLUMN_NAME, name)
+      values.put(COLUMN_LENGTH, length)
+      values.put(COLUMN_LAST_TOUCH_TIMESTAMP, lastTouchTimestamp)
+      writableDatabase.replaceOrThrow(tableName, /* nullColumnHack= */ null, values)
+    } catch (e: SQLException) {
+      throw DatabaseIOException(e)
     }
   }
 
@@ -195,13 +133,14 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
    * @throws DatabaseIOException If an error occurs removing the metadata.
    */
   @WorkerThread
-  public void remove(String name) throws DatabaseIOException {
-    Assertions.checkNotNull(tableName);
+  @Throws(DatabaseIOException::class)
+  fun remove(name: String) {
+    Assertions.checkNotNull(tableName)
     try {
-      SQLiteDatabase writableDatabase = databaseProvider.getWritableDatabase();
-      writableDatabase.delete(tableName, WHERE_NAME_EQUALS, new String[] {name});
-    } catch (SQLException e) {
-      throw new DatabaseIOException(e);
+      val writableDatabase = databaseProvider.getWritableDatabase()!!
+      writableDatabase.delete(tableName, WHERE_NAME_EQUALS, arrayOf(name))
+    } catch (e: SQLException) {
+      throw DatabaseIOException(e)
     }
   }
 
@@ -214,43 +153,94 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
    * @throws DatabaseIOException If an error occurs removing the metadata.
    */
   @WorkerThread
-  public void removeAll(Set<String> names) throws DatabaseIOException {
-    Assertions.checkNotNull(tableName);
+  @Throws(DatabaseIOException::class)
+  fun removeAll(names: Set<String>) {
+    Assertions.checkNotNull(tableName)
     try {
-      SQLiteDatabase writableDatabase = databaseProvider.getWritableDatabase();
-      writableDatabase.beginTransactionNonExclusive();
+      val writableDatabase = databaseProvider.getWritableDatabase()!!
+      writableDatabase.beginTransactionNonExclusive()
       try {
-        for (String name : names) {
-          writableDatabase.delete(tableName, WHERE_NAME_EQUALS, new String[] {name});
+        for (name in names) {
+          writableDatabase.delete(tableName, WHERE_NAME_EQUALS, arrayOf(name))
         }
-        writableDatabase.setTransactionSuccessful();
+        writableDatabase.setTransactionSuccessful()
       } finally {
-        writableDatabase.endTransaction();
+        writableDatabase.endTransaction()
       }
-    } catch (SQLException e) {
-      throw new DatabaseIOException(e);
+    } catch (e: SQLException) {
+      throw DatabaseIOException(e)
     }
   }
 
-  private Cursor getCursor() {
-    Assertions.checkNotNull(tableName);
+  private fun getCursor(): Cursor {
+    Assertions.checkNotNull(tableName)
     return databaseProvider
-        .getReadableDatabase()
+        .getReadableDatabase()!!
         .query(
             tableName,
             COLUMNS,
-            /* selection */ null,
+            /* selection= */ null,
             /* selectionArgs= */ null,
             /* groupBy= */ null,
             /* having= */ null,
-            /* orderBy= */ null);
+            /* orderBy= */ null)
   }
 
-  private static void dropTable(SQLiteDatabase writableDatabase, String tableName) {
-    writableDatabase.execSQL("DROP TABLE IF EXISTS " + tableName);
-  }
+  companion object {
+    private const val TABLE_PREFIX = DatabaseProvider.TABLE_PREFIX + "CacheFileMetadata"
+    private const val TABLE_VERSION = 1
 
-  private static String getTableName(String hexUid) {
-    return TABLE_PREFIX + hexUid;
+    private const val COLUMN_NAME = "name"
+    private const val COLUMN_LENGTH = "length"
+    private const val COLUMN_LAST_TOUCH_TIMESTAMP = "last_touch_timestamp"
+
+    private const val COLUMN_INDEX_NAME = 0
+    private const val COLUMN_INDEX_LENGTH = 1
+    private const val COLUMN_INDEX_LAST_TOUCH_TIMESTAMP = 2
+
+    private const val WHERE_NAME_EQUALS = "$COLUMN_NAME = ?"
+
+    private val COLUMNS = arrayOf(COLUMN_NAME, COLUMN_LENGTH, COLUMN_LAST_TOUCH_TIMESTAMP)
+    private const val TABLE_SCHEMA =
+        "($COLUMN_NAME TEXT PRIMARY KEY NOT NULL,$COLUMN_LENGTH INTEGER NOT NULL,$COLUMN_LAST_TOUCH_TIMESTAMP INTEGER NOT NULL)"
+
+    /**
+     * Deletes index data for the specified cache.
+     *
+     * <p>This method may be slow and shouldn't normally be called on the main thread.
+     *
+     * @param databaseProvider Provides the database in which the index is stored.
+     * @param uid The cache UID.
+     * @throws DatabaseIOException If an error occurs deleting the index data.
+     */
+    @WorkerThread
+    @JvmStatic
+    @Throws(DatabaseIOException::class)
+    fun delete(databaseProvider: DatabaseProvider, uid: Long) {
+      val hexUid = java.lang.Long.toHexString(uid)
+      try {
+        val tableName = getTableName(hexUid)
+        val writableDatabase = databaseProvider.getWritableDatabase()!!
+        writableDatabase.beginTransactionNonExclusive()
+        try {
+          VersionTable.removeVersion(
+              writableDatabase, VersionTable.FEATURE_CACHE_FILE_METADATA, hexUid)
+          dropTable(writableDatabase, tableName)
+          writableDatabase.setTransactionSuccessful()
+        } finally {
+          writableDatabase.endTransaction()
+        }
+      } catch (e: SQLException) {
+        throw DatabaseIOException(e)
+      }
+    }
+
+    private fun dropTable(writableDatabase: SQLiteDatabase, tableName: String) {
+      writableDatabase.execSQL("DROP TABLE IF EXISTS $tableName")
+    }
+
+    private fun getTableName(hexUid: String): String {
+      return TABLE_PREFIX + hexUid
+    }
   }
 }

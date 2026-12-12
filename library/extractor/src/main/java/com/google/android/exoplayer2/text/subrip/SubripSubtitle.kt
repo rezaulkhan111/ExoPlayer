@@ -13,57 +13,41 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.text.subrip;
+package com.google.android.exoplayer2.text.subrip
 
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.text.Cue;
-import com.google.android.exoplayer2.text.Subtitle;
-import com.google.android.exoplayer2.util.Assertions;
-import com.google.android.exoplayer2.util.Util;
-import java.util.Collections;
-import java.util.List;
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.text.Cue
+import com.google.android.exoplayer2.text.Subtitle
+import com.google.android.exoplayer2.util.Assertions.checkArgument
+import com.google.android.exoplayer2.util.Util
 
 /** A representation of a SubRip subtitle. */
-/* package */ final class SubripSubtitle implements Subtitle {
+internal class SubripSubtitle(
+    private val cues: Array<Cue>,
+    private val cueTimesUs: LongArray
+) : Subtitle {
 
-  private final Cue[] cues;
-  private final long[] cueTimesUs;
-
-  /**
-   * @param cues The cues in the subtitle.
-   * @param cueTimesUs The cue times, in microseconds.
-   */
-  public SubripSubtitle(Cue[] cues, long[] cueTimesUs) {
-    this.cues = cues;
-    this.cueTimesUs = cueTimesUs;
+  override fun getNextEventTimeIndex(timeUs: Long): Int {
+    val index = Util.binarySearchCeil(cueTimesUs, timeUs, false, false)
+    return if (index < cueTimesUs.size) index else C.INDEX_UNSET
   }
 
-  @Override
-  public int getNextEventTimeIndex(long timeUs) {
-    int index = Util.binarySearchCeil(cueTimesUs, timeUs, false, false);
-    return index < cueTimesUs.length ? index : C.INDEX_UNSET;
+  override fun getEventTimeCount(): Int {
+    return cueTimesUs.size
   }
 
-  @Override
-  public int getEventTimeCount() {
-    return cueTimesUs.length;
+  override fun getEventTime(index: Int): Long {
+    checkArgument(index >= 0)
+    checkArgument(index < cueTimesUs.size)
+    return cueTimesUs[index]
   }
 
-  @Override
-  public long getEventTime(int index) {
-    Assertions.checkArgument(index >= 0);
-    Assertions.checkArgument(index < cueTimesUs.length);
-    return cueTimesUs[index];
-  }
-
-  @Override
-  public List<Cue> getCues(long timeUs) {
-    int index = Util.binarySearchFloor(cueTimesUs, timeUs, true, false);
-    if (index == -1 || cues[index] == Cue.EMPTY) {
-      // timeUs is earlier than the start of the first cue, or we have an empty cue.
-      return Collections.emptyList();
+  override fun getCues(timeUs: Long): List<Cue> {
+    val index = Util.binarySearchFloor(cueTimesUs, timeUs, true, false)
+    return if (index == -1 || cues[index] == Cue.EMPTY) {
+      emptyList()
     } else {
-      return Collections.singletonList(cues[index]);
+      listOf(cues[index])
     }
   }
 }

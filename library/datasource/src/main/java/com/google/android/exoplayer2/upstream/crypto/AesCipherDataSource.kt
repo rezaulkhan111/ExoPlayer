@@ -13,80 +13,68 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream.crypto;
+package com.google.android.exoplayer2.upstream.crypto
 
-import static com.google.android.exoplayer2.util.Assertions.checkNotNull;
-import static com.google.android.exoplayer2.util.Util.castNonNull;
+import android.net.Uri
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.upstream.DataSource
+import com.google.android.exoplayer2.upstream.DataSpec
+import com.google.android.exoplayer2.upstream.TransferListener
+import com.google.android.exoplayer2.util.Assertions.checkNotNull
+import com.google.android.exoplayer2.util.Util.castNonNull
+import java.io.IOException
+import javax.crypto.Cipher
 
-import android.net.Uri;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.upstream.DataSource;
-import com.google.android.exoplayer2.upstream.DataSpec;
-import com.google.android.exoplayer2.upstream.TransferListener;
-import java.io.IOException;
-import java.util.List;
-import java.util.Map;
-import javax.crypto.Cipher;
+/** A [DataSource] that decrypts the data read from an upstream source. */
+class AesCipherDataSource(
+    private val secretKey: ByteArray,
+    private val upstream: DataSource
+) : DataSource {
 
-/** A {@link DataSource} that decrypts the data read from an upstream source. */
-public final class AesCipherDataSource implements DataSource {
+  private var cipher: AesFlushingCipher? = null
 
-  private final DataSource upstream;
-  private final byte[] secretKey;
-
-  @Nullable private AesFlushingCipher cipher;
-
-  public AesCipherDataSource(byte[] secretKey, DataSource upstream) {
-    this.upstream = upstream;
-    this.secretKey = secretKey;
+  override fun addTransferListener(transferListener: TransferListener?) {
+    checkNotNull(transferListener)
+    upstream.addTransferListener(transferListener)
   }
 
-  @Override
-  public void addTransferListener(TransferListener transferListener) {
-    checkNotNull(transferListener);
-    upstream.addTransferListener(transferListener);
-  }
-
-  @Override
-  public long open(DataSpec dataSpec) throws IOException {
-    long dataLength = upstream.open(dataSpec);
+  @Throws(IOException::class)
+  override fun open(dataSpec: DataSpec?): Long {
+    val spec = dataSpec!!
+    val dataLength = upstream.open(spec)
     cipher =
-        new AesFlushingCipher(
+        AesFlushingCipher(
             Cipher.DECRYPT_MODE,
             secretKey,
-            dataSpec.key,
-            dataSpec.uriPositionOffset + dataSpec.position);
-    return dataLength;
+            spec.key,
+            spec.uriPositionOffset + spec.position)
+    return dataLength
   }
 
-  @Override
-  public int read(byte[] buffer, int offset, int length) throws IOException {
+  @Throws(IOException::class)
+  override fun read(buffer: ByteArray?, offset: Int, length: Int): Int {
     if (length == 0) {
-      return 0;
+      return 0
     }
-    int read = upstream.read(buffer, offset, length);
+    val read = upstream.read(buffer, offset, length)
     if (read == C.RESULT_END_OF_INPUT) {
-      return C.RESULT_END_OF_INPUT;
+      return C.RESULT_END_OF_INPUT
     }
-    castNonNull(cipher).updateInPlace(buffer, offset, read);
-    return read;
+    castNonNull(cipher)!!.updateInPlace(buffer!!, offset, read)
+    return read
   }
 
-  @Override
-  @Nullable
-  public Uri getUri() {
-    return upstream.getUri();
+  override fun getUri(): Uri? {
+    return upstream.getUri()
   }
 
-  @Override
-  public Map<String, List<String>> getResponseHeaders() {
-    return upstream.getResponseHeaders();
+  override fun getResponseHeaders(): Map<String, List<String>> {
+    return upstream.getResponseHeaders()
   }
 
-  @Override
-  public void close() throws IOException {
-    cipher = null;
-    upstream.close();
+  @Throws(IOException::class)
+  override fun close() {
+    cipher = null
+    upstream.close()
   }
 }

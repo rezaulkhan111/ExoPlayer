@@ -13,78 +13,81 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream;
+package com.google.android.exoplayer2.upstream
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import java.io.IOException;
-import java.util.Arrays;
+import com.google.android.exoplayer2.C
+import java.io.IOException
+import java.util.Arrays
 
-/** Utility methods for {@link DataSource}. */
-public final class DataSourceUtil {
+/** Utility methods for [DataSource]. */
+class DataSourceUtil private constructor() {
 
-  private DataSourceUtil() {}
+  companion object {
 
-  /**
-   * Reads data from the specified opened {@link DataSource} until it ends, and returns a byte array
-   * containing the read data.
-   *
-   * @param dataSource The source from which to read.
-   * @return The concatenation of all read data.
-   * @throws IOException If an error occurs reading from the source.
-   */
-  public static byte[] readToEnd(DataSource dataSource) throws IOException {
-    byte[] data = new byte[1024];
-    int position = 0;
-    int bytesRead = 0;
-    while (bytesRead != C.RESULT_END_OF_INPUT) {
-      if (position == data.length) {
-        data = Arrays.copyOf(data, data.length * 2);
+    /**
+     * Reads data from the specified opened [DataSource] until it ends, and returns a byte array
+     * containing the read data.
+     *
+     * @param dataSource The source from which to read.
+     * @return The concatenation of all read data.
+     * @throws IOException If an error occurs reading from the source.
+     */
+    @JvmStatic
+    @Throws(IOException::class)
+    fun readToEnd(dataSource: DataSource): ByteArray {
+      var data = ByteArray(1024)
+      var position = 0
+      var bytesRead = 0
+      while (bytesRead != C.RESULT_END_OF_INPUT) {
+        if (position == data.size) {
+          data = Arrays.copyOf(data, data.size * 2)
+        }
+        bytesRead = dataSource.read(data, position, data.size - position)
+        if (bytesRead != C.RESULT_END_OF_INPUT) {
+          position += bytesRead
+        }
       }
-      bytesRead = dataSource.read(data, position, data.length - position);
-      if (bytesRead != C.RESULT_END_OF_INPUT) {
-        position += bytesRead;
-      }
+      return Arrays.copyOf(data, position)
     }
-    return Arrays.copyOf(data, position);
-  }
 
-  /**
-   * Reads {@code length} bytes from the specified opened {@link DataSource}, and returns a byte
-   * array containing the read data.
-   *
-   * @param dataSource The source from which to read.
-   * @return The read data.
-   * @throws IOException If an error occurs reading from the source.
-   * @throws IllegalStateException If the end of the source was reached before {@code length} bytes
-   *     could be read.
-   */
-  public static byte[] readExactly(DataSource dataSource, int length) throws IOException {
-    byte[] data = new byte[length];
-    int position = 0;
-    while (position < length) {
-      int bytesRead = dataSource.read(data, position, data.length - position);
-      if (bytesRead == C.RESULT_END_OF_INPUT) {
-        throw new IllegalStateException(
-            "Not enough data could be read: " + position + " < " + length);
+    /**
+     * Reads `length` bytes from the specified opened [DataSource], and returns a byte
+     * array containing the read data.
+     *
+     * @param dataSource The source from which to read.
+     * @return The read data.
+     * @throws IOException If an error occurs reading from the source.
+     * @throws IllegalStateException If the end of the source was reached before `length` bytes
+     *     could be read.
+     */
+    @JvmStatic
+    @Throws(IOException::class)
+    fun readExactly(dataSource: DataSource, length: Int): ByteArray {
+      val data = ByteArray(length)
+      var position = 0
+      while (position < length) {
+        val bytesRead = dataSource.read(data, position, data.size - position)
+        if (bytesRead == C.RESULT_END_OF_INPUT) {
+          throw IllegalStateException(
+              "Not enough data could be read: $position < $length")
+        }
+        position += bytesRead
       }
-      position += bytesRead;
+      return data
     }
-    return data;
-  }
 
-  /**
-   * Closes a {@link DataSource}, suppressing any {@link IOException} that may occur.
-   *
-   * @param dataSource The {@link DataSource} to close.
-   */
-  public static void closeQuietly(@Nullable DataSource dataSource) {
-    try {
-      if (dataSource != null) {
-        dataSource.close();
+    /**
+     * Closes a [DataSource], suppressing any [IOException] that may occur.
+     *
+     * @param dataSource The [DataSource] to close.
+     */
+    @JvmStatic
+    fun closeQuietly(dataSource: DataSource?) {
+      try {
+        dataSource?.close()
+      } catch (e: IOException) {
+        // Ignore.
       }
-    } catch (IOException e) {
-      // Ignore.
     }
   }
 }

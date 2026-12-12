@@ -14,84 +14,75 @@
  * limitations under the License.
  */
 
-package com.google.android.exoplayer2.effect;
+package com.google.android.exoplayer2.effect
 
-import static com.google.android.exoplayer2.util.Assertions.checkState;
-
-import android.content.Context;
-import com.google.android.exoplayer2.util.FrameProcessingException;
-import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+import android.content.Context
+import com.google.android.exoplayer2.util.Assertions.checkState
+import com.google.android.exoplayer2.util.FrameProcessingException
 
 /** Provides common color filters. */
-public class RgbFilter implements RgbMatrix {
-  private static final int COLOR_FILTER_GRAYSCALE_INDEX = 1;
-  private static final int COLOR_FILTER_INVERTED_INDEX = 2;
+open class RgbFilter private constructor(private val colorFilter: Int) : RgbMatrix {
 
-  // Grayscale transformation matrix using the BT.709 luminance coefficients from
-  // https://en.wikipedia.org/wiki/Grayscale#Converting_colour_to_grayscale
-  private static final float[] FILTER_MATRIX_GRAYSCALE_SDR = {
-    0.2126f, 0.2126f, 0.2126f, 0, 0.7152f, 0.7152f, 0.7152f, 0, 0.0722f, 0.0722f, 0.0722f, 0, 0, 0,
-    0, 1
-  };
-  // Grayscale transformation using the BT.2020 primary colors from
-  // https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.2020-2-201510-I!!PDF-E.pdf
-  // TODO(b/241240659): Add HDR tests once infrastructure supports it.
-  private static final float[] FILTER_MATRIX_GRAYSCALE_HDR = {
-    0.2627f, 0.2627f, 0.2627f, 0, 0.6780f, 0.6780f, 0.6780f, 0, 0.0593f, 0.0593f, 0.0593f, 0, 0, 0,
-    0, 1
-  };
-  // Inverted filter uses the transformation R' = -R + 1 = 1 - R.
-  private static final float[] FILTER_MATRIX_INVERTED = {
-    -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 1, 1, 1, 1
-  };
+  private var useHdr: Boolean? = null
 
-  private final int colorFilter;
-  /**
-   * Ensures that the usage of HDR is consistent. {@code null} indicates that HDR has not yet been
-   * set.
-   */
-  private @MonotonicNonNull Boolean useHdr;
-
-  /** Creates a new grayscale {@code RgbFilter} instance. */
-  public static RgbFilter createGrayscaleFilter() {
-    return new RgbFilter(COLOR_FILTER_GRAYSCALE_INDEX);
-  }
-
-  /** Creates a new inverted {@code RgbFilter} instance. */
-  public static RgbFilter createInvertedFilter() {
-    return new RgbFilter(COLOR_FILTER_INVERTED_INDEX);
-  }
-
-  private RgbFilter(int colorFilter) {
-    this.colorFilter = colorFilter;
-  }
-
-  private void checkForConsistentHdrSetting(boolean useHdr) {
+  private fun checkForConsistentHdrSetting(useHdr: Boolean) {
     if (this.useHdr == null) {
-      this.useHdr = useHdr;
+      this.useHdr = useHdr
     } else {
-      checkState(this.useHdr == useHdr, "Changing HDR setting is not supported.");
+      checkState(this.useHdr == useHdr, "Changing HDR setting is not supported.")
     }
   }
 
-  @Override
-  public float[] getMatrix(long presentationTimeUs, boolean useHdr) {
-    checkForConsistentHdrSetting(useHdr);
-    switch (colorFilter) {
-      case COLOR_FILTER_GRAYSCALE_INDEX:
-        return useHdr ? FILTER_MATRIX_GRAYSCALE_HDR : FILTER_MATRIX_GRAYSCALE_SDR;
-      case COLOR_FILTER_INVERTED_INDEX:
-        return FILTER_MATRIX_INVERTED;
-      default:
-        // Should never happen.
-        throw new IllegalStateException("Invalid color filter " + colorFilter);
+  override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray {
+    checkForConsistentHdrSetting(useHdr)
+    return when (colorFilter) {
+      COLOR_FILTER_GRAYSCALE_INDEX -> if (useHdr) FILTER_MATRIX_GRAYSCALE_HDR else FILTER_MATRIX_GRAYSCALE_SDR
+      COLOR_FILTER_INVERTED_INDEX -> FILTER_MATRIX_INVERTED
+      else -> throw IllegalStateException("Invalid color filter $colorFilter")
     }
   }
 
-  @Override
-  public SingleFrameGlTextureProcessor toGlTextureProcessor(Context context, boolean useHdr)
-      throws FrameProcessingException {
-    checkForConsistentHdrSetting(useHdr);
-    return RgbMatrix.super.toGlTextureProcessor(context, useHdr);
+  @Throws(FrameProcessingException::class)
+  override fun toGlTextureProcessor(context: Context, useHdr: Boolean): SingleFrameGlTextureProcessor {
+    checkForConsistentHdrSetting(useHdr)
+    return super.toGlTextureProcessor(context, useHdr)
+  }
+
+  companion object {
+    private const val COLOR_FILTER_GRAYSCALE_INDEX = 1
+    private const val COLOR_FILTER_INVERTED_INDEX = 2
+
+    private val FILTER_MATRIX_GRAYSCALE_SDR = floatArrayOf(
+        0.2126f, 0.2126f, 0.2126f, 0f,
+        0.7152f, 0.7152f, 0.7152f, 0f,
+        0.0722f, 0.0722f, 0.0722f, 0f,
+        0f, 0f, 0f, 1f
+    )
+
+    private val FILTER_MATRIX_GRAYSCALE_HDR = floatArrayOf(
+        0.2627f, 0.2627f, 0.2627f, 0f,
+        0.6780f, 0.6780f, 0.6780f, 0f,
+        0.0593f, 0.0593f, 0.0593f, 0f,
+        0f, 0f, 0f, 1f
+    )
+
+    private val FILTER_MATRIX_INVERTED = floatArrayOf(
+        -1f, 0f, 0f, 0f,
+        0f, -1f, 0f, 0f,
+        0f, 0f, -1f, 0f,
+        1f, 1f, 1f, 1f
+    )
+
+    /** Creates a new grayscale [RgbFilter] instance. */
+    @JvmStatic
+    fun createGrayscaleFilter(): RgbFilter {
+      return RgbFilter(COLOR_FILTER_GRAYSCALE_INDEX)
+    }
+
+    /** Creates a new inverted [RgbFilter] instance. */
+    @JvmStatic
+    fun createInvertedFilter(): RgbFilter {
+      return RgbFilter(COLOR_FILTER_INVERTED_INDEX)
+    }
   }
 }

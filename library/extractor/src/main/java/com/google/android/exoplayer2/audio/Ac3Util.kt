@@ -13,558 +13,475 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.audio;
+package com.google.android.exoplayer2.audio
 
-import static java.lang.annotation.ElementType.TYPE_USE;
-
-import androidx.annotation.IntDef;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.audio.Ac3Util.SyncFrameInfo.StreamType;
-import com.google.android.exoplayer2.drm.DrmInitData;
-import com.google.android.exoplayer2.util.MimeTypes;
-import com.google.android.exoplayer2.util.ParsableBitArray;
-import com.google.android.exoplayer2.util.ParsableByteArray;
-import com.google.android.exoplayer2.util.Util;
-import java.lang.annotation.Documented;
-import java.lang.annotation.Retention;
-import java.lang.annotation.RetentionPolicy;
-import java.lang.annotation.Target;
-import java.nio.ByteBuffer;
+import androidx.annotation.IntDef
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.Format
+import com.google.android.exoplayer2.drm.DrmInitData
+import com.google.android.exoplayer2.util.MimeTypes
+import com.google.android.exoplayer2.util.ParsableBitArray
+import com.google.android.exoplayer2.util.ParsableByteArray
+import com.google.android.exoplayer2.util.Util
+import java.nio.ByteBuffer
 
 /**
  * Utility methods for parsing Dolby TrueHD and (E-)AC-3 syncframes. (E-)AC-3 parsing follows the
  * definition in ETSI TS 102 366 V1.4.1.
  */
-public final class Ac3Util {
+object Ac3Util {
 
   /** Holds sample format information as presented by a syncframe header. */
-  public static final class SyncFrameInfo {
+  class SyncFrameInfo internal constructor(
+      /**
+       * The sample mime type of the bitstream. One of [MimeTypes.AUDIO_AC3] and [MimeTypes.AUDIO_E_AC3].
+       */
+      @JvmField val mimeType: String?,
+      /**
+       * The type of the stream if [mimeType] is [MimeTypes.AUDIO_E_AC3], or [STREAM_TYPE_UNDEFINED] otherwise.
+       */
+      @JvmField @StreamType val streamType: Int,
+      /** The number of audio channels. */
+      @JvmField val channelCount: Int,
+      /** The audio sampling rate in Hz. */
+      @JvmField val sampleRate: Int,
+      /** The size of the frame. */
+      @JvmField val frameSize: Int,
+      /** Number of audio samples in the frame. */
+      @JvmField val sampleCount: Int
+  ) {
 
-    /**
-     * AC3 stream types. See also E.1.3.1.1. One of {@link #STREAM_TYPE_UNDEFINED}, {@link
-     * #STREAM_TYPE_TYPE0}, {@link #STREAM_TYPE_TYPE1} or {@link #STREAM_TYPE_TYPE2}.
-     */
-    @Documented
-    @Retention(RetentionPolicy.SOURCE)
-    @Target(TYPE_USE)
-    @IntDef({STREAM_TYPE_UNDEFINED, STREAM_TYPE_TYPE0, STREAM_TYPE_TYPE1, STREAM_TYPE_TYPE2})
-    public @interface StreamType {}
-    /** Undefined AC3 stream type. */
-    public static final int STREAM_TYPE_UNDEFINED = -1;
-    /** Type 0 AC3 stream type. */
-    public static final int STREAM_TYPE_TYPE0 = 0;
-    /** Type 1 AC3 stream type. */
-    public static final int STREAM_TYPE_TYPE1 = 1;
-    /** Type 2 AC3 stream type. */
-    public static final int STREAM_TYPE_TYPE2 = 2;
+    @MustBeDocumented
+    @Retention(AnnotationRetention.SOURCE)
+    @Target(
+        AnnotationTarget.FIELD,
+        AnnotationTarget.FUNCTION,
+        AnnotationTarget.PROPERTY_GETTER,
+        AnnotationTarget.PROPERTY_SETTER,
+        AnnotationTarget.VALUE_PARAMETER,
+        AnnotationTarget.LOCAL_VARIABLE,
+        AnnotationTarget.TYPE
+    )
+    @IntDef(
+        STREAM_TYPE_UNDEFINED,
+        STREAM_TYPE_TYPE0,
+        STREAM_TYPE_TYPE1,
+        STREAM_TYPE_TYPE2
+    )
+    annotation class StreamType
 
-    /**
-     * The sample mime type of the bitstream. One of {@link MimeTypes#AUDIO_AC3} and {@link
-     * MimeTypes#AUDIO_E_AC3}.
-     */
-    @Nullable public final String mimeType;
-    /**
-     * The type of the stream if {@link #mimeType} is {@link MimeTypes#AUDIO_E_AC3}, or {@link
-     * #STREAM_TYPE_UNDEFINED} otherwise.
-     */
-    public final @StreamType int streamType;
-    /** The audio sampling rate in Hz. */
-    public final int sampleRate;
-    /** The number of audio channels */
-    public final int channelCount;
-    /** The size of the frame. */
-    public final int frameSize;
-    /** Number of audio samples in the frame. */
-    public final int sampleCount;
-
-    private SyncFrameInfo(
-        @Nullable String mimeType,
-        @StreamType int streamType,
-        int channelCount,
-        int sampleRate,
-        int frameSize,
-        int sampleCount) {
-      this.mimeType = mimeType;
-      this.streamType = streamType;
-      this.channelCount = channelCount;
-      this.sampleRate = sampleRate;
-      this.frameSize = frameSize;
-      this.sampleCount = sampleCount;
+    companion object {
+      const val STREAM_TYPE_UNDEFINED = -1
+      const val STREAM_TYPE_TYPE0 = 0
+      const val STREAM_TYPE_TYPE1 = 1
+      const val STREAM_TYPE_TYPE2 = 2
     }
   }
 
   /** Maximum rate for an AC-3 audio stream, in bytes per second. */
-  public static final int AC3_MAX_RATE_BYTES_PER_SECOND = 640 * 1000 / 8;
+  const val AC3_MAX_RATE_BYTES_PER_SECOND = 640 * 1000 / 8
   /** Maximum rate for an E-AC-3 audio stream, in bytes per second. */
-  public static final int E_AC3_MAX_RATE_BYTES_PER_SECOND = 6144 * 1000 / 8;
+  const val E_AC3_MAX_RATE_BYTES_PER_SECOND = 6144 * 1000 / 8
   /** Maximum rate for a TrueHD audio stream, in bytes per second. */
-  public static final int TRUEHD_MAX_RATE_BYTES_PER_SECOND = 24500 * 1000 / 8;
+  const val TRUEHD_MAX_RATE_BYTES_PER_SECOND = 24500 * 1000 / 8
 
   /**
-   * The number of samples to store in each output chunk when rechunking TrueHD streams. The number
-   * of samples extracted from the container corresponding to one syncframe must be an integer
-   * multiple of this value.
+   * The number of samples to store in each output chunk when rechunking TrueHD streams.
    */
-  public static final int TRUEHD_RECHUNK_SAMPLE_COUNT = 16;
+  const val TRUEHD_RECHUNK_SAMPLE_COUNT = 16
   /**
    * The number of bytes that must be parsed from a TrueHD syncframe to calculate the sample count.
    */
-  public static final int TRUEHD_SYNCFRAME_PREFIX_LENGTH = 10;
+  const val TRUEHD_SYNCFRAME_PREFIX_LENGTH = 10
 
-  /** The number of new samples per (E-)AC-3 audio block. */
-  private static final int AUDIO_SAMPLES_PER_AUDIO_BLOCK = 256;
-  /** Each syncframe has 6 blocks that provide 256 new audio samples. See subsection 4.1. */
-  private static final int AC3_SYNCFRAME_AUDIO_SAMPLE_COUNT = 6 * AUDIO_SAMPLES_PER_AUDIO_BLOCK;
-  /** Number of audio blocks per E-AC-3 syncframe, indexed by numblkscod. */
-  private static final int[] BLOCKS_PER_SYNCFRAME_BY_NUMBLKSCOD = new int[] {1, 2, 3, 6};
-  /** Sample rates, indexed by fscod. */
-  private static final int[] SAMPLE_RATE_BY_FSCOD = new int[] {48000, 44100, 32000};
-  /** Sample rates, indexed by fscod2 (E-AC-3). */
-  private static final int[] SAMPLE_RATE_BY_FSCOD2 = new int[] {24000, 22050, 16000};
-  /** Channel counts, indexed by acmod. */
-  private static final int[] CHANNEL_COUNT_BY_ACMOD = new int[] {2, 1, 2, 3, 3, 4, 4, 5};
-  /** Nominal bitrates in kbps, indexed by frmsizecod / 2. (See table 4.13.) */
-  private static final int[] BITRATE_BY_HALF_FRMSIZECOD =
-      new int[] {
-        32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640
-      };
-  /** 16-bit words per syncframe, indexed by frmsizecod / 2. (See table 4.13.) */
-  private static final int[] SYNCFRAME_SIZE_WORDS_BY_HALF_FRMSIZECOD_44_1 =
-      new int[] {
-        69, 87, 104, 121, 139, 174, 208, 243, 278, 348, 417, 487, 557, 696, 835, 975, 1114, 1253,
-        1393
-      };
+  private const val AUDIO_SAMPLES_PER_AUDIO_BLOCK = 256
+  private const val AC3_SYNCFRAME_AUDIO_SAMPLE_COUNT = 6 * AUDIO_SAMPLES_PER_AUDIO_BLOCK
+  private val BLOCKS_PER_SYNCFRAME_BY_NUMBLKSCOD = intArrayOf(1, 2, 3, 6)
+  private val SAMPLE_RATE_BY_FSCOD = intArrayOf(48000, 44100, 32000)
+  private val SAMPLE_RATE_BY_FSCOD2 = intArrayOf(24000, 22050, 16000)
+  private val CHANNEL_COUNT_BY_ACMOD = intArrayOf(2, 1, 2, 3, 3, 4, 4, 5)
+  private val BITRATE_BY_HALF_FRMSIZECOD = intArrayOf(
+      32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640
+  )
+  private val SYNCFRAME_SIZE_WORDS_BY_HALF_FRMSIZECOD_44_1 = intArrayOf(
+      69, 87, 104, 121, 139, 174, 208, 243, 278, 348, 417, 487, 557, 696, 835, 975, 1114, 1253, 1393
+  )
 
   /**
-   * Returns the AC-3 format given {@code data} containing the AC3SpecificBox according to Annex F.
-   * The reading position of {@code data} will be modified.
-   *
-   * @param data The AC3SpecificBox to parse.
-   * @param trackId The track identifier to set on the format.
-   * @param language The language to set on the format.
-   * @param drmInitData {@link DrmInitData} to be included in the format.
-   * @return The AC-3 format parsed from data in the header.
+   * Returns the AC-3 format given `data` containing the AC3SpecificBox according to Annex F.
    */
-  public static Format parseAc3AnnexFFormat(
-      ParsableByteArray data, String trackId, String language, @Nullable DrmInitData drmInitData) {
-    int fscod = (data.readUnsignedByte() & 0xC0) >> 6;
-    int sampleRate = SAMPLE_RATE_BY_FSCOD[fscod];
-    int nextByte = data.readUnsignedByte();
-    int channelCount = CHANNEL_COUNT_BY_ACMOD[(nextByte & 0x38) >> 3];
-    if ((nextByte & 0x04) != 0) { // lfeon
-      channelCount++;
+  @JvmStatic
+  fun parseAc3AnnexFFormat(
+      data: ParsableByteArray,
+      trackId: String?,
+      language: String?,
+      drmInitData: DrmInitData?
+  ): Format {
+    val fscod = (data.readUnsignedByte() and 0xC0) shr 6
+    val sampleRate = SAMPLE_RATE_BY_FSCOD[fscod]
+    val nextByte = data.readUnsignedByte()
+    var channelCount = CHANNEL_COUNT_BY_ACMOD[(nextByte and 0x38) shr 3]
+    if ((nextByte and 0x04) != 0) {
+      channelCount++
     }
-    return new Format.Builder()
+    return Format.Builder()
         .setId(trackId)
         .setSampleMimeType(MimeTypes.AUDIO_AC3)
         .setChannelCount(channelCount)
         .setSampleRate(sampleRate)
         .setDrmInitData(drmInitData)
         .setLanguage(language)
-        .build();
+        .build()
   }
 
   /**
-   * Returns the E-AC-3 format given {@code data} containing the EC3SpecificBox according to Annex
-   * F. The reading position of {@code data} will be modified.
-   *
-   * @param data The EC3SpecificBox to parse.
-   * @param trackId The track identifier to set on the format.
-   * @param language The language to set on the format.
-   * @param drmInitData {@link DrmInitData} to be included in the format.
-   * @return The E-AC-3 format parsed from data in the header.
+   * Returns the E-AC-3 format given `data` containing the EC3SpecificBox according to Annex F.
    */
-  public static Format parseEAc3AnnexFFormat(
-      ParsableByteArray data, String trackId, String language, @Nullable DrmInitData drmInitData) {
-    data.skipBytes(2); // data_rate, num_ind_sub
+  @JvmStatic
+  fun parseEAc3AnnexFFormat(
+      data: ParsableByteArray,
+      trackId: String?,
+      language: String?,
+      drmInitData: DrmInitData?
+  ): Format {
+    data.skipBytes(2)
 
-    // Read the first independent substream.
-    int fscod = (data.readUnsignedByte() & 0xC0) >> 6;
-    int sampleRate = SAMPLE_RATE_BY_FSCOD[fscod];
-    int nextByte = data.readUnsignedByte();
-    int channelCount = CHANNEL_COUNT_BY_ACMOD[(nextByte & 0x0E) >> 1];
-    if ((nextByte & 0x01) != 0) { // lfeon
-      channelCount++;
+    val fscod = (data.readUnsignedByte() and 0xC0) shr 6
+    val sampleRate = SAMPLE_RATE_BY_FSCOD[fscod]
+    var nextByte = data.readUnsignedByte()
+    var channelCount = CHANNEL_COUNT_BY_ACMOD[(nextByte and 0x0E) shr 1]
+    if ((nextByte and 0x01) != 0) {
+      channelCount++
     }
 
-    // Read the first dependent substream.
-    nextByte = data.readUnsignedByte();
-    int numDepSub = ((nextByte & 0x1E) >> 1);
+    nextByte = data.readUnsignedByte()
+    val numDepSub = (nextByte and 0x1E) shr 1
     if (numDepSub > 0) {
-      int lowByteChanLoc = data.readUnsignedByte();
-      // Read Lrs/Rrs pair
-      // TODO: Read other channel configuration
-      if ((lowByteChanLoc & 0x02) != 0) {
-        channelCount += 2;
+      val lowByteChanLoc = data.readUnsignedByte()
+      if ((lowByteChanLoc and 0x02) != 0) {
+        channelCount += 2
       }
     }
-    String mimeType = MimeTypes.AUDIO_E_AC3;
+    var mimeType = MimeTypes.AUDIO_E_AC3
     if (data.bytesLeft() > 0) {
-      nextByte = data.readUnsignedByte();
-      if ((nextByte & 0x01) != 0) { // flag_ec3_extension_type_a
-        mimeType = MimeTypes.AUDIO_E_AC3_JOC;
+      nextByte = data.readUnsignedByte()
+      if ((nextByte and 0x01) != 0) {
+        mimeType = MimeTypes.AUDIO_E_AC3_JOC
       }
     }
-    return new Format.Builder()
+    return Format.Builder()
         .setId(trackId)
         .setSampleMimeType(mimeType)
         .setChannelCount(channelCount)
         .setSampleRate(sampleRate)
         .setDrmInitData(drmInitData)
         .setLanguage(language)
-        .build();
+        .build()
   }
 
   /**
-   * Returns (E-)AC-3 format information given {@code data} containing a syncframe. The reading
-   * position of {@code data} will be modified.
-   *
-   * @param data The data to parse, positioned at the start of the syncframe.
-   * @return The (E-)AC-3 format data parsed from the header.
+   * Returns (E-)AC-3 format information given `data` containing a syncframe.
    */
-  public static SyncFrameInfo parseAc3SyncframeInfo(ParsableBitArray data) {
-    int initialPosition = data.getPosition();
-    data.skipBits(40);
-    // Parse the bitstream ID for AC-3 and E-AC-3 (see subsections 4.3, E.1.2 and E.1.3.1.6).
-    boolean isEac3 = data.readBits(5) > 10;
-    data.setPosition(initialPosition);
-    @Nullable String mimeType;
-    @StreamType int streamType = SyncFrameInfo.STREAM_TYPE_UNDEFINED;
-    int sampleRate;
-    int acmod;
-    int frameSize;
-    int sampleCount;
-    boolean lfeon;
-    int channelCount;
+  @JvmStatic
+  fun parseAc3SyncframeInfo(data: ParsableBitArray): SyncFrameInfo {
+    val initialPosition = data.position
+    data.skipBits(40)
+    val isEac3 = data.readBits(5) > 10
+    data.position = initialPosition
+    var mimeType: String?
+    var streamType: Int = SyncFrameInfo.STREAM_TYPE_UNDEFINED
+    val sampleRate: Int
+    val acmod: Int
+    val frameSize: Int
+    val sampleCount: Int
+    val lfeon: Boolean
+    val channelCount: Int
     if (isEac3) {
-      // Subsection E.1.2.
-      data.skipBits(16); // syncword
-      switch (data.readBits(2)) { // strmtyp
-        case 0:
-          streamType = SyncFrameInfo.STREAM_TYPE_TYPE0;
-          break;
-        case 1:
-          streamType = SyncFrameInfo.STREAM_TYPE_TYPE1;
-          break;
-        case 2:
-          streamType = SyncFrameInfo.STREAM_TYPE_TYPE2;
-          break;
-        default:
-          streamType = SyncFrameInfo.STREAM_TYPE_UNDEFINED;
-          break;
+      data.skipBits(16)
+      streamType = when (data.readBits(2)) {
+        0 -> SyncFrameInfo.STREAM_TYPE_TYPE0
+        1 -> SyncFrameInfo.STREAM_TYPE_TYPE1
+        2 -> SyncFrameInfo.STREAM_TYPE_TYPE2
+        else -> SyncFrameInfo.STREAM_TYPE_UNDEFINED
       }
-      data.skipBits(3); // substreamid
-      frameSize = (data.readBits(11) + 1) * 2; // See frmsiz in subsection E.1.3.1.3.
-      int fscod = data.readBits(2);
-      int audioBlocks;
-      int numblkscod;
+      data.skipBits(3)
+      frameSize = (data.readBits(11) + 1) * 2
+      val fscod = data.readBits(2)
+      val audioBlocks: Int
+      val numblkscod: Int
       if (fscod == 3) {
-        numblkscod = 3;
-        sampleRate = SAMPLE_RATE_BY_FSCOD2[data.readBits(2)];
-        audioBlocks = 6;
+        numblkscod = 3
+        sampleRate = SAMPLE_RATE_BY_FSCOD2[data.readBits(2)]
+        audioBlocks = 6
       } else {
-        numblkscod = data.readBits(2);
-        audioBlocks = BLOCKS_PER_SYNCFRAME_BY_NUMBLKSCOD[numblkscod];
-        sampleRate = SAMPLE_RATE_BY_FSCOD[fscod];
+        numblkscod = data.readBits(2)
+        audioBlocks = BLOCKS_PER_SYNCFRAME_BY_NUMBLKSCOD[numblkscod]
+        sampleRate = SAMPLE_RATE_BY_FSCOD[fscod]
       }
-      sampleCount = AUDIO_SAMPLES_PER_AUDIO_BLOCK * audioBlocks;
-      acmod = data.readBits(3);
-      lfeon = data.readBit();
-      channelCount = CHANNEL_COUNT_BY_ACMOD[acmod] + (lfeon ? 1 : 0);
-      data.skipBits(5 + 5); // bsid, dialnorm
-      if (data.readBit()) { // compre
-        data.skipBits(8); // compr
+      sampleCount = AUDIO_SAMPLES_PER_AUDIO_BLOCK * audioBlocks
+      acmod = data.readBits(3)
+      lfeon = data.readBit()
+      channelCount = CHANNEL_COUNT_BY_ACMOD[acmod] + (if (lfeon) 1 else 0)
+      data.skipBits(5 + 5)
+      if (data.readBit()) {
+        data.skipBits(8)
       }
       if (acmod == 0) {
-        data.skipBits(5); // dialnorm2
-        if (data.readBit()) { // compr2e
-          data.skipBits(8); // compr2
+        data.skipBits(5)
+        if (data.readBit()) {
+          data.skipBits(8)
         }
       }
-      if (streamType == SyncFrameInfo.STREAM_TYPE_TYPE1 && data.readBit()) { // chanmape
-        data.skipBits(16); // chanmap
+      if (streamType == SyncFrameInfo.STREAM_TYPE_TYPE1 && data.readBit()) {
+        data.skipBits(16)
       }
-      if (data.readBit()) { // mixmdate
+      if (data.readBit()) {
         if (acmod > 2) {
-          data.skipBits(2); // dmixmod
+          data.skipBits(2)
         }
-        if ((acmod & 0x01) != 0 && acmod > 2) {
-          data.skipBits(3 + 3); // ltrtcmixlev, lorocmixlev
+        if ((acmod and 0x01) != 0 && acmod > 2) {
+          data.skipBits(3 + 3)
         }
-        if ((acmod & 0x04) != 0) {
-          data.skipBits(6); // ltrtsurmixlev, lorosurmixlev
+        if ((acmod and 0x04) != 0) {
+          data.skipBits(6)
         }
-        if (lfeon && data.readBit()) { // lfemixlevcode
-          data.skipBits(5); // lfemixlevcod
+        if (lfeon && data.readBit()) {
+          data.skipBits(5)
         }
         if (streamType == SyncFrameInfo.STREAM_TYPE_TYPE0) {
-          if (data.readBit()) { // pgmscle
-            data.skipBits(6); // pgmscl
+          if (data.readBit()) {
+            data.skipBits(6)
           }
-          if (acmod == 0 && data.readBit()) { // pgmscl2e
-            data.skipBits(6); // pgmscl2
+          if (acmod == 0 && data.readBit()) {
+            data.skipBits(6)
           }
-          if (data.readBit()) { // extpgmscle
-            data.skipBits(6); // extpgmscl
+          if (data.readBit()) {
+            data.skipBits(6)
           }
-          int mixdef = data.readBits(2);
+          val mixdef = data.readBits(2)
           if (mixdef == 1) {
-            data.skipBits(1 + 1 + 3); // premixcmpsel, drcsrc, premixcmpscl
+            data.skipBits(1 + 1 + 3)
           } else if (mixdef == 2) {
-            data.skipBits(12); // mixdata
+            data.skipBits(12)
           } else if (mixdef == 3) {
-            int mixdeflen = data.readBits(5);
-            if (data.readBit()) { // mixdata2e
-              data.skipBits(1 + 1 + 3); // premixcmpsel, drcsrc, premixcmpscl
-              if (data.readBit()) { // extpgmlscle
-                data.skipBits(4); // extpgmlscl
+            val mixdeflen = data.readBits(5)
+            if (data.readBit()) {
+              data.skipBits(1 + 1 + 3)
+              if (data.readBit()) {
+                data.skipBits(4)
               }
-              if (data.readBit()) { // extpgmcscle
-                data.skipBits(4); // extpgmcscl
+              if (data.readBit()) {
+                data.skipBits(4)
               }
-              if (data.readBit()) { // extpgmrscle
-                data.skipBits(4); // extpgmrscl
+              if (data.readBit()) {
+                data.skipBits(4)
               }
-              if (data.readBit()) { // extpgmlsscle
-                data.skipBits(4); // extpgmlsscl
+              if (data.readBit()) {
+                data.skipBits(4)
               }
-              if (data.readBit()) { // extpgmrsscle
-                data.skipBits(4); // extpgmrsscl
+              if (data.readBit()) {
+                data.skipBits(4)
               }
-              if (data.readBit()) { // extpgmlfescle
-                data.skipBits(4); // extpgmlfescl
+              if (data.readBit()) {
+                data.skipBits(4)
               }
-              if (data.readBit()) { // dmixscle
-                data.skipBits(4); // dmixscl
+              if (data.readBit()) {
+                data.skipBits(4)
               }
-              if (data.readBit()) { // addche
-                if (data.readBit()) { // extpgmaux1scle
-                  data.skipBits(4); // extpgmaux1scl
+              if (data.readBit()) {
+                if (data.readBit()) {
+                  data.skipBits(4)
                 }
-                if (data.readBit()) { // extpgmaux2scle
-                  data.skipBits(4); // extpgmaux2scl
-                }
-              }
-            }
-            if (data.readBit()) { // mixdata3e
-              data.skipBits(5); // spchdat
-              if (data.readBit()) { // addspchdate
-                data.skipBits(5 + 2); // spchdat1, spchan1att
-                if (data.readBit()) { // addspdat1e
-                  data.skipBits(5 + 3); // spchdat2, spchan2att
+                if (data.readBit()) {
+                  data.skipBits(4)
                 }
               }
             }
-            data.skipBits(8 * (mixdeflen + 2)); // mixdata
-            data.byteAlign(); // mixdatafill
+            if (data.readBit()) {
+              data.skipBits(5)
+              if (data.readBit()) {
+                data.skipBits(5 + 2)
+                if (data.readBit()) {
+                  data.skipBits(5 + 3)
+                }
+              }
+            }
+            data.skipBits(8 * (mixdeflen + 2))
+            data.byteAlign()
           }
           if (acmod < 2) {
-            if (data.readBit()) { // paninfoe
-              data.skipBits(8 + 6); // panmean, paninfo
+            if (data.readBit()) {
+              data.skipBits(8 + 6)
             }
             if (acmod == 0) {
-              if (data.readBit()) { // paninfo2e
-                data.skipBits(8 + 6); // panmean2, paninfo2
+              if (data.readBit()) {
+                data.skipBits(8 + 6)
               }
             }
           }
-          if (data.readBit()) { // frmmixcfginfoe
+          if (data.readBit()) {
             if (numblkscod == 0) {
-              data.skipBits(5); // blkmixcfginfo[0]
+              data.skipBits(5)
             } else {
-              for (int blk = 0; blk < audioBlocks; blk++) {
-                if (data.readBit()) { // blkmixcfginfoe
-                  data.skipBits(5); // blkmixcfginfo[blk]
+              for (blk in 0 until audioBlocks) {
+                if (data.readBit()) {
+                  data.skipBits(5)
                 }
               }
             }
           }
         }
       }
-      if (data.readBit()) { // infomdate
-        data.skipBits(3 + 1 + 1); // bsmod, copyrightb, origbs
+      if (data.readBit()) {
+        data.skipBits(3 + 1 + 1)
         if (acmod == 2) {
-          data.skipBits(2 + 2); // dsurmod, dheadphonmod
+          data.skipBits(2 + 2)
         }
         if (acmod >= 6) {
-          data.skipBits(2); // dsurexmod
+          data.skipBits(2)
         }
-        if (data.readBit()) { // audioprodie
-          data.skipBits(5 + 2 + 1); // mixlevel, roomtyp, adconvtyp
+        if (data.readBit()) {
+          data.skipBits(5 + 2 + 1)
         }
-        if (acmod == 0 && data.readBit()) { // audioprodi2e
-          data.skipBits(5 + 2 + 1); // mixlevel2, roomtyp2, adconvtyp2
+        if (acmod == 0 && data.readBit()) {
+          data.skipBits(5 + 2 + 1)
         }
         if (fscod < 3) {
-          data.skipBit(); // sourcefscod
+          data.skipBit()
         }
       }
       if (streamType == SyncFrameInfo.STREAM_TYPE_TYPE0 && numblkscod != 3) {
-        data.skipBit(); // convsync
+        data.skipBit()
       }
-      if (streamType == SyncFrameInfo.STREAM_TYPE_TYPE2
-          && (numblkscod == 3 || data.readBit())) { // blkid
-        data.skipBits(6); // frmsizecod
+      if (streamType == SyncFrameInfo.STREAM_TYPE_TYPE2 && (numblkscod == 3 || data.readBit())) {
+        data.skipBits(6)
       }
-      mimeType = MimeTypes.AUDIO_E_AC3;
-      if (data.readBit()) { // addbsie
-        int addbsil = data.readBits(6);
-        if (addbsil == 1 && data.readBits(8) == 1) { // addbsi
-          mimeType = MimeTypes.AUDIO_E_AC3_JOC;
+      mimeType = MimeTypes.AUDIO_E_AC3
+      if (data.readBit()) {
+        val addbsil = data.readBits(6)
+        if (addbsil == 1 && data.readBits(8) == 1) {
+          mimeType = MimeTypes.AUDIO_E_AC3_JOC
         }
       }
-    } else /* is AC-3 */ {
-      mimeType = MimeTypes.AUDIO_AC3;
-      data.skipBits(16 + 16); // syncword, crc1
-      int fscod = data.readBits(2);
+    } else {
+      mimeType = MimeTypes.AUDIO_AC3
+      data.skipBits(16 + 16)
+      val fscod = data.readBits(2)
       if (fscod == 3) {
-        // fscod '11' indicates that the decoder should not attempt to decode audio. We invalidate
-        // the mime type to prevent association with a renderer.
-        mimeType = null;
+        mimeType = null
       }
-      int frmsizecod = data.readBits(6);
-      frameSize = getAc3SyncframeSize(fscod, frmsizecod);
-      data.skipBits(5 + 3); // bsid, bsmod
-      acmod = data.readBits(3);
-      if ((acmod & 0x01) != 0 && acmod != 1) {
-        data.skipBits(2); // cmixlev
+      val frmsizecod = data.readBits(6)
+      frameSize = getAc3SyncframeSize(fscod, frmsizecod)
+      data.skipBits(5 + 3)
+      acmod = data.readBits(3)
+      if ((acmod and 0x01) != 0 && acmod != 1) {
+        data.skipBits(2)
       }
-      if ((acmod & 0x04) != 0) {
-        data.skipBits(2); // surmixlev
+      if ((acmod and 0x04) != 0) {
+        data.skipBits(2)
       }
       if (acmod == 2) {
-        data.skipBits(2); // dsurmod
+        data.skipBits(2)
       }
-      sampleRate =
-          fscod < SAMPLE_RATE_BY_FSCOD.length ? SAMPLE_RATE_BY_FSCOD[fscod] : Format.NO_VALUE;
-      sampleCount = AC3_SYNCFRAME_AUDIO_SAMPLE_COUNT;
-      lfeon = data.readBit();
-      channelCount = CHANNEL_COUNT_BY_ACMOD[acmod] + (lfeon ? 1 : 0);
+      sampleRate = if (fscod < SAMPLE_RATE_BY_FSCOD.size) SAMPLE_RATE_BY_FSCOD[fscod] else Format.NO_VALUE
+      sampleCount = AC3_SYNCFRAME_AUDIO_SAMPLE_COUNT
+      lfeon = data.readBit()
+      channelCount = CHANNEL_COUNT_BY_ACMOD[acmod] + (if (lfeon) 1 else 0)
     }
-    return new SyncFrameInfo(
-        mimeType, streamType, channelCount, sampleRate, frameSize, sampleCount);
+    return SyncFrameInfo(mimeType, streamType, channelCount, sampleRate, frameSize, sampleCount)
   }
 
   /**
    * Returns the size in bytes of the given (E-)AC-3 syncframe.
-   *
-   * @param data The syncframe to parse.
-   * @return The syncframe size in bytes. {@link C#LENGTH_UNSET} if the input is invalid.
    */
-  public static int parseAc3SyncframeSize(byte[] data) {
-    if (data.length < 6) {
-      return C.LENGTH_UNSET;
+  @JvmStatic
+  fun parseAc3SyncframeSize(data: ByteArray): Int {
+    if (data.size < 6) {
+      return C.LENGTH_UNSET
     }
-    // Parse the bitstream ID for AC-3 and E-AC-3 (see subsections 4.3, E.1.2 and E.1.3.1.6).
-    boolean isEac3 = ((data[5] & 0xF8) >> 3) > 10;
-    if (isEac3) {
-      int frmsiz = (data[2] & 0x07) << 8; // Most significant 3 bits.
-      frmsiz |= data[3] & 0xFF; // Least significant 8 bits.
-      return (frmsiz + 1) * 2; // See frmsiz in subsection E.1.3.1.3.
+    val isEac3 = ((data[5].toInt() and 0xF8) shr 3) > 10
+    return if (isEac3) {
+      var frmsiz = (data[2].toInt() and 0x07) shl 8
+      frmsiz = frmsiz or (data[3].toInt() and 0xFF)
+      (frmsiz + 1) * 2
     } else {
-      int fscod = (data[4] & 0xC0) >> 6;
-      int frmsizecod = data[4] & 0x3F;
-      return getAc3SyncframeSize(fscod, frmsizecod);
+      val fscod = (data[4].toInt() and 0xC0) shr 6
+      val frmsizecod = data[4].toInt() and 0x3F
+      getAc3SyncframeSize(fscod, frmsizecod)
     }
   }
 
   /**
-   * Reads the number of audio samples represented by the given (E-)AC-3 syncframe. The buffer's
-   * position is not modified.
-   *
-   * @param buffer The {@link ByteBuffer} from which to read the syncframe.
-   * @return The number of audio samples represented by the syncframe.
+   * Reads the number of audio samples represented by the given (E-)AC-3 syncframe.
    */
-  public static int parseAc3SyncframeAudioSampleCount(ByteBuffer buffer) {
-    // Parse the bitstream ID for AC-3 and E-AC-3 (see subsections 4.3, E.1.2 and E.1.3.1.6).
-    boolean isEac3 = ((buffer.get(buffer.position() + 5) & 0xF8) >> 3) > 10;
-    if (isEac3) {
-      int fscod = (buffer.get(buffer.position() + 4) & 0xC0) >> 6;
-      int numblkscod = fscod == 0x03 ? 3 : (buffer.get(buffer.position() + 4) & 0x30) >> 4;
-      return BLOCKS_PER_SYNCFRAME_BY_NUMBLKSCOD[numblkscod] * AUDIO_SAMPLES_PER_AUDIO_BLOCK;
+  @JvmStatic
+  fun parseAc3SyncframeAudioSampleCount(buffer: ByteBuffer): Int {
+    val isEac3 = ((buffer.get(buffer.position() + 5).toInt() and 0xF8) shr 3) > 10
+    return if (isEac3) {
+      val fscod = (buffer.get(buffer.position() + 4).toInt() and 0xC0) shr 6
+      val numblkscod = if (fscod == 0x03) 3 else (buffer.get(buffer.position() + 4).toInt() and 0x30) shr 4
+      BLOCKS_PER_SYNCFRAME_BY_NUMBLKSCOD[numblkscod] * AUDIO_SAMPLES_PER_AUDIO_BLOCK
     } else {
-      return AC3_SYNCFRAME_AUDIO_SAMPLE_COUNT;
+      AC3_SYNCFRAME_AUDIO_SAMPLE_COUNT
     }
   }
 
   /**
-   * Returns the offset relative to the buffer's position of the start of a TrueHD syncframe, or
-   * {@link C#INDEX_UNSET} if no syncframe was found. The buffer's position is not modified.
-   *
-   * @param buffer The {@link ByteBuffer} within which to find a syncframe.
-   * @return The offset relative to the buffer's position of the start of a TrueHD syncframe, or
-   *     {@link C#INDEX_UNSET} if no syncframe was found.
+   * Returns the offset relative to the buffer's position of the start of a TrueHD syncframe.
    */
-  public static int findTrueHdSyncframeOffset(ByteBuffer buffer) {
-    int startIndex = buffer.position();
-    int endIndex = buffer.limit() - TRUEHD_SYNCFRAME_PREFIX_LENGTH;
-    for (int i = startIndex; i <= endIndex; i++) {
-      // The syncword ends 0xBA for TrueHD or 0xBB for MLP.
-      if ((Util.getBigEndianInt(buffer, i + 4) & 0xFFFFFFFE) == 0xF8726FBA) {
-        return i - startIndex;
+  @JvmStatic
+  fun findTrueHdSyncframeOffset(buffer: ByteBuffer): Int {
+    val startIndex = buffer.position()
+    val endIndex = buffer.limit() - TRUEHD_SYNCFRAME_PREFIX_LENGTH
+    for (i in startIndex..endIndex) {
+      if ((Util.getBigEndianInt(buffer, i + 4) and -0x2) == -0x78d9046) {
+        return i - startIndex
       }
     }
-    return C.INDEX_UNSET;
+    return C.INDEX_UNSET
   }
 
   /**
-   * Returns the number of audio samples represented by the given TrueHD syncframe, or 0 if the
-   * buffer is not the start of a syncframe.
-   *
-   * @param syncframe The bytes from which to read the syncframe. Must be at least {@link
-   *     #TRUEHD_SYNCFRAME_PREFIX_LENGTH} bytes long.
-   * @return The number of audio samples represented by the syncframe, or 0 if the buffer doesn't
-   *     contain the start of a syncframe.
+   * Returns the number of audio samples represented by the given TrueHD syncframe.
    */
-  public static int parseTrueHdSyncframeAudioSampleCount(byte[] syncframe) {
-    // See "Dolby TrueHD (MLP) high-level bitstream description" on the Dolby developer site,
-    // subsections 2.2 and 4.2.1. The syncword ends 0xBA for TrueHD or 0xBB for MLP.
-    if (syncframe[4] != (byte) 0xF8
-        || syncframe[5] != (byte) 0x72
-        || syncframe[6] != (byte) 0x6F
-        || (syncframe[7] & 0xFE) != 0xBA) {
-      return 0;
+  @JvmStatic
+  fun parseTrueHdSyncframeAudioSampleCount(syncframe: ByteArray): Int {
+    if (syncframe[4] != 0xF8.toByte() ||
+        syncframe[5] != 0x72.toByte() ||
+        syncframe[6] != 0x6F.toByte() ||
+        (syncframe[7].toInt() and 0xFE) != 0xBA) {
+      return 0
     }
-    boolean isMlp = (syncframe[7] & 0xFF) == 0xBB;
-    return 40 << ((syncframe[isMlp ? 9 : 8] >> 4) & 0x07);
+    val isMlp = (syncframe[7].toInt() and 0xFF) == 0xBB
+    return 40 shl ((syncframe[if (isMlp) 9 else 8].toInt() shr 4) and 0x07)
   }
 
   /**
-   * Reads the number of audio samples represented by a TrueHD syncframe. The buffer's position is
-   * not modified.
-   *
-   * @param buffer The {@link ByteBuffer} from which to read the syncframe.
-   * @param offset The offset of the start of the syncframe relative to the buffer's position.
-   * @return The number of audio samples represented by the syncframe.
+   * Reads the number of audio samples represented by a TrueHD syncframe.
    */
-  public static int parseTrueHdSyncframeAudioSampleCount(ByteBuffer buffer, int offset) {
-    // TODO: Link to specification if available.
-    boolean isMlp = (buffer.get(buffer.position() + offset + 7) & 0xFF) == 0xBB;
-    return 40 << ((buffer.get(buffer.position() + offset + (isMlp ? 9 : 8)) >> 4) & 0x07);
+  @JvmStatic
+  fun parseTrueHdSyncframeAudioSampleCount(buffer: ByteBuffer, offset: Int): Int {
+    val isMlp = (buffer.get(buffer.position() + offset + 7).toInt() and 0xFF) == 0xBB
+    return 40 shl ((buffer.get(buffer.position() + offset + (if (isMlp) 9 else 8)).toInt() shr 4) and 0x07)
   }
 
-  private static int getAc3SyncframeSize(int fscod, int frmsizecod) {
-    int halfFrmsizecod = frmsizecod / 2;
-    if (fscod < 0
-        || fscod >= SAMPLE_RATE_BY_FSCOD.length
-        || frmsizecod < 0
-        || halfFrmsizecod >= SYNCFRAME_SIZE_WORDS_BY_HALF_FRMSIZECOD_44_1.length) {
-      // Invalid values provided.
-      return C.LENGTH_UNSET;
+  private fun getAc3SyncframeSize(fscod: Int, frmsizecod: Int): Int {
+    val halfFrmsizecod = frmsizecod / 2
+    if (fscod < 0 ||
+        fscod >= SAMPLE_RATE_BY_FSCOD.size ||
+        frmsizecod < 0 ||
+        halfFrmsizecod >= SYNCFRAME_SIZE_WORDS_BY_HALF_FRMSIZECOD_44_1.size) {
+      return C.LENGTH_UNSET
     }
-    int sampleRate = SAMPLE_RATE_BY_FSCOD[fscod];
+    val sampleRate = SAMPLE_RATE_BY_FSCOD[fscod]
     if (sampleRate == 44100) {
-      return 2 * (SYNCFRAME_SIZE_WORDS_BY_HALF_FRMSIZECOD_44_1[halfFrmsizecod] + (frmsizecod % 2));
+      return 2 * (SYNCFRAME_SIZE_WORDS_BY_HALF_FRMSIZECOD_44_1[halfFrmsizecod] + (frmsizecod % 2))
     }
-    int bitrate = BITRATE_BY_HALF_FRMSIZECOD[halfFrmsizecod];
-    if (sampleRate == 32000) {
-      return 6 * bitrate;
-    } else { // sampleRate == 48000
-      return 4 * bitrate;
+    val bitrate = BITRATE_BY_HALF_FRMSIZECOD[halfFrmsizecod]
+    return if (sampleRate == 32000) {
+      6 * bitrate
+    } else {
+      4 * bitrate
     }
   }
-
-  private Ac3Util() {}
 }

@@ -13,48 +13,45 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream;
+package com.google.android.exoplayer2.upstream
 
-import static com.google.android.exoplayer2.util.Util.castNonNull;
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.util.Assertions
+import com.google.android.exoplayer2.util.Util.castNonNull
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.util.Assertions;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+/** A [DataSink] for writing to a byte array. */
+class ByteArrayDataSink : DataSink {
 
-/** A {@link DataSink} for writing to a byte array. */
-public final class ByteArrayDataSink implements DataSink {
+  private var stream: ByteArrayOutputStream? = null
 
-  private @MonotonicNonNull ByteArrayOutputStream stream;
-
-  @Override
-  public void open(DataSpec dataSpec) {
-    if (dataSpec.length == C.LENGTH_UNSET) {
-      stream = new ByteArrayOutputStream();
+  @Throws(IOException::class)
+  override fun open(dataSpec: DataSpec?) {
+    val spec = checkNotNull(dataSpec)
+    if (spec.length == C.LENGTH_UNSET.toLong()) {
+      stream = ByteArrayOutputStream()
     } else {
-      Assertions.checkArgument(dataSpec.length <= Integer.MAX_VALUE);
-      stream = new ByteArrayOutputStream((int) dataSpec.length);
+      Assertions.checkArgument(spec.length <= Int.MAX_VALUE)
+      stream = ByteArrayOutputStream(spec.length.toInt())
     }
   }
 
-  @Override
-  public void close() throws IOException {
-    castNonNull(stream).close();
+  @Throws(IOException::class)
+  override fun close() {
+    castNonNull(stream)!!.close()
   }
 
-  @Override
-  public void write(byte[] buffer, int offset, int length) {
-    castNonNull(stream).write(buffer, offset, length);
+  @Throws(IOException::class)
+  override fun write(buffer: ByteArray?, offset: Int, length: Int) {
+    castNonNull(stream)!!.write(buffer!!, offset, length)
   }
 
   /**
-   * Returns the data written to the sink since the last call to {@link #open(DataSpec)}, or null if
-   * {@link #open(DataSpec)} has never been called.
+   * Returns the data written to the sink since the last call to [open], or null if
+   * [open] has never been called.
    */
-  @Nullable
-  public byte[] getData() {
-    return stream == null ? null : stream.toByteArray();
+  fun getData(): ByteArray? {
+    return stream?.toByteArray()
   }
 }

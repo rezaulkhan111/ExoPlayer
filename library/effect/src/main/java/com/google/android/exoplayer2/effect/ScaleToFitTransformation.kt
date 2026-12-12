@@ -13,137 +13,98 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.effect;
+package com.google.android.exoplayer2.effect
 
-import static com.google.android.exoplayer2.util.Assertions.checkArgument;
-import static com.google.android.exoplayer2.util.Assertions.checkStateNotNull;
-import static java.lang.Math.max;
-import static java.lang.Math.min;
-
-import android.graphics.Matrix;
-import android.util.Pair;
-import com.google.android.exoplayer2.util.GlUtil;
-import com.google.errorprone.annotations.CanIgnoreReturnValue;
-import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+import android.graphics.Matrix
+import android.util.Pair
+import com.google.android.exoplayer2.util.Assertions.checkArgument
+import com.google.android.exoplayer2.util.Assertions.checkStateNotNull
+import com.google.android.exoplayer2.util.GlUtil
+import com.google.errorprone.annotations.CanIgnoreReturnValue
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Specifies a simple rotation and/or scale to apply in the vertex shader.
- *
- * <p>All input frames' pixels will be preserved and copied into an output frame, potentially
- * changing the width and height of the frame by scaling dimensions to fit.
- *
- * <p>The background color of the output frame will be black, with alpha = 0 if applicable.
  */
-public final class ScaleToFitTransformation implements MatrixTransformation {
+class ScaleToFitTransformation private constructor(
+    scaleX: Float,
+    scaleY: Float,
+    rotationDegrees: Float
+) : MatrixTransformation {
 
-  /** A builder for {@link ScaleToFitTransformation} instances. */
-  public static final class Builder {
+  /** A builder for [ScaleToFitTransformation] instances. */
+  class Builder {
+    private var scaleX = 1f
+    private var scaleY = 1f
+    private var rotationDegrees = 0f
 
-    // Optional fields.
-    private float scaleX;
-    private float scaleY;
-    private float rotationDegrees;
-
-    /** Creates a builder with default values. */
-    public Builder() {
-      scaleX = 1;
-      scaleY = 1;
-      rotationDegrees = 0;
-    }
-
-    /**
-     * Sets the x and y axis scaling factors to apply to each frame's width and height.
-     *
-     * <p>The values default to 1, which corresponds to not scaling along both axes.
-     *
-     * @param scaleX The multiplier by which the frame will scale horizontally, along the x-axis.
-     * @param scaleY The multiplier by which the frame will scale vertically, along the y-axis.
-     * @return This builder.
-     */
     @CanIgnoreReturnValue
-    public Builder setScale(float scaleX, float scaleY) {
-      this.scaleX = scaleX;
-      this.scaleY = scaleY;
-      return this;
+    fun setScale(scaleX: Float, scaleY: Float): Builder {
+      this.scaleX = scaleX
+      this.scaleY = scaleY
+      return this
     }
 
-    /**
-     * Sets the counterclockwise rotation degrees.
-     *
-     * <p>The default value, 0, corresponds to not applying any rotation.
-     *
-     * @param rotationDegrees The counterclockwise rotation, in degrees.
-     * @return This builder.
-     */
     @CanIgnoreReturnValue
-    public Builder setRotationDegrees(float rotationDegrees) {
-      this.rotationDegrees = rotationDegrees;
-      return this;
+    fun setRotationDegrees(rotationDegrees: Float): Builder {
+      this.rotationDegrees = rotationDegrees
+      return this
     }
 
-    public ScaleToFitTransformation build() {
-      return new ScaleToFitTransformation(scaleX, scaleY, rotationDegrees);
+    fun build(): ScaleToFitTransformation {
+      return ScaleToFitTransformation(scaleX, scaleY, rotationDegrees)
     }
   }
 
-  private final Matrix transformationMatrix;
-  private @MonotonicNonNull Matrix adjustedTransformationMatrix;
-
-  /**
-   * Creates a new instance.
-   *
-   * @param scaleX The multiplier by which the frame will scale horizontally, along the x-axis.
-   * @param scaleY The multiplier by which the frame will scale vertically, along the y-axis.
-   * @param rotationDegrees How much to rotate the frame counterclockwise, in degrees.
-   */
-  private ScaleToFitTransformation(float scaleX, float scaleY, float rotationDegrees) {
-    transformationMatrix = new Matrix();
-    transformationMatrix.postScale(scaleX, scaleY);
-    transformationMatrix.postRotate(rotationDegrees);
+  private val transformationMatrix: Matrix = Matrix().apply {
+    postScale(scaleX, scaleY)
+    postRotate(rotationDegrees)
   }
 
-  @Override
-  public Pair<Integer, Integer> configure(int inputWidth, int inputHeight) {
-    checkArgument(inputWidth > 0, "inputWidth must be positive");
-    checkArgument(inputHeight > 0, "inputHeight must be positive");
+  private var adjustedTransformationMatrix: Matrix? = null
 
-    adjustedTransformationMatrix = new Matrix(transformationMatrix);
+  override fun configure(inputWidth: Int, inputHeight: Int): Pair<Int, Int> {
+    checkArgument(inputWidth > 0, "inputWidth must be positive")
+    checkArgument(inputHeight > 0, "inputHeight must be positive")
 
-    if (transformationMatrix.isIdentity()) {
-      return Pair.create(inputWidth, inputHeight);
+    val adjMatrix = Matrix(transformationMatrix)
+    adjustedTransformationMatrix = adjMatrix
+
+    if (transformationMatrix.isIdentity) {
+      return Pair.create(inputWidth, inputHeight)
     }
 
-    float inputAspectRatio = (float) inputWidth / inputHeight;
-    // Scale frames by inputAspectRatio, to account for OpenGL's normalized device
-    // coordinates (NDC) (a square from -1 to 1 for both x and y) and preserve rectangular
-    // display of input pixels during transformations (ex. rotations). With scaling,
-    // transformationMatrix operations operate on a rectangle for x from -inputAspectRatio to
-    // inputAspectRatio, and y from -1 to 1.
-    adjustedTransformationMatrix.preScale(/* sx= */ inputAspectRatio, /* sy= */ 1f);
-    adjustedTransformationMatrix.postScale(/* sx= */ 1f / inputAspectRatio, /* sy= */ 1f);
+    val inputAspectRatio = inputWidth.toFloat() / inputHeight
+    adjMatrix.preScale(inputAspectRatio, 1f)
+    adjMatrix.postScale(1f / inputAspectRatio, 1f)
 
-    // Modify transformationMatrix to keep input pixels.
-    float[][] transformOnNdcPoints = {{-1, -1, 0, 1}, {-1, 1, 0, 1}, {1, -1, 0, 1}, {1, 1, 0, 1}};
-    float minX = Float.MAX_VALUE;
-    float maxX = Float.MIN_VALUE;
-    float minY = Float.MAX_VALUE;
-    float maxY = Float.MIN_VALUE;
-    for (float[] transformOnNdcPoint : transformOnNdcPoints) {
-      adjustedTransformationMatrix.mapPoints(transformOnNdcPoint);
-      minX = min(minX, transformOnNdcPoint[0]);
-      maxX = max(maxX, transformOnNdcPoint[0]);
-      minY = min(minY, transformOnNdcPoint[1]);
-      maxY = max(maxY, transformOnNdcPoint[1]);
+    val transformOnNdcPoints = arrayOf(
+        floatArrayOf(-1f, -1f, 0f, 1f),
+        floatArrayOf(-1f, 1f, 0f, 1f),
+        floatArrayOf(1f, -1f, 0f, 1f),
+        floatArrayOf(1f, 1f, 0f, 1f)
+    )
+    var minX = Float.MAX_VALUE
+    var maxX = Float.MIN_VALUE
+    var minY = Float.MAX_VALUE
+    var maxY = Float.MIN_VALUE
+    for (transformOnNdcPoint in transformOnNdcPoints) {
+      adjMatrix.mapPoints(transformOnNdcPoint)
+      minX = min(minX, transformOnNdcPoint[0])
+      maxX = max(maxX, transformOnNdcPoint[0])
+      minY = min(minY, transformOnNdcPoint[1])
+      maxY = max(maxY, transformOnNdcPoint[1])
     }
 
-    float scaleX = (maxX - minX) / GlUtil.LENGTH_NDC;
-    float scaleY = (maxY - minY) / GlUtil.LENGTH_NDC;
-    adjustedTransformationMatrix.postScale(1f / scaleX, 1f / scaleY);
-    return Pair.create(Math.round(inputWidth * scaleX), Math.round(inputHeight * scaleY));
+    val scaleX = (maxX - minX) / GlUtil.LENGTH_NDC
+    val scaleY = (maxY - minY) / GlUtil.LENGTH_NDC
+    adjMatrix.postScale(1f / scaleX, 1f / scaleY)
+    return Pair.create((inputWidth * scaleX).roundToInt(), (inputHeight * scaleY).roundToInt())
   }
 
-  @Override
-  public Matrix getMatrix(long presentationTimeUs) {
-    return checkStateNotNull(adjustedTransformationMatrix, "configure must be called first");
+  override fun getMatrix(presentationTimeUs: Long): Matrix {
+    return checkStateNotNull(adjustedTransformationMatrix, "configure must be called first")!!
   }
 }

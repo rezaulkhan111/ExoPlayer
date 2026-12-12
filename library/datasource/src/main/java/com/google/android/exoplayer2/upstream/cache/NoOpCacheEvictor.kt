@@ -13,43 +13,34 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream.cache;
+package com.google.android.exoplayer2.upstream.cache
 
 /**
  * Evictor that doesn't ever evict cache files.
- *
- * <p>Warning: Using this evictor might have unforeseeable consequences if cache size is not managed
- * elsewhere.
  */
-public final class NoOpCacheEvictor implements CacheEvictor {
+class NoOpCacheEvictor : CacheEvictor {
 
-  @Override
-  public boolean requiresCacheSpanTouches() {
-    return false;
+  override fun requiresCacheSpanTouches(): Boolean {
+    return false
   }
 
-  @Override
-  public void onCacheInitialized() {
+  override fun onCacheInitialized() {
     // Do nothing.
   }
 
-  @Override
-  public void onStartFile(Cache cache, String key, long position, long length) {
+  override fun onStartFile(cache: Cache?, key: String?, position: Long, length: Long) {
     // Do nothing.
   }
 
-  @Override
-  public void onSpanAdded(Cache cache, CacheSpan span) {
+  override fun onSpanAdded(cache: Cache?, span: CacheSpan?) {
     // Do nothing.
   }
 
-  @Override
-  public void onSpanRemoved(Cache cache, CacheSpan span) {
+  override fun onSpanRemoved(cache: Cache?, span: CacheSpan?) {
     // Do nothing.
   }
 
-  @Override
-  public void onSpanTouched(Cache cache, CacheSpan oldSpan, CacheSpan newSpan) {
+  override fun onSpanTouched(cache: Cache?, oldSpan: CacheSpan?, newSpan: CacheSpan?) {
     // Do nothing.
   }
 }

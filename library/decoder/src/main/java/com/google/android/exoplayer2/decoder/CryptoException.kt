@@ -13,20 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.decoder;
+package com.google.android.exoplayer2.decoder
 
 /** Thrown when a non-platform component fails to decrypt data. */
-public class CryptoException extends Exception {
-
-  /** A component specific error code. */
-  public final int errorCode;
-
-  /**
-   * @param errorCode A component specific error code.
-   * @param message The detail message.
-   */
-  public CryptoException(int errorCode, String message) {
-    super(message);
-    this.errorCode = errorCode;
-  }
-}
+open class CryptoException(
+    /** A component specific error code. */
+    @JvmField val errorCode: Int,
+    message: String?
+) : Exception(message)

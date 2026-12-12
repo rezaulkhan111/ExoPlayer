@@ -13,880 +13,682 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.text.ttml;
+package com.google.android.exoplayer2.text.ttml
 
-import static java.lang.Math.max;
-import static java.lang.Math.min;
+import android.text.Layout
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.text.Cue
+import com.google.android.exoplayer2.text.SimpleSubtitleDecoder
+import com.google.android.exoplayer2.text.Subtitle
+import com.google.android.exoplayer2.text.SubtitleDecoderException
+import com.google.android.exoplayer2.text.span.TextAnnotation
+import com.google.android.exoplayer2.util.Assertions.checkNotNull
+import com.google.android.exoplayer2.util.ColorParser
+import com.google.android.exoplayer2.util.Log
+import com.google.android.exoplayer2.util.Util
+import com.google.android.exoplayer2.util.XmlPullParserUtil
+import com.google.common.base.Ascii
+import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.util.ArrayDeque
+import java.util.HashMap
+import java.util.regex.Matcher
+import java.util.regex.Pattern
+import kotlin.math.max
+import kotlin.math.min
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserException
+import org.xmlpull.v1.XmlPullParserFactory
 
-import android.text.Layout;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.text.Cue;
-import com.google.android.exoplayer2.text.SimpleSubtitleDecoder;
-import com.google.android.exoplayer2.text.Subtitle;
-import com.google.android.exoplayer2.text.SubtitleDecoderException;
-import com.google.android.exoplayer2.text.span.TextAnnotation;
-import com.google.android.exoplayer2.util.Assertions;
-import com.google.android.exoplayer2.util.ColorParser;
-import com.google.android.exoplayer2.util.Log;
-import com.google.android.exoplayer2.util.Util;
-import com.google.android.exoplayer2.util.XmlPullParserUtil;
-import com.google.common.base.Ascii;
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
-import java.util.ArrayDeque;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-import org.checkerframework.checker.nullness.qual.PolyNull;
-import org.xmlpull.v1.XmlPullParser;
-import org.xmlpull.v1.XmlPullParserException;
-import org.xmlpull.v1.XmlPullParserFactory;
+/** A [SimpleSubtitleDecoder] for TTML supporting the DFXP presentation profile. */
+class TtmlDecoder : SimpleSubtitleDecoder("TtmlDecoder") {
 
-/**
- * A {@link SimpleSubtitleDecoder} for TTML supporting the DFXP presentation profile. Features
- * supported by this decoder are:
- *
- * <ul>
- *   <li>content
- *   <li>core
- *   <li>presentation
- *   <li>profile
- *   <li>structure
- *   <li>time-offset
- *   <li>timing
- *   <li>tickRate
- *   <li>time-clock-with-frames
- *   <li>time-clock
- *   <li>time-offset-with-frames
- *   <li>time-offset-with-ticks
- *   <li>cell-resolution
- * </ul>
- *
- * @see <a href="http://www.w3.org/TR/ttaf1-dfxp/">TTML specification</a>
- */
-public final class TtmlDecoder extends SimpleSubtitleDecoder {
+  private val xmlParserFactory: XmlPullParserFactory
 
-  private static final String TAG = "TtmlDecoder";
-
-  private static final String TTP = "http://www.w3.org/ns/ttml#parameter";
-
-  private static final String ATTR_BEGIN = "begin";
-  private static final String ATTR_DURATION = "dur";
-  private static final String ATTR_END = "end";
-  private static final String ATTR_STYLE = "style";
-  private static final String ATTR_REGION = "region";
-  private static final String ATTR_IMAGE = "backgroundImage";
-
-  private static final Pattern CLOCK_TIME =
-      Pattern.compile(
-          "^([0-9][0-9]+):([0-9][0-9]):([0-9][0-9])"
-              + "(?:(\\.[0-9]+)|:([0-9][0-9])(?:\\.([0-9]+))?)?$");
-  private static final Pattern OFFSET_TIME =
-      Pattern.compile("^([0-9]+(?:\\.[0-9]+)?)(h|m|s|ms|f|t)$");
-  private static final Pattern FONT_SIZE = Pattern.compile("^(([0-9]*.)?[0-9]+)(px|em|%)$");
-  static final Pattern SIGNED_PERCENTAGE = Pattern.compile("^([-+]?\\d+\\.?\\d*?)%$");
-  static final Pattern PERCENTAGE_COORDINATES =
-      Pattern.compile("^(\\d+\\.?\\d*?)% (\\d+\\.?\\d*?)%$");
-  private static final Pattern PIXEL_COORDINATES =
-      Pattern.compile("^(\\d+\\.?\\d*?)px (\\d+\\.?\\d*?)px$");
-  private static final Pattern CELL_RESOLUTION = Pattern.compile("^(\\d+) (\\d+)$");
-
-  private static final int DEFAULT_FRAME_RATE = 30;
-
-  private static final FrameAndTickRate DEFAULT_FRAME_AND_TICK_RATE =
-      new FrameAndTickRate(DEFAULT_FRAME_RATE, 1, 1);
-  private static final CellResolution DEFAULT_CELL_RESOLUTION =
-      new CellResolution(/* columns= */ 32, /* rows= */ 15);
-
-  private final XmlPullParserFactory xmlParserFactory;
-
-  public TtmlDecoder() {
-    super("TtmlDecoder");
+  init {
     try {
-      xmlParserFactory = XmlPullParserFactory.newInstance();
-      xmlParserFactory.setNamespaceAware(true);
-    } catch (XmlPullParserException e) {
-      throw new RuntimeException("Couldn't create XmlPullParserFactory instance", e);
+      xmlParserFactory = XmlPullParserFactory.newInstance()
+      xmlParserFactory.isNamespaceAware = true
+    } catch (e: XmlPullParserException) {
+      throw RuntimeException("Couldn't create XmlPullParserFactory instance", e)
     }
   }
 
-  @Override
-  protected Subtitle decode(byte[] data, int length, boolean reset)
-      throws SubtitleDecoderException {
+  @Throws(SubtitleDecoderException::class)
+  override fun decode(data: ByteArray, length: Int, reset: Boolean): Subtitle {
     try {
-      XmlPullParser xmlParser = xmlParserFactory.newPullParser();
-      Map<String, TtmlStyle> globalStyles = new HashMap<>();
-      Map<String, TtmlRegion> regionMap = new HashMap<>();
-      Map<String, String> imageMap = new HashMap<>();
-      regionMap.put(TtmlNode.ANONYMOUS_REGION_ID, new TtmlRegion(TtmlNode.ANONYMOUS_REGION_ID));
-      ByteArrayInputStream inputStream = new ByteArrayInputStream(data, 0, length);
-      xmlParser.setInput(inputStream, null);
-      @Nullable TtmlSubtitle ttmlSubtitle = null;
-      ArrayDeque<TtmlNode> nodeStack = new ArrayDeque<>();
-      int unsupportedNodeDepth = 0;
-      int eventType = xmlParser.getEventType();
-      FrameAndTickRate frameAndTickRate = DEFAULT_FRAME_AND_TICK_RATE;
-      CellResolution cellResolution = DEFAULT_CELL_RESOLUTION;
-      @Nullable TtsExtent ttsExtent = null;
+      val xmlParser = xmlParserFactory.newPullParser()
+      val globalStyles = HashMap<String, TtmlStyle>()
+      val regionMap = HashMap<String, TtmlRegion>()
+      val imageMap = HashMap<String, String>()
+      regionMap[TtmlNode.ANONYMOUS_REGION_ID] = TtmlRegion(TtmlNode.ANONYMOUS_REGION_ID)
+      val inputStream = ByteArrayInputStream(data, 0, length)
+      xmlParser.setInput(inputStream, null)
+      var ttmlSubtitle: TtmlSubtitle? = null
+      val nodeStack = ArrayDeque<TtmlNode>()
+      var unsupportedNodeDepth = 0
+      var eventType = xmlParser.eventType
+      var frameAndTickRate = DEFAULT_FRAME_AND_TICK_RATE
+      var cellResolution = DEFAULT_CELL_RESOLUTION
+      var ttsExtent: TtsExtent? = null
       while (eventType != XmlPullParser.END_DOCUMENT) {
-        @Nullable TtmlNode parent = nodeStack.peek();
+        val parent = nodeStack.peek()
         if (unsupportedNodeDepth == 0) {
-          String name = xmlParser.getName();
+          val name = xmlParser.name
           if (eventType == XmlPullParser.START_TAG) {
-            if (TtmlNode.TAG_TT.equals(name)) {
-              frameAndTickRate = parseFrameAndTickRates(xmlParser);
-              cellResolution = parseCellResolution(xmlParser, DEFAULT_CELL_RESOLUTION);
-              ttsExtent = parseTtsExtent(xmlParser);
+            if (TtmlNode.TAG_TT == name) {
+              frameAndTickRate = parseFrameAndTickRates(xmlParser)
+              cellResolution = parseCellResolution(xmlParser, DEFAULT_CELL_RESOLUTION)
+              ttsExtent = parseTtsExtent(xmlParser)
             }
             if (!isSupportedTag(name)) {
-              Log.i(TAG, "Ignoring unsupported tag: " + xmlParser.getName());
-              unsupportedNodeDepth++;
-            } else if (TtmlNode.TAG_HEAD.equals(name)) {
-              parseHeader(xmlParser, globalStyles, cellResolution, ttsExtent, regionMap, imageMap);
+              Log.i(TAG, "Ignoring unsupported tag: " + xmlParser.name)
+              unsupportedNodeDepth++
+            } else if (TtmlNode.TAG_HEAD == name) {
+              parseHeader(xmlParser, globalStyles, cellResolution, ttsExtent, regionMap, imageMap)
             } else {
               try {
-                TtmlNode node = parseNode(xmlParser, parent, regionMap, frameAndTickRate);
-                nodeStack.push(node);
-                if (parent != null) {
-                  parent.addChild(node);
-                }
-              } catch (SubtitleDecoderException e) {
-                Log.w(TAG, "Suppressing parser error", e);
-                // Treat the node (and by extension, all of its children) as unsupported.
-                unsupportedNodeDepth++;
+                val node = parseNode(xmlParser, parent, regionMap, frameAndTickRate)
+                nodeStack.push(node)
+                parent?.addChild(node)
+              } catch (e: SubtitleDecoderException) {
+                Log.w(TAG, "Suppressing parser error", e)
+                unsupportedNodeDepth++
               }
             }
           } else if (eventType == XmlPullParser.TEXT) {
-            Assertions.checkNotNull(parent).addChild(TtmlNode.buildTextNode(xmlParser.getText()));
+            checkNotNull(parent)!!.addChild(TtmlNode.buildTextNode(xmlParser.text))
           } else if (eventType == XmlPullParser.END_TAG) {
-            if (xmlParser.getName().equals(TtmlNode.TAG_TT)) {
+            if (xmlParser.name == TtmlNode.TAG_TT) {
               ttmlSubtitle =
-                  new TtmlSubtitle(
-                      Assertions.checkNotNull(nodeStack.peek()), globalStyles, regionMap, imageMap);
+                  TtmlSubtitle(
+                      checkNotNull(nodeStack.peek())!!, globalStyles, regionMap, imageMap)
             }
-            nodeStack.pop();
+            nodeStack.pop()
           }
         } else {
           if (eventType == XmlPullParser.START_TAG) {
-            unsupportedNodeDepth++;
+            unsupportedNodeDepth++
           } else if (eventType == XmlPullParser.END_TAG) {
-            unsupportedNodeDepth--;
+            unsupportedNodeDepth--
           }
         }
-        xmlParser.next();
-        eventType = xmlParser.getEventType();
+        xmlParser.next()
+        eventType = xmlParser.eventType
       }
       if (ttmlSubtitle != null) {
-        return ttmlSubtitle;
+        return ttmlSubtitle
       } else {
-        throw new SubtitleDecoderException("No TTML subtitles found");
+        throw SubtitleDecoderException("No TTML subtitles found")
       }
-    } catch (XmlPullParserException xppe) {
-      throw new SubtitleDecoderException("Unable to decode source", xppe);
-    } catch (IOException e) {
-      throw new IllegalStateException("Unexpected error when reading input.", e);
+    } catch (xppe: XmlPullParserException) {
+      throw SubtitleDecoderException("Unable to decode source", xppe)
+    } catch (e: IOException) {
+      throw IllegalStateException("Unexpected error when reading input.", e)
     }
   }
 
-  private static FrameAndTickRate parseFrameAndTickRates(XmlPullParser xmlParser)
-      throws SubtitleDecoderException {
-    int frameRate = DEFAULT_FRAME_RATE;
-    String frameRateString = xmlParser.getAttributeValue(TTP, "frameRate");
-    if (frameRateString != null) {
-      frameRate = Integer.parseInt(frameRateString);
-    }
+  private class FrameAndTickRate(val effectiveFrameRate: Float, val subFrameRate: Int, val tickRate: Int)
 
-    float frameRateMultiplier = 1;
-    String frameRateMultiplierString = xmlParser.getAttributeValue(TTP, "frameRateMultiplier");
-    if (frameRateMultiplierString != null) {
-      String[] parts = Util.split(frameRateMultiplierString, " ");
-      if (parts.length != 2) {
-        throw new SubtitleDecoderException("frameRateMultiplier doesn't have 2 parts");
+  private class CellResolution(val columns: Int, val rows: Int)
+
+  private class TtsExtent(val width: Int, val height: Int)
+
+  companion object {
+
+    private const val TAG = "TtmlDecoder"
+
+    private const val TTP = "http://www.w3.org/ns/ttml#parameter"
+
+    private const val ATTR_BEGIN = "begin"
+    private const val ATTR_DURATION = "dur"
+    private const val ATTR_END = "end"
+    private const val ATTR_STYLE = "style"
+    private const val ATTR_REGION = "region"
+    private const val ATTR_IMAGE = "backgroundImage"
+
+    private val CLOCK_TIME =
+        Pattern.compile(
+            "^([0-9][0-9]+):([0-9][0-9]):([0-9][0-9])" +
+                "(?:(\\.[0-9]+)|:([0-9][0-9])(?:\\.([0-9]+))?)?$")
+    private val OFFSET_TIME =
+        Pattern.compile("^([0-9]+(?:\\.[0-9]+)?)(h|m|s|ms|f|t)$")
+    private val FONT_SIZE = Pattern.compile("^(([0-9]*.)?[0-9]+)(px|em|%)$")
+    val SIGNED_PERCENTAGE = Pattern.compile("^([-+]?\\d+\\.?\\d*?)%$")
+    val PERCENTAGE_COORDINATES =
+        Pattern.compile("^(\\d+\\.?\\d*?)% (\\d+\\.?\\d*?)%$")
+    private val PIXEL_COORDINATES =
+        Pattern.compile("^(\\d+\\.?\\d*?)px (\\d+\\.?\\d*?)px$")
+    private val CELL_RESOLUTION = Pattern.compile("^(\\d+) (\\d+)$")
+
+    private const val DEFAULT_FRAME_RATE = 30
+
+    private val DEFAULT_FRAME_AND_TICK_RATE =
+        FrameAndTickRate(DEFAULT_FRAME_RATE.toFloat(), 1, 1)
+    private val DEFAULT_CELL_RESOLUTION =
+        CellResolution(/* columns= */ 32, /* rows= */ 15)
+
+    @Throws(SubtitleDecoderException::class)
+    private fun parseFrameAndTickRates(xmlParser: XmlPullParser): FrameAndTickRate {
+      var frameRate = DEFAULT_FRAME_RATE
+      val frameRateString = xmlParser.getAttributeValue(TTP, "frameRate")
+      if (frameRateString != null) {
+        frameRate = frameRateString.toInt()
       }
-      float numerator = Integer.parseInt(parts[0]);
-      float denominator = Integer.parseInt(parts[1]);
-      frameRateMultiplier = numerator / denominator;
-    }
 
-    int subFrameRate = DEFAULT_FRAME_AND_TICK_RATE.subFrameRate;
-    String subFrameRateString = xmlParser.getAttributeValue(TTP, "subFrameRate");
-    if (subFrameRateString != null) {
-      subFrameRate = Integer.parseInt(subFrameRateString);
-    }
-
-    int tickRate = DEFAULT_FRAME_AND_TICK_RATE.tickRate;
-    String tickRateString = xmlParser.getAttributeValue(TTP, "tickRate");
-    if (tickRateString != null) {
-      tickRate = Integer.parseInt(tickRateString);
-    }
-    return new FrameAndTickRate(frameRate * frameRateMultiplier, subFrameRate, tickRate);
-  }
-
-  private static CellResolution parseCellResolution(
-      XmlPullParser xmlParser, CellResolution defaultValue) throws SubtitleDecoderException {
-    String cellResolution = xmlParser.getAttributeValue(TTP, "cellResolution");
-    if (cellResolution == null) {
-      return defaultValue;
-    }
-
-    Matcher cellResolutionMatcher = CELL_RESOLUTION.matcher(cellResolution);
-    if (!cellResolutionMatcher.matches()) {
-      Log.w(TAG, "Ignoring malformed cell resolution: " + cellResolution);
-      return defaultValue;
-    }
-    try {
-      int columns = Integer.parseInt(Assertions.checkNotNull(cellResolutionMatcher.group(1)));
-      int rows = Integer.parseInt(Assertions.checkNotNull(cellResolutionMatcher.group(2)));
-      if (columns == 0 || rows == 0) {
-        throw new SubtitleDecoderException("Invalid cell resolution " + columns + " " + rows);
+      var frameRateMultiplier = 1f
+      val frameRateMultiplierString = xmlParser.getAttributeValue(TTP, "frameRateMultiplier")
+      if (frameRateMultiplierString != null) {
+        val parts = Util.split(frameRateMultiplierString, " ")
+        if (parts.size != 2) {
+          throw SubtitleDecoderException("frameRateMultiplier doesn't have 2 parts")
+        }
+        val numerator = parts[0]!!.toFloat()
+        val denominator = parts[1]!!.toFloat()
+        frameRateMultiplier = numerator / denominator
       }
-      return new CellResolution(columns, rows);
-    } catch (NumberFormatException e) {
-      Log.w(TAG, "Ignoring malformed cell resolution: " + cellResolution);
-      return defaultValue;
-    }
-  }
 
-  @Nullable
-  private static TtsExtent parseTtsExtent(XmlPullParser xmlParser) {
-    @Nullable
-    String ttsExtent = XmlPullParserUtil.getAttributeValue(xmlParser, TtmlNode.ATTR_TTS_EXTENT);
-    if (ttsExtent == null) {
-      return null;
+      var subFrameRate = DEFAULT_FRAME_AND_TICK_RATE.subFrameRate
+      val subFrameRateString = xmlParser.getAttributeValue(TTP, "subFrameRate")
+      if (subFrameRateString != null) {
+        subFrameRate = subFrameRateString.toInt()
+      }
+
+      var tickRate = DEFAULT_FRAME_AND_TICK_RATE.tickRate
+      val tickRateString = xmlParser.getAttributeValue(TTP, "tickRate")
+      if (tickRateString != null) {
+        tickRate = tickRateString.toInt()
+      }
+      return FrameAndTickRate(frameRate * frameRateMultiplier, subFrameRate, tickRate)
     }
 
-    Matcher extentMatcher = PIXEL_COORDINATES.matcher(ttsExtent);
-    if (!extentMatcher.matches()) {
-      Log.w(TAG, "Ignoring non-pixel tts extent: " + ttsExtent);
-      return null;
-    }
-    try {
-      int width = Integer.parseInt(Assertions.checkNotNull(extentMatcher.group(1)));
-      int height = Integer.parseInt(Assertions.checkNotNull(extentMatcher.group(2)));
-      return new TtsExtent(width, height);
-    } catch (NumberFormatException e) {
-      Log.w(TAG, "Ignoring malformed tts extent: " + ttsExtent);
-      return null;
-    }
-  }
+    @Throws(SubtitleDecoderException::class)
+    private fun parseCellResolution(
+        xmlParser: XmlPullParser, defaultValue: CellResolution
+    ): CellResolution {
+      val cellResolution = xmlParser.getAttributeValue(TTP, "cellResolution")
+          ?: return defaultValue
 
-  private static Map<String, TtmlStyle> parseHeader(
-      XmlPullParser xmlParser,
-      Map<String, TtmlStyle> globalStyles,
-      CellResolution cellResolution,
-      @Nullable TtsExtent ttsExtent,
-      Map<String, TtmlRegion> globalRegions,
-      Map<String, String> imageMap)
-      throws IOException, XmlPullParserException {
-    do {
-      xmlParser.next();
-      if (XmlPullParserUtil.isStartTag(xmlParser, TtmlNode.TAG_STYLE)) {
-        @Nullable String parentStyleId = XmlPullParserUtil.getAttributeValue(xmlParser, ATTR_STYLE);
-        TtmlStyle style = parseStyleAttributes(xmlParser, new TtmlStyle());
-        if (parentStyleId != null) {
-          for (String id : parseStyleIds(parentStyleId)) {
-            style.chain(globalStyles.get(id));
+      val cellResolutionMatcher = CELL_RESOLUTION.matcher(cellResolution)
+      if (!cellResolutionMatcher.matches()) {
+        Log.w(TAG, "Ignoring malformed cell resolution: $cellResolution")
+        return defaultValue
+      }
+      return try {
+        val columns = checkNotNull(cellResolutionMatcher.group(1))!!.toInt()
+        val rows = checkNotNull(cellResolutionMatcher.group(2))!!.toInt()
+        if (columns == 0 || rows == 0) {
+          throw SubtitleDecoderException("Invalid cell resolution $columns $rows")
+        }
+        CellResolution(columns, rows)
+      } catch (e: NumberFormatException) {
+        Log.w(TAG, "Ignoring malformed cell resolution: $cellResolution")
+        defaultValue
+      }
+    }
+
+    private fun parseTtsExtent(xmlParser: XmlPullParser): TtsExtent? {
+      val ttsExtent = XmlPullParserUtil.getAttributeValue(xmlParser, TtmlNode.ATTR_TTS_EXTENT)
+          ?: return null
+
+      val extentMatcher = PIXEL_COORDINATES.matcher(ttsExtent)
+      if (!extentMatcher.matches()) {
+        Log.w(TAG, "Ignoring non-pixel tts extent: $ttsExtent")
+        return null
+      }
+      return try {
+        val width = checkNotNull(extentMatcher.group(1))!!.toInt()
+        val height = checkNotNull(extentMatcher.group(2))!!.toInt()
+        TtsExtent(width, height)
+      } catch (e: NumberFormatException) {
+        Log.w(TAG, "Ignoring malformed tts extent: $ttsExtent")
+        null
+      }
+    }
+
+    @Throws(IOException::class, XmlPullParserException::class)
+    private fun parseHeader(
+        xmlParser: XmlPullParser,
+        globalStyles: MutableMap<String, TtmlStyle>,
+        cellResolution: CellResolution,
+        ttsExtent: TtsExtent?,
+        globalRegions: MutableMap<String, TtmlRegion>,
+        imageMap: MutableMap<String, String>
+    ): Map<String, TtmlStyle> {
+      do {
+        xmlParser.next()
+        if (XmlPullParserUtil.isStartTag(xmlParser, TtmlNode.TAG_STYLE)) {
+          val parentStyleId = XmlPullParserUtil.getAttributeValue(xmlParser, ATTR_STYLE)
+          val style = parseStyleAttributes(xmlParser, TtmlStyle())
+          if (parentStyleId != null) {
+            for (id in parseStyleIds(parentStyleId)) {
+              style.chain(globalStyles[id])
+            }
+          }
+          val styleId = style.id
+          if (styleId != null) {
+            globalStyles[styleId] = style
+          }
+        } else if (XmlPullParserUtil.isStartTag(xmlParser, TtmlNode.TAG_REGION)) {
+          val ttmlRegion = parseRegionAttributes(xmlParser, cellResolution, ttsExtent)
+          if (ttmlRegion != null) {
+            globalRegions[ttmlRegion.id] = ttmlRegion
+          }
+        } else if (XmlPullParserUtil.isStartTag(xmlParser, TtmlNode.TAG_METADATA)) {
+          parseMetadata(xmlParser, imageMap)
+        }
+      } while (!XmlPullParserUtil.isEndTag(xmlParser, TtmlNode.TAG_HEAD))
+      return globalStyles
+    }
+
+    @Throws(IOException::class, XmlPullParserException::class)
+    private fun parseMetadata(xmlParser: XmlPullParser, imageMap: MutableMap<String, String>) {
+      do {
+        xmlParser.next()
+        if (XmlPullParserUtil.isStartTag(xmlParser, TtmlNode.TAG_IMAGE)) {
+          val id = XmlPullParserUtil.getAttributeValue(xmlParser, "id")
+          if (id != null) {
+            val encodedBitmapData = xmlParser.nextText()
+            imageMap[id] = encodedBitmapData
           }
         }
-        String styleId = style.getId();
-        if (styleId != null) {
-          globalStyles.put(styleId, style);
-        }
-      } else if (XmlPullParserUtil.isStartTag(xmlParser, TtmlNode.TAG_REGION)) {
-        @Nullable
-        TtmlRegion ttmlRegion = parseRegionAttributes(xmlParser, cellResolution, ttsExtent);
-        if (ttmlRegion != null) {
-          globalRegions.put(ttmlRegion.id, ttmlRegion);
-        }
-      } else if (XmlPullParserUtil.isStartTag(xmlParser, TtmlNode.TAG_METADATA)) {
-        parseMetadata(xmlParser, imageMap);
-      }
-    } while (!XmlPullParserUtil.isEndTag(xmlParser, TtmlNode.TAG_HEAD));
-    return globalStyles;
-  }
-
-  private static void parseMetadata(XmlPullParser xmlParser, Map<String, String> imageMap)
-      throws IOException, XmlPullParserException {
-    do {
-      xmlParser.next();
-      if (XmlPullParserUtil.isStartTag(xmlParser, TtmlNode.TAG_IMAGE)) {
-        @Nullable String id = XmlPullParserUtil.getAttributeValue(xmlParser, "id");
-        if (id != null) {
-          String encodedBitmapData = xmlParser.nextText();
-          imageMap.put(id, encodedBitmapData);
-        }
-      }
-    } while (!XmlPullParserUtil.isEndTag(xmlParser, TtmlNode.TAG_METADATA));
-  }
-
-  /**
-   * Parses a region declaration.
-   *
-   * <p>Supports both percentage and pixel defined regions. In case of pixel defined regions the
-   * passed {@code ttsExtent} is used as a reference window to convert the pixel values to
-   * fractions. In case of missing tts:extent the pixel defined regions can't be parsed, and null is
-   * returned.
-   */
-  @Nullable
-  private static TtmlRegion parseRegionAttributes(
-      XmlPullParser xmlParser, CellResolution cellResolution, @Nullable TtsExtent ttsExtent) {
-    @Nullable String regionId = XmlPullParserUtil.getAttributeValue(xmlParser, TtmlNode.ATTR_ID);
-    if (regionId == null) {
-      return null;
+      } while (!XmlPullParserUtil.isEndTag(xmlParser, TtmlNode.TAG_METADATA))
     }
 
-    float position;
-    float line;
+    private fun parseRegionAttributes(
+        xmlParser: XmlPullParser, cellResolution: CellResolution, ttsExtent: TtsExtent?
+    ): TtmlRegion? {
+      val regionId = XmlPullParserUtil.getAttributeValue(xmlParser, TtmlNode.ATTR_ID)
+          ?: return null
 
-    @Nullable
-    String regionOrigin = XmlPullParserUtil.getAttributeValue(xmlParser, TtmlNode.ATTR_TTS_ORIGIN);
-    if (regionOrigin != null) {
-      Matcher originPercentageMatcher = PERCENTAGE_COORDINATES.matcher(regionOrigin);
-      Matcher originPixelMatcher = PIXEL_COORDINATES.matcher(regionOrigin);
-      if (originPercentageMatcher.matches()) {
-        try {
-          position =
-              Float.parseFloat(Assertions.checkNotNull(originPercentageMatcher.group(1))) / 100f;
-          line = Float.parseFloat(Assertions.checkNotNull(originPercentageMatcher.group(2))) / 100f;
-        } catch (NumberFormatException e) {
-          Log.w(TAG, "Ignoring region with malformed origin: " + regionOrigin);
-          return null;
-        }
-      } else if (originPixelMatcher.matches()) {
-        if (ttsExtent == null) {
-          Log.w(TAG, "Ignoring region with missing tts:extent: " + regionOrigin);
-          return null;
-        }
-        try {
-          int width = Integer.parseInt(Assertions.checkNotNull(originPixelMatcher.group(1)));
-          int height = Integer.parseInt(Assertions.checkNotNull(originPixelMatcher.group(2)));
-          // Convert pixel values to fractions.
-          position = width / (float) ttsExtent.width;
-          line = height / (float) ttsExtent.height;
-        } catch (NumberFormatException e) {
-          Log.w(TAG, "Ignoring region with malformed origin: " + regionOrigin);
-          return null;
-        }
-      } else {
-        Log.w(TAG, "Ignoring region with unsupported origin: " + regionOrigin);
-        return null;
-      }
-    } else {
-      Log.w(TAG, "Ignoring region without an origin");
-      return null;
-      // TODO: Should default to top left as below in this case, but need to fix
-      // https://github.com/google/ExoPlayer/issues/2953 first.
-      // Origin is omitted. Default to top left.
-      // position = 0;
-      // line = 0;
-    }
+      var position: Float
+      var line: Float
 
-    float width;
-    float height;
-    @Nullable
-    String regionExtent = XmlPullParserUtil.getAttributeValue(xmlParser, TtmlNode.ATTR_TTS_EXTENT);
-    if (regionExtent != null) {
-      Matcher extentPercentageMatcher = PERCENTAGE_COORDINATES.matcher(regionExtent);
-      Matcher extentPixelMatcher = PIXEL_COORDINATES.matcher(regionExtent);
-      if (extentPercentageMatcher.matches()) {
-        try {
-          width =
-              Float.parseFloat(Assertions.checkNotNull(extentPercentageMatcher.group(1))) / 100f;
-          height =
-              Float.parseFloat(Assertions.checkNotNull(extentPercentageMatcher.group(2))) / 100f;
-        } catch (NumberFormatException e) {
-          Log.w(TAG, "Ignoring region with malformed extent: " + regionOrigin);
-          return null;
-        }
-      } else if (extentPixelMatcher.matches()) {
-        if (ttsExtent == null) {
-          Log.w(TAG, "Ignoring region with missing tts:extent: " + regionOrigin);
-          return null;
-        }
-        try {
-          int extentWidth = Integer.parseInt(Assertions.checkNotNull(extentPixelMatcher.group(1)));
-          int extentHeight = Integer.parseInt(Assertions.checkNotNull(extentPixelMatcher.group(2)));
-          // Convert pixel values to fractions.
-          width = extentWidth / (float) ttsExtent.width;
-          height = extentHeight / (float) ttsExtent.height;
-        } catch (NumberFormatException e) {
-          Log.w(TAG, "Ignoring region with malformed extent: " + regionOrigin);
-          return null;
+      val regionOrigin = XmlPullParserUtil.getAttributeValue(xmlParser, TtmlNode.ATTR_TTS_ORIGIN)
+      if (regionOrigin != null) {
+        val originPercentageMatcher = PERCENTAGE_COORDINATES.matcher(regionOrigin)
+        val originPixelMatcher = PIXEL_COORDINATES.matcher(regionOrigin)
+        if (originPercentageMatcher.matches()) {
+          try {
+            position = checkNotNull(originPercentageMatcher.group(1))!!.toFloat() / 100f
+            line = checkNotNull(originPercentageMatcher.group(2))!!.toFloat() / 100f
+          } catch (e: NumberFormatException) {
+            Log.w(TAG, "Ignoring region with malformed origin: $regionOrigin")
+            return null
+          }
+        } else if (originPixelMatcher.matches()) {
+          if (ttsExtent == null) {
+            Log.w(TAG, "Ignoring region with missing tts:extent: $regionOrigin")
+            return null
+          }
+          try {
+            val width = checkNotNull(originPixelMatcher.group(1))!!.toInt()
+            val height = checkNotNull(originPixelMatcher.group(2))!!.toInt()
+            position = width / ttsExtent.width.toFloat()
+            line = height / ttsExtent.height.toFloat()
+          } catch (e: NumberFormatException) {
+            Log.w(TAG, "Ignoring region with malformed origin: $regionOrigin")
+            return null
+          }
+        } else {
+          Log.w(TAG, "Ignoring region with unsupported origin: $regionOrigin")
+          return null
         }
       } else {
-        Log.w(TAG, "Ignoring region with unsupported extent: " + regionOrigin);
-        return null;
+        Log.w(TAG, "Ignoring region without an origin")
+        return null
       }
-    } else {
-      Log.w(TAG, "Ignoring region without an extent");
-      return null;
-      // TODO: Should default to extent of parent as below in this case, but need to fix
-      // https://github.com/google/ExoPlayer/issues/2953 first.
-      // Extent is omitted. Default to extent of parent.
-      // width = 1;
-      // height = 1;
-    }
 
-    @Cue.AnchorType int lineAnchor = Cue.ANCHOR_TYPE_START;
-    @Nullable
-    String displayAlign =
-        XmlPullParserUtil.getAttributeValue(xmlParser, TtmlNode.ATTR_TTS_DISPLAY_ALIGN);
-    if (displayAlign != null) {
-      switch (Ascii.toLowerCase(displayAlign)) {
-        case "center":
-          lineAnchor = Cue.ANCHOR_TYPE_MIDDLE;
-          line += height / 2;
-          break;
-        case "after":
-          lineAnchor = Cue.ANCHOR_TYPE_END;
-          line += height;
-          break;
-        default:
-          // Default "before" case. Do nothing.
-          break;
-      }
-    }
-
-    float regionTextHeight = 1.0f / cellResolution.rows;
-
-    @Cue.VerticalType int verticalType = Cue.TYPE_UNSET;
-    @Nullable
-    String writingDirection =
-        XmlPullParserUtil.getAttributeValue(xmlParser, TtmlNode.ATTR_TTS_WRITING_MODE);
-    if (writingDirection != null) {
-      switch (Ascii.toLowerCase(writingDirection)) {
-          // TODO: Support horizontal RTL modes.
-        case TtmlNode.VERTICAL:
-        case TtmlNode.VERTICAL_LR:
-          verticalType = Cue.VERTICAL_TYPE_LR;
-          break;
-        case TtmlNode.VERTICAL_RL:
-          verticalType = Cue.VERTICAL_TYPE_RL;
-          break;
-        default:
-          // ignore
-          break;
-      }
-    }
-    return new TtmlRegion(
-        regionId,
-        position,
-        line,
-        /* lineType= */ Cue.LINE_TYPE_FRACTION,
-        lineAnchor,
-        width,
-        height,
-        /* textSizeType= */ Cue.TEXT_SIZE_TYPE_FRACTIONAL_IGNORE_PADDING,
-        /* textSize= */ regionTextHeight,
-        verticalType);
-  }
-
-  private static String[] parseStyleIds(String parentStyleIds) {
-    parentStyleIds = parentStyleIds.trim();
-    return parentStyleIds.isEmpty() ? new String[0] : Util.split(parentStyleIds, "\\s+");
-  }
-
-  private static @PolyNull TtmlStyle parseStyleAttributes(
-      XmlPullParser parser, @PolyNull TtmlStyle style) {
-    int attributeCount = parser.getAttributeCount();
-    for (int i = 0; i < attributeCount; i++) {
-      String attributeValue = parser.getAttributeValue(i);
-      switch (parser.getAttributeName(i)) {
-        case TtmlNode.ATTR_ID:
-          if (TtmlNode.TAG_STYLE.equals(parser.getName())) {
-            style = createIfNull(style).setId(attributeValue);
-          }
-          break;
-        case TtmlNode.ATTR_TTS_BACKGROUND_COLOR:
-          style = createIfNull(style);
+      val width: Float
+      val height: Float
+      val regionExtent = XmlPullParserUtil.getAttributeValue(xmlParser, TtmlNode.ATTR_TTS_EXTENT)
+      if (regionExtent != null) {
+        val extentPercentageMatcher = PERCENTAGE_COORDINATES.matcher(regionExtent)
+        val extentPixelMatcher = PIXEL_COORDINATES.matcher(regionExtent)
+        if (extentPercentageMatcher.matches()) {
           try {
-            style.setBackgroundColor(ColorParser.parseTtmlColor(attributeValue));
-          } catch (IllegalArgumentException e) {
-            Log.w(TAG, "Failed parsing background value: " + attributeValue);
+            width = checkNotNull(extentPercentageMatcher.group(1))!!.toFloat() / 100f
+            height = checkNotNull(extentPercentageMatcher.group(2))!!.toFloat() / 100f
+          } catch (e: NumberFormatException) {
+            Log.w(TAG, "Ignoring region with malformed extent: $regionOrigin")
+            return null
           }
-          break;
-        case TtmlNode.ATTR_TTS_COLOR:
-          style = createIfNull(style);
+        } else if (extentPixelMatcher.matches()) {
+          if (ttsExtent == null) {
+            Log.w(TAG, "Ignoring region with missing tts:extent: $regionOrigin")
+            return null
+          }
           try {
-            style.setFontColor(ColorParser.parseTtmlColor(attributeValue));
-          } catch (IllegalArgumentException e) {
-            Log.w(TAG, "Failed parsing color value: " + attributeValue);
+            val extentWidth = checkNotNull(extentPixelMatcher.group(1))!!.toInt()
+            val extentHeight = checkNotNull(extentPixelMatcher.group(2))!!.toInt()
+            width = extentWidth / ttsExtent.width.toFloat()
+            height = extentHeight / ttsExtent.height.toFloat()
+          } catch (e: NumberFormatException) {
+            Log.w(TAG, "Ignoring region with malformed extent: $regionOrigin")
+            return null
           }
-          break;
-        case TtmlNode.ATTR_TTS_FONT_FAMILY:
-          style = createIfNull(style).setFontFamily(attributeValue);
-          break;
-        case TtmlNode.ATTR_TTS_FONT_SIZE:
-          try {
-            style = createIfNull(style);
-            parseFontSize(attributeValue, style);
-          } catch (SubtitleDecoderException e) {
-            Log.w(TAG, "Failed parsing fontSize value: " + attributeValue);
-          }
-          break;
-        case TtmlNode.ATTR_TTS_FONT_WEIGHT:
-          style = createIfNull(style).setBold(TtmlNode.BOLD.equalsIgnoreCase(attributeValue));
-          break;
-        case TtmlNode.ATTR_TTS_FONT_STYLE:
-          style = createIfNull(style).setItalic(TtmlNode.ITALIC.equalsIgnoreCase(attributeValue));
-          break;
-        case TtmlNode.ATTR_TTS_TEXT_ALIGN:
-          style = createIfNull(style).setTextAlign(parseAlignment(attributeValue));
-          break;
-        case TtmlNode.ATTR_EBUTTS_MULTI_ROW_ALIGN:
-          style = createIfNull(style).setMultiRowAlign(parseAlignment(attributeValue));
-          break;
-        case TtmlNode.ATTR_TTS_TEXT_COMBINE:
-          switch (Ascii.toLowerCase(attributeValue)) {
-            case TtmlNode.COMBINE_NONE:
-              style = createIfNull(style).setTextCombine(false);
-              break;
-            case TtmlNode.COMBINE_ALL:
-              style = createIfNull(style).setTextCombine(true);
-              break;
-            default:
-              // ignore
-              break;
-          }
-          break;
-        case TtmlNode.ATTR_TTS_RUBY:
-          switch (Ascii.toLowerCase(attributeValue)) {
-            case TtmlNode.RUBY_CONTAINER:
-              style = createIfNull(style).setRubyType(TtmlStyle.RUBY_TYPE_CONTAINER);
-              break;
-            case TtmlNode.RUBY_BASE:
-            case TtmlNode.RUBY_BASE_CONTAINER:
-              style = createIfNull(style).setRubyType(TtmlStyle.RUBY_TYPE_BASE);
-              break;
-            case TtmlNode.RUBY_TEXT:
-            case TtmlNode.RUBY_TEXT_CONTAINER:
-              style = createIfNull(style).setRubyType(TtmlStyle.RUBY_TYPE_TEXT);
-              break;
-            case TtmlNode.RUBY_DELIMITER:
-              style = createIfNull(style).setRubyType(TtmlStyle.RUBY_TYPE_DELIMITER);
-              break;
-            default:
-              // ignore
-              break;
-          }
-          break;
-        case TtmlNode.ATTR_TTS_RUBY_POSITION:
-          switch (Ascii.toLowerCase(attributeValue)) {
-            case TtmlNode.ANNOTATION_POSITION_BEFORE:
-              style = createIfNull(style).setRubyPosition(TextAnnotation.POSITION_BEFORE);
-              break;
-            case TtmlNode.ANNOTATION_POSITION_AFTER:
-              style = createIfNull(style).setRubyPosition(TextAnnotation.POSITION_AFTER);
-              break;
-            default:
-              // ignore
-              break;
-          }
-          break;
-        case TtmlNode.ATTR_TTS_TEXT_DECORATION:
-          switch (Ascii.toLowerCase(attributeValue)) {
-            case TtmlNode.LINETHROUGH:
-              style = createIfNull(style).setLinethrough(true);
-              break;
-            case TtmlNode.NO_LINETHROUGH:
-              style = createIfNull(style).setLinethrough(false);
-              break;
-            case TtmlNode.UNDERLINE:
-              style = createIfNull(style).setUnderline(true);
-              break;
-            case TtmlNode.NO_UNDERLINE:
-              style = createIfNull(style).setUnderline(false);
-              break;
-          }
-          break;
-        case TtmlNode.ATTR_TTS_TEXT_EMPHASIS:
-          style = createIfNull(style).setTextEmphasis(TextEmphasis.parse(attributeValue));
-          break;
-        case TtmlNode.ATTR_TTS_SHEAR:
-          style = createIfNull(style).setShearPercentage(parseShear(attributeValue));
-          break;
-        default:
-          // ignore
-          break;
+        } else {
+          Log.w(TAG, "Ignoring region with unsupported extent: $regionOrigin")
+          return null
+        }
+      } else {
+        Log.w(TAG, "Ignoring region without an extent")
+        return null
       }
-    }
-    return style;
-  }
 
-  private static TtmlStyle createIfNull(@Nullable TtmlStyle style) {
-    return style == null ? new TtmlStyle() : style;
-  }
+      var lineAnchor = Cue.ANCHOR_TYPE_START
+      val displayAlign =
+          XmlPullParserUtil.getAttributeValue(xmlParser, TtmlNode.ATTR_TTS_DISPLAY_ALIGN)
+      if (displayAlign != null) {
+        when (Ascii.toLowerCase(displayAlign)) {
+          "center" -> {
+            lineAnchor = Cue.ANCHOR_TYPE_MIDDLE
+            line += height / 2
+          }
+          "after" -> {
+            lineAnchor = Cue.ANCHOR_TYPE_END
+            line += height
+          }
+          else -> {}
+        }
+      }
 
-  @Nullable
-  private static Layout.Alignment parseAlignment(String alignment) {
-    switch (Ascii.toLowerCase(alignment)) {
-      case TtmlNode.LEFT:
-      case TtmlNode.START:
-        return Layout.Alignment.ALIGN_NORMAL;
-      case TtmlNode.RIGHT:
-      case TtmlNode.END:
-        return Layout.Alignment.ALIGN_OPPOSITE;
-      case TtmlNode.CENTER:
-        return Layout.Alignment.ALIGN_CENTER;
-      default:
-        return null;
-    }
-  }
+      val regionTextHeight = 1.0f / cellResolution.rows
 
-  private static TtmlNode parseNode(
-      XmlPullParser parser,
-      @Nullable TtmlNode parent,
-      Map<String, TtmlRegion> regionMap,
-      FrameAndTickRate frameAndTickRate)
-      throws SubtitleDecoderException {
-    long duration = C.TIME_UNSET;
-    long startTime = C.TIME_UNSET;
-    long endTime = C.TIME_UNSET;
-    String regionId = TtmlNode.ANONYMOUS_REGION_ID;
-    @Nullable String imageId = null;
-    @Nullable String[] styleIds = null;
-    int attributeCount = parser.getAttributeCount();
-    @Nullable TtmlStyle style = parseStyleAttributes(parser, null);
-    for (int i = 0; i < attributeCount; i++) {
-      String attr = parser.getAttributeName(i);
-      String value = parser.getAttributeValue(i);
-      switch (attr) {
-        case ATTR_BEGIN:
-          startTime = parseTimeExpression(value, frameAndTickRate);
-          break;
-        case ATTR_END:
-          endTime = parseTimeExpression(value, frameAndTickRate);
-          break;
-        case ATTR_DURATION:
-          duration = parseTimeExpression(value, frameAndTickRate);
-          break;
-        case ATTR_STYLE:
-          // IDREFS: potentially multiple space delimited ids
-          String[] ids = parseStyleIds(value);
-          if (ids.length > 0) {
-            styleIds = ids;
-          }
-          break;
-        case ATTR_REGION:
-          if (regionMap.containsKey(value)) {
-            // If the region has not been correctly declared or does not define a position, we use
-            // the anonymous region.
-            regionId = value;
-          }
-          break;
-        case ATTR_IMAGE:
-          // Parse URI reference only if refers to an element in the same document (it must start
-          // with '#'). Resolving URIs from external sources is not supported.
-          if (value.startsWith("#")) {
-            imageId = value.substring(1);
-          }
-          break;
-        default:
-          // Do nothing.
-          break;
+      var verticalType = Cue.TYPE_UNSET
+      val writingDirection =
+          XmlPullParserUtil.getAttributeValue(xmlParser, TtmlNode.ATTR_TTS_WRITING_MODE)
+      if (writingDirection != null) {
+        when (Ascii.toLowerCase(writingDirection)) {
+          TtmlNode.VERTICAL, TtmlNode.VERTICAL_LR -> verticalType = Cue.VERTICAL_TYPE_LR
+          TtmlNode.VERTICAL_RL -> verticalType = Cue.VERTICAL_TYPE_RL
+          else -> {}
+        }
       }
+      return TtmlRegion(
+          regionId,
+          position,
+          line,
+          /* lineType= */ Cue.LINE_TYPE_FRACTION,
+          lineAnchor,
+          width,
+          height,
+          /* textSizeType= */ Cue.TEXT_SIZE_TYPE_FRACTIONAL_IGNORE_PADDING,
+          /* textSize= */ regionTextHeight,
+          verticalType)
     }
-    if (parent != null && parent.startTimeUs != C.TIME_UNSET) {
-      if (startTime != C.TIME_UNSET) {
-        startTime += parent.startTimeUs;
-      }
-      if (endTime != C.TIME_UNSET) {
-        endTime += parent.startTimeUs;
-      }
+
+    private fun parseStyleIds(parentStyleIds: String): Array<String> {
+      val trimmed = parentStyleIds.trim()
+      return if (trimmed.isEmpty()) arrayOf() else Util.split(trimmed, "\\s+").filterNotNull().toTypedArray()
     }
-    if (endTime == C.TIME_UNSET) {
-      if (duration != C.TIME_UNSET) {
-        // Infer the end time from the duration.
-        endTime = startTime + duration;
-      } else if (parent != null && parent.endTimeUs != C.TIME_UNSET) {
-        // If the end time remains unspecified, then it should be inherited from the parent.
-        endTime = parent.endTimeUs;
+
+    private fun parseStyleAttributes(parser: XmlPullParser, style: TtmlStyle?): TtmlStyle {
+      var currentStyle = style
+      val attributeCount = parser.attributeCount
+      for (i in 0 until attributeCount) {
+        val attributeValue = parser.getAttributeValue(i)
+        when (parser.getAttributeName(i)) {
+          TtmlNode.ATTR_ID -> {
+            if (TtmlNode.TAG_STYLE == parser.name) {
+              currentStyle = createIfNull(currentStyle).setId(attributeValue)
+            }
+          }
+          TtmlNode.ATTR_TTS_BACKGROUND_COLOR -> {
+            currentStyle = createIfNull(currentStyle)
+            try {
+              currentStyle.setBackgroundColor(ColorParser.parseTtmlColor(attributeValue))
+            } catch (e: IllegalArgumentException) {
+              Log.w(TAG, "Failed parsing background value: $attributeValue")
+            }
+          }
+          TtmlNode.ATTR_TTS_COLOR -> {
+            currentStyle = createIfNull(currentStyle)
+            try {
+              currentStyle.setFontColor(ColorParser.parseTtmlColor(attributeValue))
+            } catch (e: IllegalArgumentException) {
+              Log.w(TAG, "Failed parsing color value: $attributeValue")
+            }
+          }
+          TtmlNode.ATTR_TTS_FONT_FAMILY -> {
+            currentStyle = createIfNull(currentStyle).setFontFamily(attributeValue)
+          }
+          TtmlNode.ATTR_TTS_FONT_SIZE -> {
+            try {
+              currentStyle = createIfNull(currentStyle)
+              parseFontSize(attributeValue, currentStyle)
+            } catch (e: SubtitleDecoderException) {
+              Log.w(TAG, "Failed parsing fontSize value: $attributeValue")
+            }
+          }
+          TtmlNode.ATTR_TTS_FONT_WEIGHT -> {
+            currentStyle = createIfNull(currentStyle).setBold(TtmlNode.BOLD.equals(attributeValue, ignoreCase = true))
+          }
+          TtmlNode.ATTR_TTS_FONT_STYLE -> {
+            currentStyle = createIfNull(currentStyle).setItalic(TtmlNode.ITALIC.equals(attributeValue, ignoreCase = true))
+          }
+          TtmlNode.ATTR_TTS_TEXT_ALIGN -> {
+            currentStyle = createIfNull(currentStyle).setTextAlign(parseAlignment(attributeValue))
+          }
+          TtmlNode.ATTR_EBUTTS_MULTI_ROW_ALIGN -> {
+            currentStyle = createIfNull(currentStyle).setMultiRowAlign(parseAlignment(attributeValue))
+          }
+          TtmlNode.ATTR_TTS_TEXT_COMBINE -> {
+            when (Ascii.toLowerCase(attributeValue)) {
+              TtmlNode.COMBINE_NONE -> currentStyle = createIfNull(currentStyle).setTextCombine(false)
+              TtmlNode.COMBINE_ALL -> currentStyle = createIfNull(currentStyle).setTextCombine(true)
+              else -> {}
+            }
+          }
+          TtmlNode.ATTR_TTS_RUBY -> {
+            when (Ascii.toLowerCase(attributeValue)) {
+              TtmlNode.RUBY_CONTAINER -> currentStyle = createIfNull(currentStyle).setRubyType(TtmlStyle.RUBY_TYPE_CONTAINER)
+              TtmlNode.RUBY_BASE, TtmlNode.RUBY_BASE_CONTAINER -> currentStyle = createIfNull(currentStyle).setRubyType(TtmlStyle.RUBY_TYPE_BASE)
+              TtmlNode.RUBY_TEXT, TtmlNode.RUBY_TEXT_CONTAINER -> currentStyle = createIfNull(currentStyle).setRubyType(TtmlStyle.RUBY_TYPE_TEXT)
+              TtmlNode.RUBY_DELIMITER -> currentStyle = createIfNull(currentStyle).setRubyType(TtmlStyle.RUBY_TYPE_DELIMITER)
+              else -> {}
+            }
+          }
+          TtmlNode.ATTR_TTS_RUBY_POSITION -> {
+            when (Ascii.toLowerCase(attributeValue)) {
+              TtmlNode.ANNOTATION_POSITION_BEFORE -> currentStyle = createIfNull(currentStyle).setRubyPosition(TextAnnotation.POSITION_BEFORE)
+              TtmlNode.ANNOTATION_POSITION_AFTER -> currentStyle = createIfNull(currentStyle).setRubyPosition(TextAnnotation.POSITION_AFTER)
+              else -> {}
+            }
+          }
+          TtmlNode.ATTR_TTS_TEXT_DECORATION -> {
+            when (Ascii.toLowerCase(attributeValue)) {
+              TtmlNode.LINETHROUGH -> currentStyle = createIfNull(currentStyle).setLinethrough(true)
+              TtmlNode.NO_LINETHROUGH -> currentStyle = createIfNull(currentStyle).setLinethrough(false)
+              TtmlNode.UNDERLINE -> currentStyle = createIfNull(currentStyle).setUnderline(true)
+              TtmlNode.NO_UNDERLINE -> currentStyle = createIfNull(currentStyle).setUnderline(false)
+            }
+          }
+          TtmlNode.ATTR_TTS_TEXT_EMPHASIS -> {
+            currentStyle = createIfNull(currentStyle).setTextEmphasis(TextEmphasis.parse(attributeValue))
+          }
+          TtmlNode.ATTR_TTS_SHEAR -> {
+            currentStyle = createIfNull(currentStyle).setShearPercentage(parseShear(attributeValue))
+          }
+          else -> {}
+        }
+      }
+      return currentStyle!!
+    }
+
+    private fun createIfNull(style: TtmlStyle?): TtmlStyle {
+      return style ?: TtmlStyle()
+    }
+
+    private fun parseAlignment(alignment: String): Layout.Alignment? {
+      return when (Ascii.toLowerCase(alignment)) {
+        TtmlNode.LEFT, TtmlNode.START -> Layout.Alignment.ALIGN_NORMAL
+        TtmlNode.RIGHT, TtmlNode.END -> Layout.Alignment.ALIGN_OPPOSITE
+        TtmlNode.CENTER -> Layout.Alignment.ALIGN_CENTER
+        else -> null
       }
     }
 
-    return TtmlNode.buildNode(
-        parser.getName(), startTime, endTime, style, styleIds, regionId, imageId, parent);
-  }
-
-  private static boolean isSupportedTag(String tag) {
-    return tag.equals(TtmlNode.TAG_TT)
-        || tag.equals(TtmlNode.TAG_HEAD)
-        || tag.equals(TtmlNode.TAG_BODY)
-        || tag.equals(TtmlNode.TAG_DIV)
-        || tag.equals(TtmlNode.TAG_P)
-        || tag.equals(TtmlNode.TAG_SPAN)
-        || tag.equals(TtmlNode.TAG_BR)
-        || tag.equals(TtmlNode.TAG_STYLE)
-        || tag.equals(TtmlNode.TAG_STYLING)
-        || tag.equals(TtmlNode.TAG_LAYOUT)
-        || tag.equals(TtmlNode.TAG_REGION)
-        || tag.equals(TtmlNode.TAG_METADATA)
-        || tag.equals(TtmlNode.TAG_IMAGE)
-        || tag.equals(TtmlNode.TAG_DATA)
-        || tag.equals(TtmlNode.TAG_INFORMATION);
-  }
-
-  private static void parseFontSize(String expression, TtmlStyle out)
-      throws SubtitleDecoderException {
-    String[] expressions = Util.split(expression, "\\s+");
-    Matcher matcher;
-    if (expressions.length == 1) {
-      matcher = FONT_SIZE.matcher(expression);
-    } else if (expressions.length == 2) {
-      matcher = FONT_SIZE.matcher(expressions[1]);
-      Log.w(
-          TAG,
-          "Multiple values in fontSize attribute. Picking the second value for vertical font"
-              + " size and ignoring the first.");
-    } else {
-      throw new SubtitleDecoderException(
-          "Invalid number of entries for fontSize: " + expressions.length + ".");
-    }
-
-    if (matcher.matches()) {
-      String unit = Assertions.checkNotNull(matcher.group(3));
-      switch (unit) {
-        case "px":
-          out.setFontSizeUnit(TtmlStyle.FONT_SIZE_UNIT_PIXEL);
-          break;
-        case "em":
-          out.setFontSizeUnit(TtmlStyle.FONT_SIZE_UNIT_EM);
-          break;
-        case "%":
-          out.setFontSizeUnit(TtmlStyle.FONT_SIZE_UNIT_PERCENT);
-          break;
-        default:
-          throw new SubtitleDecoderException("Invalid unit for fontSize: '" + unit + "'.");
+    @Throws(SubtitleDecoderException::class)
+    private fun parseNode(
+        parser: XmlPullParser,
+        parent: TtmlNode?,
+        regionMap: Map<String, TtmlRegion>,
+        frameAndTickRate: FrameAndTickRate
+    ): TtmlNode {
+      var duration = C.TIME_UNSET
+      var startTime = C.TIME_UNSET
+      var endTime = C.TIME_UNSET
+      var regionId = TtmlNode.ANONYMOUS_REGION_ID
+      var imageId: String? = null
+      var styleIds: Array<String>? = null
+      val attributeCount = parser.attributeCount
+      val style = parseStyleAttributes(parser, null)
+      for (i in 0 until attributeCount) {
+        val attr = parser.getAttributeName(i)
+        val value = parser.getAttributeValue(i)
+        when (attr) {
+          ATTR_BEGIN -> startTime = parseTimeExpression(value, frameAndTickRate)
+          ATTR_END -> endTime = parseTimeExpression(value, frameAndTickRate)
+          ATTR_DURATION -> duration = parseTimeExpression(value, frameAndTickRate)
+          ATTR_STYLE -> {
+            val ids = parseStyleIds(value)
+            if (ids.isNotEmpty()) {
+              styleIds = ids
+            }
+          }
+          ATTR_REGION -> {
+            if (regionMap.containsKey(value)) {
+              regionId = value
+            }
+          }
+          ATTR_IMAGE -> {
+            if (value.startsWith("#")) {
+              imageId = value.substring(1)
+            }
+          }
+          else -> {}
+        }
       }
-      out.setFontSize(Float.parseFloat(Assertions.checkNotNull(matcher.group(1))));
-    } else {
-      throw new SubtitleDecoderException("Invalid expression for fontSize: '" + expression + "'.");
-    }
-  }
-
-  /**
-   * Returns the parsed shear percentage (between -100.0 and +100.0 inclusive), or {@link
-   * TtmlStyle#UNSPECIFIED_SHEAR} if parsing failed.
-   */
-  private static float parseShear(String expression) {
-    Matcher matcher = SIGNED_PERCENTAGE.matcher(expression);
-    if (!matcher.matches()) {
-      Log.w(TAG, "Invalid value for shear: " + expression);
-      return TtmlStyle.UNSPECIFIED_SHEAR;
-    }
-    try {
-      String percentage = Assertions.checkNotNull(matcher.group(1));
-      float value = Float.parseFloat(percentage);
-      // https://www.w3.org/TR/2018/REC-ttml2-20181108/#semantics-style-procedures-shear
-      // If the absolute value of the specified percentage is greater than 100%, then it must be
-      // interpreted as if 100% were specified with the appropriate sign.
-      value = max(-100f, value);
-      value = min(100f, value);
-      return value;
-    } catch (NumberFormatException e) {
-      Log.w(TAG, "Failed to parse shear: " + expression, e);
-      return TtmlStyle.UNSPECIFIED_SHEAR;
-    }
-  }
-
-  /**
-   * Parses a time expression, returning the parsed timestamp.
-   *
-   * <p>For the format of a time expression, see: <a
-   * href="http://www.w3.org/TR/ttaf1-dfxp/#timing-value-timeExpression">timeExpression</a>
-   *
-   * @param time A string that includes the time expression.
-   * @param frameAndTickRate The effective frame and tick rates of the stream.
-   * @return The parsed timestamp in microseconds.
-   * @throws SubtitleDecoderException If the given string does not contain a valid time expression.
-   */
-  private static long parseTimeExpression(String time, FrameAndTickRate frameAndTickRate)
-      throws SubtitleDecoderException {
-    Matcher matcher = CLOCK_TIME.matcher(time);
-    if (matcher.matches()) {
-      String hours = Assertions.checkNotNull(matcher.group(1));
-      double durationSeconds = Long.parseLong(hours) * 3600;
-      String minutes = Assertions.checkNotNull(matcher.group(2));
-      durationSeconds += Long.parseLong(minutes) * 60;
-      String seconds = Assertions.checkNotNull(matcher.group(3));
-      durationSeconds += Long.parseLong(seconds);
-      @Nullable String fraction = matcher.group(4);
-      durationSeconds += (fraction != null) ? Double.parseDouble(fraction) : 0;
-      @Nullable String frames = matcher.group(5);
-      durationSeconds +=
-          (frames != null) ? Long.parseLong(frames) / frameAndTickRate.effectiveFrameRate : 0;
-      @Nullable String subframes = matcher.group(6);
-      durationSeconds +=
-          (subframes != null)
-              ? ((double) Long.parseLong(subframes))
-                  / frameAndTickRate.subFrameRate
-                  / frameAndTickRate.effectiveFrameRate
-              : 0;
-      return (long) (durationSeconds * C.MICROS_PER_SECOND);
-    }
-    matcher = OFFSET_TIME.matcher(time);
-    if (matcher.matches()) {
-      String timeValue = Assertions.checkNotNull(matcher.group(1));
-      double offsetSeconds = Double.parseDouble(timeValue);
-      String unit = Assertions.checkNotNull(matcher.group(2));
-      switch (unit) {
-        case "h":
-          offsetSeconds *= 3600;
-          break;
-        case "m":
-          offsetSeconds *= 60;
-          break;
-        case "s":
-          // Do nothing.
-          break;
-        case "ms":
-          offsetSeconds /= 1000;
-          break;
-        case "f":
-          offsetSeconds /= frameAndTickRate.effectiveFrameRate;
-          break;
-        case "t":
-          offsetSeconds /= frameAndTickRate.tickRate;
-          break;
+      if (parent != null && parent.startTimeUs != C.TIME_UNSET) {
+        if (startTime != C.TIME_UNSET) {
+          startTime += parent.startTimeUs
+        }
+        if (endTime != C.TIME_UNSET) {
+          endTime += parent.startTimeUs
+        }
       }
-      return (long) (offsetSeconds * C.MICROS_PER_SECOND);
+      if (endTime == C.TIME_UNSET) {
+        if (duration != C.TIME_UNSET) {
+          endTime = startTime + duration
+        } else if (parent != null && parent.endTimeUs != C.TIME_UNSET) {
+          endTime = parent.endTimeUs
+        }
+      }
+
+      return TtmlNode.buildNode(
+          parser.name, startTime, endTime, style, styleIds, regionId, imageId, parent)
     }
-    throw new SubtitleDecoderException("Malformed time expression: " + time);
-  }
 
-  private static final class FrameAndTickRate {
-    final float effectiveFrameRate;
-    final int subFrameRate;
-    final int tickRate;
-
-    FrameAndTickRate(float effectiveFrameRate, int subFrameRate, int tickRate) {
-      this.effectiveFrameRate = effectiveFrameRate;
-      this.subFrameRate = subFrameRate;
-      this.tickRate = tickRate;
+    private fun isSupportedTag(tag: String): Boolean {
+      return tag == TtmlNode.TAG_TT ||
+          tag == TtmlNode.TAG_HEAD ||
+          tag == TtmlNode.TAG_BODY ||
+          tag == TtmlNode.TAG_DIV ||
+          tag == TtmlNode.TAG_P ||
+          tag == TtmlNode.TAG_SPAN ||
+          tag == TtmlNode.TAG_BR ||
+          tag == TtmlNode.TAG_STYLE ||
+          tag == TtmlNode.TAG_STYLING ||
+          tag == TtmlNode.TAG_LAYOUT ||
+          tag == TtmlNode.TAG_REGION ||
+          tag == TtmlNode.TAG_METADATA ||
+          tag == TtmlNode.TAG_IMAGE ||
+          tag == TtmlNode.TAG_DATA ||
+          tag == TtmlNode.TAG_INFORMATION
     }
-  }
 
-  /** Represents the cell resolution for a TTML file. */
-  private static final class CellResolution {
-    final int columns;
-    final int rows;
+    @Throws(SubtitleDecoderException::class)
+    private fun parseFontSize(expression: String, out: TtmlStyle) {
+      val expressions = Util.split(expression, "\\s+")
+      val matcher: Matcher = when (expressions.size) {
+        1 -> FONT_SIZE.matcher(expression)
+        2 -> {
+          Log.w(
+              TAG,
+              "Multiple values in fontSize attribute. Picking the second value for vertical font size and ignoring the first.")
+          FONT_SIZE.matcher(expressions[1]!!)
+        }
+        else -> throw SubtitleDecoderException(
+            "Invalid number of entries for fontSize: " + expressions.size + ".")
+      }
 
-    CellResolution(int columns, int rows) {
-      this.columns = columns;
-      this.rows = rows;
+      if (matcher.matches()) {
+        val unit = checkNotNull(matcher.group(3))!!
+        when (unit) {
+          "px" -> out.setFontSizeUnit(TtmlStyle.FONT_SIZE_UNIT_PIXEL)
+          "em" -> out.setFontSizeUnit(TtmlStyle.FONT_SIZE_UNIT_EM)
+          "%" -> out.setFontSizeUnit(TtmlStyle.FONT_SIZE_UNIT_PERCENT)
+          else -> throw SubtitleDecoderException("Invalid unit for fontSize: '$unit'.")
+        }
+        out.setFontSize(checkNotNull(matcher.group(1))!!.toFloat())
+      } else {
+        throw SubtitleDecoderException("Invalid expression for fontSize: '$expression'.")
+      }
     }
-  }
 
-  /** Represents the tts:extent for a TTML file. */
-  private static final class TtsExtent {
-    final int width;
-    final int height;
+    private fun parseShear(expression: String): Float {
+      val matcher = SIGNED_PERCENTAGE.matcher(expression)
+      if (!matcher.matches()) {
+        Log.w(TAG, "Invalid value for shear: $expression")
+        return TtmlStyle.UNSPECIFIED_SHEAR
+      }
+      return try {
+        val percentage = checkNotNull(matcher.group(1))!!
+        var value = percentage.toFloat()
+        value = max(-100f, value)
+        value = min(100f, value)
+        value
+      } catch (e: NumberFormatException) {
+        Log.w(TAG, "Failed to parse shear: $expression", e)
+        TtmlStyle.UNSPECIFIED_SHEAR
+      }
+    }
 
-    TtsExtent(int width, int height) {
-      this.width = width;
-      this.height = height;
+    @Throws(SubtitleDecoderException::class)
+    private fun parseTimeExpression(time: String, frameAndTickRate: FrameAndTickRate): Long {
+      var matcher = CLOCK_TIME.matcher(time)
+      if (matcher.matches()) {
+        val hours = checkNotNull(matcher.group(1))!!
+        var durationSeconds = hours.toLong() * 3600.0
+        val minutes = checkNotNull(matcher.group(2))!!
+        durationSeconds += minutes.toLong() * 60.0
+        val seconds = checkNotNull(matcher.group(3))!!
+        durationSeconds += seconds.toLong().toDouble()
+        val fraction = matcher.group(4)
+        durationSeconds += fraction?.toDouble() ?: 0.0
+        val frames = matcher.group(5)
+        durationSeconds += if (frames != null) frames.toLong() / frameAndTickRate.effectiveFrameRate.toDouble() else 0.0
+        val subframes = matcher.group(6)
+        durationSeconds += if (subframes != null) subframes.toLong().toDouble() / frameAndTickRate.subFrameRate / frameAndTickRate.effectiveFrameRate else 0.0
+        return (durationSeconds * C.MICROS_PER_SECOND).toLong()
+      }
+      matcher = OFFSET_TIME.matcher(time)
+      if (matcher.matches()) {
+        val timeValue = checkNotNull(matcher.group(1))!!
+        var offsetSeconds = timeValue.toDouble()
+        val unit = checkNotNull(matcher.group(2))!!
+        when (unit) {
+          "h" -> offsetSeconds *= 3600.0
+          "m" -> offsetSeconds *= 60.0
+          "s" -> {}
+          "ms" -> offsetSeconds /= 1000.0
+          "f" -> offsetSeconds /= frameAndTickRate.effectiveFrameRate.toDouble()
+          "t" -> offsetSeconds /= frameAndTickRate.tickRate.toDouble()
+        }
+        return (offsetSeconds * C.MICROS_PER_SECOND).toLong()
+      }
+      throw SubtitleDecoderException("Malformed time expression: $time")
     }
   }
 }

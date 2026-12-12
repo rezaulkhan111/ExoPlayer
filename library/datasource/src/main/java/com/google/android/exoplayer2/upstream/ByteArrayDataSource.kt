@@ -13,82 +13,72 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream;
+package com.google.android.exoplayer2.upstream
 
-import static java.lang.Math.min;
+import android.net.Uri
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.PlaybackException
+import com.google.android.exoplayer2.util.Assertions
+import java.io.IOException
+import kotlin.math.min
 
-import android.net.Uri;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.PlaybackException;
-import com.google.android.exoplayer2.util.Assertions;
-import java.io.IOException;
+/** A [DataSource] for reading from a byte array. */
+class ByteArrayDataSource(
+    private val data: ByteArray
+) : BaseDataSource(/* isNetwork= */ false) {
 
-/** A {@link DataSource} for reading from a byte array. */
-public final class ByteArrayDataSource extends BaseDataSource {
+  private var uri: Uri? = null
+  private var readPosition: Int = 0
+  private var bytesRemaining: Int = 0
+  private var opened: Boolean = false
 
-  private final byte[] data;
-
-  @Nullable private Uri uri;
-  private int readPosition;
-  private int bytesRemaining;
-  private boolean opened;
-
-  /**
-   * @param data The data to be read.
-   */
-  public ByteArrayDataSource(byte[] data) {
-    super(/* isNetwork= */ false);
-    Assertions.checkNotNull(data);
-    Assertions.checkArgument(data.length > 0);
-    this.data = data;
+  init {
+    Assertions.checkNotNull(data)
+    Assertions.checkArgument(data.isNotEmpty())
   }
 
-  @Override
-  public long open(DataSpec dataSpec) throws IOException {
-    uri = dataSpec.uri;
-    transferInitializing(dataSpec);
-    if (dataSpec.position > data.length) {
-      throw new DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE);
+  @Throws(IOException::class)
+  override fun open(dataSpec: DataSpec?): Long {
+    val spec = checkNotNull(dataSpec)
+    uri = spec.uri
+    transferInitializing(spec)
+    if (spec.position > data.size) {
+      throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
     }
-    readPosition = (int) dataSpec.position;
-    bytesRemaining = data.length - (int) dataSpec.position;
-    if (dataSpec.length != C.LENGTH_UNSET) {
-      bytesRemaining = (int) min(bytesRemaining, dataSpec.length);
+    readPosition = spec.position.toInt()
+    bytesRemaining = data.size - spec.position.toInt()
+    if (spec.length != C.LENGTH_UNSET.toLong()) {
+      bytesRemaining = min(bytesRemaining.toLong(), spec.length).toInt()
     }
-    opened = true;
-    transferStarted(dataSpec);
-    return dataSpec.length != C.LENGTH_UNSET ? dataSpec.length : bytesRemaining;
+    opened = true
+    transferStarted(spec)
+    return if (spec.length != C.LENGTH_UNSET.toLong()) spec.length else bytesRemaining.toLong()
   }
 
-  @Override
-  public int read(byte[] buffer, int offset, int length) {
+  override fun read(buffer: ByteArray?, offset: Int, length: Int): Int {
     if (length == 0) {
-      return 0;
+      return 0
     } else if (bytesRemaining == 0) {
-      return C.RESULT_END_OF_INPUT;
+      return C.RESULT_END_OF_INPUT
     }
 
-    length = min(length, bytesRemaining);
-    System.arraycopy(data, readPosition, buffer, offset, length);
-    readPosition += length;
-    bytesRemaining -= length;
-    bytesTransferred(length);
-    return length;
+    val actualLength = min(length, bytesRemaining)
+    System.arraycopy(data, readPosition, buffer!!, offset, actualLength)
+    readPosition += actualLength
+    bytesRemaining -= actualLength
+    bytesTransferred(actualLength)
+    return actualLength
   }
 
-  @Override
-  @Nullable
-  public Uri getUri() {
-    return uri;
+  override fun getUri(): Uri? {
+    return uri
   }
 
-  @Override
-  public void close() {
+  override fun close() {
     if (opened) {
-      opened = false;
-      transferEnded();
+      opened = false
+      transferEnded()
     }
-    uri = null;
+    uri = null
   }
 }

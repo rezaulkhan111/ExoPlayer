@@ -13,38 +13,30 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.decoder;
+package com.google.android.exoplayer2.decoder
 
-import androidx.annotation.Nullable;
-
-/** Thrown when a {@link Decoder} error occurs. */
-public class DecoderException extends Exception {
+/** Thrown when a [Decoder] error occurs. */
+open class DecoderException : Exception {
 
   /**
    * Creates an instance.
    *
    * @param message The detail message for this exception.
    */
-  public DecoderException(String message) {
-    super(message);
-  }
+  constructor(message: String?) : super(message)
 
   /**
    * Creates an instance.
    *
-   * @param cause The cause of this exception, or {@code null}.
+   * @param cause The cause of this exception, or `null`.
    */
-  public DecoderException(@Nullable Throwable cause) {
-    super(cause);
-  }
+  constructor(cause: Throwable?) : super(cause)
 
   /**
    * Creates an instance.
    *
    * @param message The detail message for this exception.
-   * @param cause The cause of this exception, or {@code null}.
+   * @param cause The cause of this exception, or `null`.
    */
-  public DecoderException(String message, @Nullable Throwable cause) {
-    super(message, cause);
-  }
+  constructor(message: String?, cause: Throwable?) : super(message, cause)
 }

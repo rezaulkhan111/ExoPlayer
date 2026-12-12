@@ -13,49 +13,44 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream.cache;
+package com.google.android.exoplayer2.upstream.cache
 
-import com.google.android.exoplayer2.util.Assertions;
-import com.google.android.exoplayer2.util.Util;
-import java.io.BufferedOutputStream;
-import java.io.IOException;
-import java.io.OutputStream;
+import com.google.android.exoplayer2.util.Assertions.checkState
+import com.google.android.exoplayer2.util.Util
+import java.io.BufferedOutputStream
+import java.io.IOException
+import java.io.OutputStream
 
 /**
- * This is a subclass of {@link BufferedOutputStream} with a {@link #reset(OutputStream)} method
+ * This is a subclass of [BufferedOutputStream] with a [reset] method
  * that allows an instance to be re-used with another underlying output stream.
  */
-/* package */ final class ReusableBufferedOutputStream extends BufferedOutputStream {
+internal class ReusableBufferedOutputStream @JvmOverloads constructor(
+    out: OutputStream,
+    size: Int = 8192
+) : BufferedOutputStream(out, size) {
 
-  private boolean closed;
+  private var closed = false
 
-  public ReusableBufferedOutputStream(OutputStream out) {
-    super(out);
-  }
+  @Throws(IOException::class)
+  override fun close() {
+    closed = true
 
-  public ReusableBufferedOutputStream(OutputStream out, int size) {
-    super(out, size);
-  }
-
-  @Override
-  public void close() throws IOException {
-    closed = true;
-
-    Throwable thrown = null;
+    var thrown: Throwable? = null
     try {
-      flush();
-    } catch (Throwable e) {
-      thrown = e;
+      flush()
+    } catch (e: Throwable) {
+      thrown = e
     }
     try {
-      out.close();
-    } catch (Throwable e) {
+      out.close()
+    } catch (e: Throwable) {
       if (thrown == null) {
-        thrown = e;
+        thrown = e
       }
     }
     if (thrown != null) {
-      Util.sneakyThrow(thrown);
+      Util.sneakyThrow(thrown)
     }
   }
 
@@ -66,10 +61,10 @@ import java.io.OutputStream;
    * @param out New output stream to be used for writing.
    * @throws IllegalStateException If the stream isn't closed.
    */
-  public void reset(OutputStream out) {
-    Assertions.checkState(closed);
-    this.out = out;
-    count = 0;
-    closed = false;
+  fun reset(out: OutputStream) {
+    checkState(closed)
+    this.out = out
+    count = 0
+    closed = false
   }
 }

@@ -13,373 +13,345 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.text.ttml;
+package com.google.android.exoplayer2.text.ttml
 
-import static java.lang.annotation.ElementType.TYPE_USE;
+import android.graphics.Typeface
+import android.text.Layout
+import androidx.annotation.IntDef
+import com.google.android.exoplayer2.text.span.TextAnnotation
+import com.google.errorprone.annotations.CanIgnoreReturnValue
 
-import android.graphics.Typeface;
-import android.text.Layout;
-import androidx.annotation.IntDef;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.text.span.TextAnnotation;
-import com.google.errorprone.annotations.CanIgnoreReturnValue;
-import java.lang.annotation.Documented;
-import java.lang.annotation.Retention;
-import java.lang.annotation.RetentionPolicy;
-import java.lang.annotation.Target;
+/** Style object of a TtmlNode */
+internal class TtmlStyle {
 
-/** Style object of a <code>TtmlNode</code> */
-/* package */ final class TtmlStyle {
-
-  public static final int UNSPECIFIED = -1;
-  public static final float UNSPECIFIED_SHEAR = Float.MAX_VALUE;
-
-  @Documented
-  @Retention(RetentionPolicy.SOURCE)
-  @Target(TYPE_USE)
+  @MustBeDocumented
+  @Retention(AnnotationRetention.SOURCE)
+  @Target(
+      AnnotationTarget.FIELD,
+      AnnotationTarget.FUNCTION,
+      AnnotationTarget.PROPERTY_GETTER,
+      AnnotationTarget.PROPERTY_SETTER,
+      AnnotationTarget.VALUE_PARAMETER,
+      AnnotationTarget.LOCAL_VARIABLE,
+      AnnotationTarget.TYPE
+  )
   @IntDef(
       flag = true,
-      value = {UNSPECIFIED, STYLE_NORMAL, STYLE_BOLD, STYLE_ITALIC, STYLE_BOLD_ITALIC})
-  public @interface StyleFlags {}
+      value = [UNSPECIFIED, STYLE_NORMAL, STYLE_BOLD, STYLE_ITALIC, STYLE_BOLD_ITALIC]
+  )
+  annotation class StyleFlags
 
-  public static final int STYLE_NORMAL = Typeface.NORMAL;
-  public static final int STYLE_BOLD = Typeface.BOLD;
-  public static final int STYLE_ITALIC = Typeface.ITALIC;
-  public static final int STYLE_BOLD_ITALIC = Typeface.BOLD_ITALIC;
+  @MustBeDocumented
+  @Retention(AnnotationRetention.SOURCE)
+  @Target(
+      AnnotationTarget.FIELD,
+      AnnotationTarget.FUNCTION,
+      AnnotationTarget.PROPERTY_GETTER,
+      AnnotationTarget.PROPERTY_SETTER,
+      AnnotationTarget.VALUE_PARAMETER,
+      AnnotationTarget.LOCAL_VARIABLE,
+      AnnotationTarget.TYPE
+  )
+  @IntDef(UNSPECIFIED, FONT_SIZE_UNIT_PIXEL, FONT_SIZE_UNIT_EM, FONT_SIZE_UNIT_PERCENT)
+  annotation class FontSizeUnit
 
-  @Documented
-  @Retention(RetentionPolicy.SOURCE)
-  @Target(TYPE_USE)
-  @IntDef({UNSPECIFIED, FONT_SIZE_UNIT_PIXEL, FONT_SIZE_UNIT_EM, FONT_SIZE_UNIT_PERCENT})
-  public @interface FontSizeUnit {}
+  @MustBeDocumented
+  @Retention(AnnotationRetention.SOURCE)
+  @Target(
+      AnnotationTarget.FIELD,
+      AnnotationTarget.FUNCTION,
+      AnnotationTarget.PROPERTY_GETTER,
+      AnnotationTarget.PROPERTY_SETTER,
+      AnnotationTarget.VALUE_PARAMETER,
+      AnnotationTarget.LOCAL_VARIABLE,
+      AnnotationTarget.TYPE
+  )
+  @IntDef(UNSPECIFIED, OFF, ON)
+  private annotation class OptionalBoolean
 
-  public static final int FONT_SIZE_UNIT_PIXEL = 1;
-  public static final int FONT_SIZE_UNIT_EM = 2;
-  public static final int FONT_SIZE_UNIT_PERCENT = 3;
+  @MustBeDocumented
+  @Retention(AnnotationRetention.SOURCE)
+  @Target(
+      AnnotationTarget.FIELD,
+      AnnotationTarget.FUNCTION,
+      AnnotationTarget.PROPERTY_GETTER,
+      AnnotationTarget.PROPERTY_SETTER,
+      AnnotationTarget.VALUE_PARAMETER,
+      AnnotationTarget.LOCAL_VARIABLE,
+      AnnotationTarget.TYPE
+  )
+  @IntDef(UNSPECIFIED, RUBY_TYPE_CONTAINER, RUBY_TYPE_BASE, RUBY_TYPE_TEXT, RUBY_TYPE_DELIMITER)
+  annotation class RubyType
 
-  @Documented
-  @Retention(RetentionPolicy.SOURCE)
-  @Target(TYPE_USE)
-  @IntDef({UNSPECIFIED, OFF, ON})
-  private @interface OptionalBoolean {}
+  @get:JvmName("getFontFamily") var fontFamily: String? = null
+    private set
 
-  private static final int OFF = 0;
-  private static final int ON = 1;
+  private var fontColorInt: Int = 0
+  @get:JvmName("hasFontColor") var hasFontColor: Boolean = false
+    private set
 
-  @Documented
-  @Retention(RetentionPolicy.SOURCE)
-  @Target(TYPE_USE)
-  @IntDef({UNSPECIFIED, RUBY_TYPE_CONTAINER, RUBY_TYPE_BASE, RUBY_TYPE_TEXT, RUBY_TYPE_DELIMITER})
-  public @interface RubyType {}
+  private var backgroundColorInt: Int = 0
+  @get:JvmName("hasBackgroundColor") var hasBackgroundColor: Boolean = false
+    private set
 
-  public static final int RUBY_TYPE_CONTAINER = 1;
-  public static final int RUBY_TYPE_BASE = 2;
-  public static final int RUBY_TYPE_TEXT = 3;
-  public static final int RUBY_TYPE_DELIMITER = 4;
+  @OptionalBoolean private var linethrough: Int = UNSPECIFIED
+  @OptionalBoolean private var underline: Int = UNSPECIFIED
+  @OptionalBoolean private var bold: Int = UNSPECIFIED
+  @OptionalBoolean private var italic: Int = UNSPECIFIED
 
-  @Nullable private String fontFamily;
-  private int fontColor;
-  private boolean hasFontColor;
-  private int backgroundColor;
-  private boolean hasBackgroundColor;
-  private @OptionalBoolean int linethrough;
-  private @OptionalBoolean int underline;
-  private @OptionalBoolean int bold;
-  private @OptionalBoolean int italic;
-  private @FontSizeUnit int fontSizeUnit;
-  private float fontSize;
-  @Nullable private String id;
-  private @RubyType int rubyType;
-  private @TextAnnotation.Position int rubyPosition;
-  @Nullable private Layout.Alignment textAlign;
-  @Nullable private Layout.Alignment multiRowAlign;
-  private @OptionalBoolean int textCombine;
-  @Nullable private TextEmphasis textEmphasis;
-  private float shearPercentage;
+  @get:FontSizeUnit
+  @set:FontSizeUnit
+  @get:JvmName("getFontSizeUnit")
+  var fontSizeUnit: Int = UNSPECIFIED
+    private set
 
-  public TtmlStyle() {
-    linethrough = UNSPECIFIED;
-    underline = UNSPECIFIED;
-    bold = UNSPECIFIED;
-    italic = UNSPECIFIED;
-    fontSizeUnit = UNSPECIFIED;
-    rubyType = UNSPECIFIED;
-    rubyPosition = TextAnnotation.POSITION_UNKNOWN;
-    textCombine = UNSPECIFIED;
-    shearPercentage = UNSPECIFIED_SHEAR;
-  }
+  @get:JvmName("getFontSize") var fontSize: Float = 0f
+    private set
 
-  /**
-   * Returns the style or {@link #UNSPECIFIED} when no style information is given.
-   *
-   * @return {@link #UNSPECIFIED}, {@link #STYLE_NORMAL}, {@link #STYLE_BOLD}, {@link #STYLE_BOLD}
-   *     or {@link #STYLE_BOLD_ITALIC}.
-   */
-  public @StyleFlags int getStyle() {
+  @get:JvmName("getId") var id: String? = null
+    private set
+
+  @get:RubyType
+  @set:RubyType
+  @get:JvmName("getRubyType")
+  var rubyType: Int = UNSPECIFIED
+    private set
+
+  @get:JvmName("getRubyPosition")
+  var rubyPosition: Int = TextAnnotation.POSITION_UNKNOWN
+    private set
+
+  @get:JvmName("getTextAlign") var textAlign: Layout.Alignment? = null
+    private set
+
+  @get:JvmName("getMultiRowAlign") var multiRowAlign: Layout.Alignment? = null
+    private set
+
+  @OptionalBoolean private var textCombine: Int = UNSPECIFIED
+
+  @get:JvmName("getTextEmphasis") var textEmphasis: TextEmphasis? = null
+    private set
+
+  @get:JvmName("getShearPercentage") var shearPercentage: Float = UNSPECIFIED_SHEAR
+    private set
+
+  @StyleFlags
+  fun getStyle(): Int {
     if (bold == UNSPECIFIED && italic == UNSPECIFIED) {
-      return UNSPECIFIED;
+      return UNSPECIFIED
     }
-    return (bold == ON ? STYLE_BOLD : STYLE_NORMAL) | (italic == ON ? STYLE_ITALIC : STYLE_NORMAL);
+    return (if (bold == ON) STYLE_BOLD else STYLE_NORMAL) or
+        (if (italic == ON) STYLE_ITALIC else STYLE_NORMAL)
   }
 
-  public boolean isLinethrough() {
-    return linethrough == ON;
-  }
-
-  @CanIgnoreReturnValue
-  public TtmlStyle setLinethrough(boolean linethrough) {
-    this.linethrough = linethrough ? ON : OFF;
-    return this;
-  }
-
-  public boolean isUnderline() {
-    return underline == ON;
+  fun isLinethrough(): Boolean {
+    return linethrough == ON
   }
 
   @CanIgnoreReturnValue
-  public TtmlStyle setUnderline(boolean underline) {
-    this.underline = underline ? ON : OFF;
-    return this;
+  fun setLinethrough(linethrough: Boolean): TtmlStyle {
+    this.linethrough = if (linethrough) ON else OFF
+    return this
+  }
+
+  fun isUnderline(): Boolean {
+    return underline == ON
   }
 
   @CanIgnoreReturnValue
-  public TtmlStyle setBold(boolean bold) {
-    this.bold = bold ? ON : OFF;
-    return this;
+  fun setUnderline(underline: Boolean): TtmlStyle {
+    this.underline = if (underline) ON else OFF
+    return this
   }
 
   @CanIgnoreReturnValue
-  public TtmlStyle setItalic(boolean italic) {
-    this.italic = italic ? ON : OFF;
-    return this;
-  }
-
-  @Nullable
-  public String getFontFamily() {
-    return fontFamily;
+  fun setBold(bold: Boolean): TtmlStyle {
+    this.bold = if (bold) ON else OFF
+    return this
   }
 
   @CanIgnoreReturnValue
-  public TtmlStyle setFontFamily(@Nullable String fontFamily) {
-    this.fontFamily = fontFamily;
-    return this;
-  }
-
-  public int getFontColor() {
-    if (!hasFontColor) {
-      throw new IllegalStateException("Font color has not been defined.");
-    }
-    return fontColor;
+  fun setItalic(italic: Boolean): TtmlStyle {
+    this.italic = if (italic) ON else OFF
+    return this
   }
 
   @CanIgnoreReturnValue
-  public TtmlStyle setFontColor(int fontColor) {
-    this.fontColor = fontColor;
-    hasFontColor = true;
-    return this;
+  fun setFontFamily(fontFamily: String?): TtmlStyle {
+    this.fontFamily = fontFamily
+    return this
   }
 
-  public boolean hasFontColor() {
-    return hasFontColor;
-  }
-
-  public int getBackgroundColor() {
-    if (!hasBackgroundColor) {
-      throw new IllegalStateException("Background color has not been defined.");
-    }
-    return backgroundColor;
+  fun getFontColor(): Int {
+    check(hasFontColor) { "Font color has not been defined." }
+    return fontColorInt
   }
 
   @CanIgnoreReturnValue
-  public TtmlStyle setBackgroundColor(int backgroundColor) {
-    this.backgroundColor = backgroundColor;
-    hasBackgroundColor = true;
-    return this;
+  fun setFontColor(fontColor: Int): TtmlStyle {
+    this.fontColorInt = fontColor
+    hasFontColor = true
+    return this
   }
 
-  public boolean hasBackgroundColor() {
-    return hasBackgroundColor;
-  }
-
-  @CanIgnoreReturnValue
-  public TtmlStyle setShearPercentage(float shearPercentage) {
-    this.shearPercentage = shearPercentage;
-    return this;
-  }
-
-  public float getShearPercentage() {
-    return shearPercentage;
-  }
-
-  /**
-   * Chains this style to referential style. Local properties which are already set are never
-   * overridden.
-   *
-   * @param ancestor the referential style to inherit from
-   */
-  @CanIgnoreReturnValue
-  public TtmlStyle chain(@Nullable TtmlStyle ancestor) {
-    return inherit(ancestor, true);
-  }
-
-  /**
-   * Inherits from an ancestor style. Properties like <i>tts:backgroundColor</i> which are not
-   * inheritable are not inherited as well as properties which are already set locally are never
-   * overridden.
-   *
-   * @param ancestor the ancestor style to inherit from
-   */
-  @CanIgnoreReturnValue
-  public TtmlStyle inherit(@Nullable TtmlStyle ancestor) {
-    return inherit(ancestor, false);
+  fun getBackgroundColor(): Int {
+    check(hasBackgroundColor) { "Background color has not been defined." }
+    return backgroundColorInt
   }
 
   @CanIgnoreReturnValue
-  private TtmlStyle inherit(@Nullable TtmlStyle ancestor, boolean chaining) {
+  fun setBackgroundColor(backgroundColor: Int): TtmlStyle {
+    this.backgroundColorInt = backgroundColor
+    hasBackgroundColor = true
+    return this
+  }
+
+  @CanIgnoreReturnValue
+  fun setShearPercentage(shearPercentage: Float): TtmlStyle {
+    this.shearPercentage = shearPercentage
+    return this
+  }
+
+  @CanIgnoreReturnValue
+  fun chain(ancestor: TtmlStyle?): TtmlStyle {
+    return inherit(ancestor, true)
+  }
+
+  @CanIgnoreReturnValue
+  fun inherit(ancestor: TtmlStyle?): TtmlStyle {
+    return inherit(ancestor, false)
+  }
+
+  @CanIgnoreReturnValue
+  private fun inherit(ancestor: TtmlStyle?, chaining: Boolean): TtmlStyle {
     if (ancestor != null) {
       if (!hasFontColor && ancestor.hasFontColor) {
-        setFontColor(ancestor.fontColor);
+        setFontColor(ancestor.fontColorInt)
       }
       if (bold == UNSPECIFIED) {
-        bold = ancestor.bold;
+        bold = ancestor.bold
       }
       if (italic == UNSPECIFIED) {
-        italic = ancestor.italic;
+        italic = ancestor.italic
       }
       if (fontFamily == null && ancestor.fontFamily != null) {
-        fontFamily = ancestor.fontFamily;
+        fontFamily = ancestor.fontFamily
       }
       if (linethrough == UNSPECIFIED) {
-        linethrough = ancestor.linethrough;
+        linethrough = ancestor.linethrough
       }
       if (underline == UNSPECIFIED) {
-        underline = ancestor.underline;
+        underline = ancestor.underline
       }
       if (rubyPosition == TextAnnotation.POSITION_UNKNOWN) {
-        rubyPosition = ancestor.rubyPosition;
+        rubyPosition = ancestor.rubyPosition
       }
       if (textAlign == null && ancestor.textAlign != null) {
-        textAlign = ancestor.textAlign;
+        textAlign = ancestor.textAlign
       }
       if (multiRowAlign == null && ancestor.multiRowAlign != null) {
-        multiRowAlign = ancestor.multiRowAlign;
+        multiRowAlign = ancestor.multiRowAlign
       }
       if (textCombine == UNSPECIFIED) {
-        textCombine = ancestor.textCombine;
+        textCombine = ancestor.textCombine
       }
       if (fontSizeUnit == UNSPECIFIED) {
-        fontSizeUnit = ancestor.fontSizeUnit;
-        fontSize = ancestor.fontSize;
+        fontSizeUnit = ancestor.fontSizeUnit
+        fontSize = ancestor.fontSize
       }
       if (textEmphasis == null) {
-        textEmphasis = ancestor.textEmphasis;
+        textEmphasis = ancestor.textEmphasis
       }
       if (shearPercentage == UNSPECIFIED_SHEAR) {
-        shearPercentage = ancestor.shearPercentage;
+        shearPercentage = ancestor.shearPercentage
       }
-      // attributes not inherited as of http://www.w3.org/TR/ttml1/
       if (chaining && !hasBackgroundColor && ancestor.hasBackgroundColor) {
-        setBackgroundColor(ancestor.backgroundColor);
+        setBackgroundColor(ancestor.backgroundColorInt)
       }
       if (chaining && rubyType == UNSPECIFIED && ancestor.rubyType != UNSPECIFIED) {
-        rubyType = ancestor.rubyType;
+        rubyType = ancestor.rubyType
       }
     }
-    return this;
+    return this
   }
 
   @CanIgnoreReturnValue
-  public TtmlStyle setId(@Nullable String id) {
-    this.id = id;
-    return this;
-  }
-
-  @Nullable
-  public String getId() {
-    return id;
+  fun setId(id: String?): TtmlStyle {
+    this.id = id
+    return this
   }
 
   @CanIgnoreReturnValue
-  public TtmlStyle setRubyType(@RubyType int rubyType) {
-    this.rubyType = rubyType;
-    return this;
-  }
-
-  public @RubyType int getRubyType() {
-    return rubyType;
+  fun setRubyType(@RubyType rubyType: Int): TtmlStyle {
+    this.rubyType = rubyType
+    return this
   }
 
   @CanIgnoreReturnValue
-  public TtmlStyle setRubyPosition(@TextAnnotation.Position int position) {
-    this.rubyPosition = position;
-    return this;
-  }
-
-  public @TextAnnotation.Position int getRubyPosition() {
-    return rubyPosition;
-  }
-
-  @Nullable
-  public Layout.Alignment getTextAlign() {
-    return textAlign;
+  fun setRubyPosition(@TextAnnotation.Position position: Int): TtmlStyle {
+    this.rubyPosition = position
+    return this
   }
 
   @CanIgnoreReturnValue
-  public TtmlStyle setTextAlign(@Nullable Layout.Alignment textAlign) {
-    this.textAlign = textAlign;
-    return this;
-  }
-
-  @Nullable
-  public Layout.Alignment getMultiRowAlign() {
-    return multiRowAlign;
+  fun setTextAlign(textAlign: Layout.Alignment?): TtmlStyle {
+    this.textAlign = textAlign
+    return this
   }
 
   @CanIgnoreReturnValue
-  public TtmlStyle setMultiRowAlign(@Nullable Layout.Alignment multiRowAlign) {
-    this.multiRowAlign = multiRowAlign;
-    return this;
+  fun setMultiRowAlign(multiRowAlign: Layout.Alignment?): TtmlStyle {
+    this.multiRowAlign = multiRowAlign
+    return this
   }
 
-  /** Returns true if the source entity has {@code tts:textCombine=all}. */
-  public boolean getTextCombine() {
-    return textCombine == ON;
-  }
-
-  @CanIgnoreReturnValue
-  public TtmlStyle setTextCombine(boolean combine) {
-    this.textCombine = combine ? ON : OFF;
-    return this;
-  }
-
-  @Nullable
-  public TextEmphasis getTextEmphasis() {
-    return textEmphasis;
+  fun getTextCombine(): Boolean {
+    return textCombine == ON
   }
 
   @CanIgnoreReturnValue
-  public TtmlStyle setTextEmphasis(@Nullable TextEmphasis textEmphasis) {
-    this.textEmphasis = textEmphasis;
-    return this;
+  fun setTextCombine(combine: Boolean): TtmlStyle {
+    this.textCombine = if (combine) ON else OFF
+    return this
   }
 
   @CanIgnoreReturnValue
-  public TtmlStyle setFontSize(float fontSize) {
-    this.fontSize = fontSize;
-    return this;
+  fun setTextEmphasis(textEmphasis: TextEmphasis?): TtmlStyle {
+    this.textEmphasis = textEmphasis
+    return this
   }
 
   @CanIgnoreReturnValue
-  public TtmlStyle setFontSizeUnit(int fontSizeUnit) {
-    this.fontSizeUnit = fontSizeUnit;
-    return this;
+  fun setFontSize(fontSize: Float): TtmlStyle {
+    this.fontSize = fontSize
+    return this
   }
 
-  public @FontSizeUnit int getFontSizeUnit() {
-    return fontSizeUnit;
+  @CanIgnoreReturnValue
+  fun setFontSizeUnit(fontSizeUnit: Int): TtmlStyle {
+    this.fontSizeUnit = fontSizeUnit
+    return this
   }
 
-  public float getFontSize() {
-    return fontSize;
+  companion object {
+    const val UNSPECIFIED = -1
+    const val UNSPECIFIED_SHEAR = Float.MAX_VALUE
+
+    const val STYLE_NORMAL = Typeface.NORMAL
+    const val STYLE_BOLD = Typeface.BOLD
+    const val STYLE_ITALIC = Typeface.ITALIC
+    const val STYLE_BOLD_ITALIC = Typeface.BOLD_ITALIC
+
+    const val FONT_SIZE_UNIT_PIXEL = 1
+    const val FONT_SIZE_UNIT_EM = 2
+    const val FONT_SIZE_UNIT_PERCENT = 3
+
+    private const val OFF = 0
+    private const val ON = 1
+
+    const val RUBY_TYPE_CONTAINER = 1
+    const val RUBY_TYPE_BASE = 2
+    const val RUBY_TYPE_TEXT = 3
+    const val RUBY_TYPE_DELIMITER = 4
   }
 }

@@ -14,105 +14,70 @@
  * limitations under the License.
  */
 
-package com.google.android.exoplayer2.effect;
+package com.google.android.exoplayer2.effect
 
-import static com.google.android.exoplayer2.util.Assertions.checkArgument;
-
-import android.content.Context;
-import com.google.android.exoplayer2.util.FrameProcessingException;
-import com.google.errorprone.annotations.CanIgnoreReturnValue;
+import android.content.Context
+import com.google.android.exoplayer2.util.Assertions.checkArgument
+import com.google.android.exoplayer2.util.FrameProcessingException
+import com.google.errorprone.annotations.CanIgnoreReturnValue
 
 /** Adjusts the HSL (Hue, Saturation, and Lightness) of a frame. */
-public class HslAdjustment implements GlEffect {
+open class HslAdjustment private constructor(
+    /** Indicates the hue adjustment in degrees. */
+    @JvmField val hueAdjustmentDegrees: Float,
+    /** Indicates the saturation adjustment. */
+    @JvmField val saturationAdjustment: Float,
+    /** Indicates the lightness adjustment. */
+    @JvmField val lightnessAdjustment: Float
+) : GlEffect {
 
-  /** A builder for {@code HslAdjustment} instances. */
-  public static final class Builder {
-    private float hueAdjustment;
-    private float saturationAdjustment;
-    private float lightnessAdjustment;
-
-    /** Creates a new instance with the default values. */
-    public Builder() {}
+  /** A builder for [HslAdjustment] instances. */
+  class Builder {
+    private var hueAdjustment: Float = 0f
+    private var saturationAdjustment: Float = 0f
+    private var lightnessAdjustment: Float = 0f
 
     /**
-     * Rotates the hue of the frame by {@code hueAdjustmentDegrees}.
-     *
-     * <p>The Hue of the frame is defined in the interval of [0, 360] degrees. The actual degrees of
-     * hue adjustment applied is {@code hueAdjustmentDegrees % 360}.
-     *
-     * @param hueAdjustmentDegrees The hue adjustment in rotation degrees. The default value is
-     *     {@code 0}, which means no change is applied.
+     * Rotates the hue of the frame by `hueAdjustmentDegrees`.
      */
     @CanIgnoreReturnValue
-    public Builder adjustHue(float hueAdjustmentDegrees) {
-      hueAdjustment = hueAdjustmentDegrees % 360;
-      return this;
+    fun adjustHue(hueAdjustmentDegrees: Float): Builder {
+      hueAdjustment = hueAdjustmentDegrees % 360
+      return this
     }
 
     /**
-     * Adjusts the saturation of the frame by {@code saturationAdjustment}.
-     *
-     * <p>Saturation is defined in the interval of [0, 100] where a saturation of {@code 0} will
-     * generate a grayscale frame and a saturation of {@code 100} has a maximum separation between
-     * the colors.
-     *
-     * @param saturationAdjustment The difference of how much the saturation will be adjusted in
-     *     either direction. Needs to be in the interval of [-100, 100] and the default value is
-     *     {@code 0}, which means no change is applied.
+     * Adjusts the saturation of the frame by `saturationAdjustment`.
      */
     @CanIgnoreReturnValue
-    public Builder adjustSaturation(float saturationAdjustment) {
+    fun adjustSaturation(saturationAdjustment: Float): Builder {
       checkArgument(
-          -100 <= saturationAdjustment && saturationAdjustment <= 100,
-          "Can adjust the saturation by only 100 in either direction, but provided "
-              + saturationAdjustment);
-      this.saturationAdjustment = saturationAdjustment;
-      return this;
+          saturationAdjustment in -100.0f..100.0f,
+          "Can adjust the saturation by only 100 in either direction, but provided $saturationAdjustment")
+      this.saturationAdjustment = saturationAdjustment
+      return this
     }
 
     /**
-     * Adjusts the lightness of the frame by {@code lightnessAdjustment}.
-     *
-     * <p>Lightness is defined in the interval of [0, 100] where a lightness of {@code 0} is a black
-     * frame and a lightness of {@code 100} is a white frame.
-     *
-     * @param lightnessAdjustment The difference by how much the lightness will be adjusted in
-     *     either direction. Needs to be in the interval of [-100, 100] and the default value is
-     *     {@code 0}, which means no change is applied.
+     * Adjusts the lightness of the frame by `lightnessAdjustment`.
      */
     @CanIgnoreReturnValue
-    public Builder adjustLightness(float lightnessAdjustment) {
+    fun adjustLightness(lightnessAdjustment: Float): Builder {
       checkArgument(
-          -100 <= lightnessAdjustment && lightnessAdjustment <= 100,
-          "Can adjust the lightness by only 100 in either direction, but provided "
-              + lightnessAdjustment);
-      this.lightnessAdjustment = lightnessAdjustment;
-      return this;
+          lightnessAdjustment in -100.0f..100.0f,
+          "Can adjust the lightness by only 100 in either direction, but provided $lightnessAdjustment")
+      this.lightnessAdjustment = lightnessAdjustment
+      return this
     }
 
-    /** Creates a new {@link HslAdjustment} instance. */
-    public HslAdjustment build() {
-      return new HslAdjustment(hueAdjustment, saturationAdjustment, lightnessAdjustment);
+    /** Creates a new [HslAdjustment] instance. */
+    fun build(): HslAdjustment {
+      return HslAdjustment(hueAdjustment, saturationAdjustment, lightnessAdjustment)
     }
   }
 
-  /** Indicates the hue adjustment in degrees. */
-  public final float hueAdjustmentDegrees;
-  /** Indicates the saturation adjustment. */
-  public final float saturationAdjustment;
-  /** Indicates the lightness adjustment. */
-  public final float lightnessAdjustment;
-
-  private HslAdjustment(
-      float hueAdjustmentDegrees, float saturationAdjustment, float lightnessAdjustment) {
-    this.hueAdjustmentDegrees = hueAdjustmentDegrees;
-    this.saturationAdjustment = saturationAdjustment;
-    this.lightnessAdjustment = lightnessAdjustment;
-  }
-
-  @Override
-  public SingleFrameGlTextureProcessor toGlTextureProcessor(Context context, boolean useHdr)
-      throws FrameProcessingException {
-    return new HslProcessor(context, /* hslAdjustment= */ this, useHdr);
+  @Throws(FrameProcessingException::class)
+  override fun toGlTextureProcessor(context: Context, useHdr: Boolean): GlTextureProcessor {
+    return HslProcessor(context, /* hslAdjustment= */ this, useHdr)
   }
 }

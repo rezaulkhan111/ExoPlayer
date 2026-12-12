@@ -13,387 +13,319 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.effect;
+package com.google.android.exoplayer2.effect
 
-import static com.google.android.exoplayer2.util.Assertions.checkArgument;
-import static com.google.android.exoplayer2.util.Assertions.checkState;
-import static com.google.android.exoplayer2.util.Assertions.checkStateNotNull;
-import static com.google.common.collect.Iterables.getLast;
-
-import android.content.Context;
-import android.opengl.EGLContext;
-import android.opengl.EGLDisplay;
-import android.view.Surface;
-import androidx.annotation.Nullable;
-import androidx.annotation.WorkerThread;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.util.DebugViewProvider;
-import com.google.android.exoplayer2.util.Effect;
-import com.google.android.exoplayer2.util.FrameInfo;
-import com.google.android.exoplayer2.util.FrameProcessingException;
-import com.google.android.exoplayer2.util.FrameProcessor;
-import com.google.android.exoplayer2.util.GlUtil;
-import com.google.android.exoplayer2.util.SurfaceInfo;
-import com.google.android.exoplayer2.util.Util;
-import com.google.android.exoplayer2.video.ColorInfo;
-import com.google.common.collect.ImmutableList;
-import java.util.List;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Future;
-import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+import android.content.Context
+import android.opengl.EGLContext
+import android.opengl.EGLDisplay
+import android.view.Surface
+import androidx.annotation.WorkerThread
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.util.Assertions.checkArgument
+import com.google.android.exoplayer2.util.Assertions.checkState
+import com.google.android.exoplayer2.util.Assertions.checkStateNotNull
+import com.google.android.exoplayer2.util.DebugViewProvider
+import com.google.android.exoplayer2.util.Effect
+import com.google.android.exoplayer2.util.FrameInfo
+import com.google.android.exoplayer2.util.FrameProcessingException
+import com.google.android.exoplayer2.util.FrameProcessor
+import com.google.android.exoplayer2.util.GlUtil
+import com.google.android.exoplayer2.util.SurfaceInfo
+import com.google.android.exoplayer2.util.Util
+import com.google.android.exoplayer2.video.ColorInfo
+import com.google.common.collect.ImmutableList
+import com.google.common.collect.Iterables.getLast
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
 
 /**
- * A {@link FrameProcessor} implementation that applies {@link GlEffect} instances using OpenGL on a
+ * A [FrameProcessor] implementation that applies [GlEffect] instances using OpenGL on a
  * background thread.
  */
-public final class GlEffectsFrameProcessor implements FrameProcessor {
+class GlEffectsFrameProcessor private constructor(
+    private val eglDisplay: EGLDisplay,
+    private val eglContext: EGLContext,
+    private val frameProcessingTaskExecutor: FrameProcessingTaskExecutor,
+    textureProcessors: ImmutableList<GlTextureProcessor>,
+    private val releaseFramesAutomatically: Boolean
+) : FrameProcessor {
 
-  /** A factory for {@link GlEffectsFrameProcessor} instances. */
-  public static class Factory implements FrameProcessor.Factory {
-    /**
-     * {@inheritDoc}
-     *
-     * <p>All {@link Effect} instances must be {@link GlEffect} instances.
-     *
-     * <p>Using HDR requires the {@code EXT_YUV_target} OpenGL extension.
-     */
-    @Override
-    public GlEffectsFrameProcessor create(
-        Context context,
-        FrameProcessor.Listener listener,
-        List<Effect> effects,
-        DebugViewProvider debugViewProvider,
-        ColorInfo colorInfo,
-        boolean releaseFramesAutomatically)
-        throws FrameProcessingException {
+  private val inputExternalTextureManager: ExternalTextureManager
+  private val inputSurface: Surface
+  private val finalTextureProcessorWrapper: FinalMatrixTextureProcessorWrapper
+  private val allTextureProcessors: ImmutableList<GlTextureProcessor> = textureProcessors
 
-      ExecutorService singleThreadExecutorService = Util.newSingleThreadExecutor(THREAD_NAME);
+  private var nextInputFrameInfo: FrameInfo? = null
+  private var inputStreamEnded: Boolean = false
+  private var previousStreamOffsetUs: Long = C.TIME_UNSET
 
-      Future<GlEffectsFrameProcessor> glFrameProcessorFuture =
-          singleThreadExecutorService.submit(
-              () ->
-                  createOpenGlObjectsAndFrameProcessor(
-                      context,
-                      listener,
-                      effects,
-                      debugViewProvider,
-                      colorInfo,
-                      releaseFramesAutomatically,
-                      singleThreadExecutorService));
-
-      try {
-        return glFrameProcessorFuture.get();
-      } catch (ExecutionException e) {
-        throw new FrameProcessingException(e);
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        throw new FrameProcessingException(e);
-      }
-    }
-  }
-
-  /**
-   * Creates the OpenGL context, surfaces, textures, and framebuffers, initializes {@link
-   * GlTextureProcessor} instances corresponding to the {@link GlEffect} instances, and returns a
-   * new {@code GlEffectsFrameProcessor}.
-   *
-   * <p>All {@link Effect} instances must be {@link GlEffect} instances.
-   *
-   * <p>This method must be executed using the {@code singleThreadExecutorService}, as later OpenGL
-   * commands will be called on that thread.
-   */
-  @WorkerThread
-  private static GlEffectsFrameProcessor createOpenGlObjectsAndFrameProcessor(
-      Context context,
-      FrameProcessor.Listener listener,
-      List<Effect> effects,
-      DebugViewProvider debugViewProvider,
-      ColorInfo colorInfo,
-      boolean releaseFramesAutomatically,
-      ExecutorService singleThreadExecutorService)
-      throws GlUtil.GlException, FrameProcessingException {
-    checkState(Thread.currentThread().getName().equals(THREAD_NAME));
-
-    // TODO(b/237674316): Delay initialization of things requiring the colorInfo, to
-    //  configure based on the color info from the decoder output media format instead.
-    boolean useHdr = ColorInfo.isTransferHdr(colorInfo);
-    EGLDisplay eglDisplay = GlUtil.createEglDisplay();
-    int[] configAttributes =
-        useHdr ? GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_1010102 : GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_8888;
-    EGLContext eglContext = GlUtil.createEglContext(eglDisplay, configAttributes);
-    GlUtil.createFocusedPlaceholderEglSurface(eglContext, eglDisplay, configAttributes);
-
-    ImmutableList<GlTextureProcessor> textureProcessors =
-        getGlTextureProcessorsForGlEffects(
-            context,
-            effects,
-            eglDisplay,
-            eglContext,
-            listener,
-            debugViewProvider,
-            colorInfo,
-            releaseFramesAutomatically);
-    FrameProcessingTaskExecutor frameProcessingTaskExecutor =
-        new FrameProcessingTaskExecutor(singleThreadExecutorService, listener);
-    chainTextureProcessorsWithListeners(textureProcessors, frameProcessingTaskExecutor, listener);
-
-    return new GlEffectsFrameProcessor(
-        eglDisplay,
-        eglContext,
-        frameProcessingTaskExecutor,
-        textureProcessors,
-        releaseFramesAutomatically);
-  }
-
-  /**
-   * Combines consecutive {@link GlMatrixTransformation} and {@link RgbMatrix} instances into a
-   * single {@link MatrixTextureProcessor} and converts all other {@link GlEffect} instances to
-   * separate {@link GlTextureProcessor} instances.
-   *
-   * <p>All {@link Effect} instances must be {@link GlEffect} instances.
-   *
-   * @return A non-empty list of {@link GlTextureProcessor} instances to apply in the given order.
-   *     The first is an {@link ExternalTextureProcessor} and the last is a {@link
-   *     FinalMatrixTextureProcessorWrapper}.
-   */
-  private static ImmutableList<GlTextureProcessor> getGlTextureProcessorsForGlEffects(
-      Context context,
-      List<Effect> effects,
-      EGLDisplay eglDisplay,
-      EGLContext eglContext,
-      FrameProcessor.Listener listener,
-      DebugViewProvider debugViewProvider,
-      ColorInfo colorInfo,
-      boolean releaseFramesAutomatically)
-      throws FrameProcessingException {
-    ImmutableList.Builder<GlTextureProcessor> textureProcessorListBuilder =
-        new ImmutableList.Builder<>();
-    ImmutableList.Builder<GlMatrixTransformation> matrixTransformationListBuilder =
-        new ImmutableList.Builder<>();
-    ImmutableList.Builder<RgbMatrix> rgbMatrixListBuilder = new ImmutableList.Builder<>();
-    boolean sampleFromExternalTexture = true;
-    for (int i = 0; i < effects.size(); i++) {
-      Effect effect = effects.get(i);
-      checkArgument(effect instanceof GlEffect, "GlEffectsFrameProcessor only supports GlEffects");
-      GlEffect glEffect = (GlEffect) effect;
-      // The following logic may change the order of the RgbMatrix and GlMatrixTransformation
-      // effects. This does not influence the output since RgbMatrix only changes the individual
-      // pixels and does not take any location in account, which the GlMatrixTransformation
-      // may change.
-      if (glEffect instanceof GlMatrixTransformation) {
-        matrixTransformationListBuilder.add((GlMatrixTransformation) glEffect);
-        continue;
-      }
-      if (glEffect instanceof RgbMatrix) {
-        rgbMatrixListBuilder.add((RgbMatrix) glEffect);
-        continue;
-      }
-      ImmutableList<GlMatrixTransformation> matrixTransformations =
-          matrixTransformationListBuilder.build();
-      ImmutableList<RgbMatrix> rgbMatrices = rgbMatrixListBuilder.build();
-      if (!matrixTransformations.isEmpty() || !rgbMatrices.isEmpty() || sampleFromExternalTexture) {
-        MatrixTextureProcessor matrixTextureProcessor;
-        if (sampleFromExternalTexture) {
-          matrixTextureProcessor =
-              MatrixTextureProcessor.createWithExternalSamplerApplyingEotf(
-                  context, matrixTransformations, rgbMatrices, colorInfo);
-        } else {
-          matrixTextureProcessor =
-              MatrixTextureProcessor.create(
-                  context, matrixTransformations, rgbMatrices, ColorInfo.isTransferHdr(colorInfo));
-        }
-        textureProcessorListBuilder.add(matrixTextureProcessor);
-        matrixTransformationListBuilder = new ImmutableList.Builder<>();
-        rgbMatrixListBuilder = new ImmutableList.Builder<>();
-        sampleFromExternalTexture = false;
-      }
-      textureProcessorListBuilder.add(
-          glEffect.toGlTextureProcessor(context, ColorInfo.isTransferHdr(colorInfo)));
-    }
-
-    textureProcessorListBuilder.add(
-        new FinalMatrixTextureProcessorWrapper(
-            context,
-            eglDisplay,
-            eglContext,
-            matrixTransformationListBuilder.build(),
-            rgbMatrixListBuilder.build(),
-            listener,
-            debugViewProvider,
-            sampleFromExternalTexture,
-            colorInfo,
-            releaseFramesAutomatically));
-    return textureProcessorListBuilder.build();
-  }
-
-  /**
-   * Chains the given {@link GlTextureProcessor} instances using {@link
-   * ChainingGlTextureProcessorListener} instances.
-   */
-  private static void chainTextureProcessorsWithListeners(
-      ImmutableList<GlTextureProcessor> textureProcessors,
-      FrameProcessingTaskExecutor frameProcessingTaskExecutor,
-      FrameProcessor.Listener frameProcessorListener) {
-    for (int i = 0; i < textureProcessors.size() - 1; i++) {
-      GlTextureProcessor producingGlTextureProcessor = textureProcessors.get(i);
-      GlTextureProcessor consumingGlTextureProcessor = textureProcessors.get(i + 1);
-      ChainingGlTextureProcessorListener chainingGlTextureProcessorListener =
-          new ChainingGlTextureProcessorListener(
-              producingGlTextureProcessor,
-              consumingGlTextureProcessor,
-              frameProcessingTaskExecutor);
-      producingGlTextureProcessor.setOutputListener(chainingGlTextureProcessorListener);
-      producingGlTextureProcessor.setErrorListener(frameProcessorListener::onFrameProcessingError);
-      consumingGlTextureProcessor.setInputListener(chainingGlTextureProcessorListener);
-    }
-  }
-
-  private static final String THREAD_NAME = "Effect:GlThread";
-  private static final long RELEASE_WAIT_TIME_MS = 100;
-
-  private final EGLDisplay eglDisplay;
-  private final EGLContext eglContext;
-  private final FrameProcessingTaskExecutor frameProcessingTaskExecutor;
-  private final ExternalTextureManager inputExternalTextureManager;
-  private final Surface inputSurface;
-  private final boolean releaseFramesAutomatically;
-  private final FinalMatrixTextureProcessorWrapper finalTextureProcessorWrapper;
-  private final ImmutableList<GlTextureProcessor> allTextureProcessors;
-
-  private @MonotonicNonNull FrameInfo nextInputFrameInfo;
-  private boolean inputStreamEnded;
-  /**
-   * Offset compared to original media presentation time that has been added to incoming frame
-   * timestamps, in microseconds.
-   */
-  private long previousStreamOffsetUs;
-
-  private GlEffectsFrameProcessor(
-      EGLDisplay eglDisplay,
-      EGLContext eglContext,
-      FrameProcessingTaskExecutor frameProcessingTaskExecutor,
-      ImmutableList<GlTextureProcessor> textureProcessors,
-      boolean releaseFramesAutomatically)
-      throws FrameProcessingException {
-
-    this.eglDisplay = eglDisplay;
-    this.eglContext = eglContext;
-    this.frameProcessingTaskExecutor = frameProcessingTaskExecutor;
-    this.releaseFramesAutomatically = releaseFramesAutomatically;
-
-    checkState(!textureProcessors.isEmpty());
-    checkState(textureProcessors.get(0) instanceof ExternalTextureProcessor);
-    checkState(getLast(textureProcessors) instanceof FinalMatrixTextureProcessorWrapper);
-    ExternalTextureProcessor inputExternalTextureProcessor =
-        (ExternalTextureProcessor) textureProcessors.get(0);
+  init {
+    checkState(textureProcessors.isNotEmpty())
+    checkState(textureProcessors[0] is ExternalTextureProcessor)
+    checkState(getLast(textureProcessors) is FinalMatrixTextureProcessorWrapper)
+    val inputExternalTextureProcessor = textureProcessors[0] as ExternalTextureProcessor
     inputExternalTextureManager =
-        new ExternalTextureManager(inputExternalTextureProcessor, frameProcessingTaskExecutor);
-    inputExternalTextureProcessor.setInputListener(inputExternalTextureManager);
-    inputSurface = new Surface(inputExternalTextureManager.getSurfaceTexture());
-    finalTextureProcessorWrapper = (FinalMatrixTextureProcessorWrapper) getLast(textureProcessors);
-    allTextureProcessors = textureProcessors;
-    previousStreamOffsetUs = C.TIME_UNSET;
+        ExternalTextureManager(inputExternalTextureProcessor, frameProcessingTaskExecutor)
+    inputExternalTextureProcessor.setInputListener(inputExternalTextureManager)
+    inputSurface = Surface(inputExternalTextureManager.getSurfaceTexture())
+    finalTextureProcessorWrapper = getLast(textureProcessors) as FinalMatrixTextureProcessorWrapper
   }
 
-  @Override
-  public Surface getInputSurface() {
-    return inputSurface;
+  override fun getInputSurface(): Surface {
+    return inputSurface
   }
 
-  @Override
-  public void setInputFrameInfo(FrameInfo inputFrameInfo) {
-    nextInputFrameInfo = adjustForPixelWidthHeightRatio(inputFrameInfo);
+  override fun setInputFrameInfo(inputFrameInfo: FrameInfo?) {
+    val info = checkNotNull(inputFrameInfo)
+    val adjustedInfo = adjustForPixelWidthHeightRatio(info)
+    nextInputFrameInfo = adjustedInfo
 
-    if (nextInputFrameInfo.streamOffsetUs != previousStreamOffsetUs) {
-      finalTextureProcessorWrapper.appendStream(nextInputFrameInfo.streamOffsetUs);
-      previousStreamOffsetUs = nextInputFrameInfo.streamOffsetUs;
+    if (adjustedInfo.streamOffsetUs != previousStreamOffsetUs) {
+      finalTextureProcessorWrapper.appendStream(adjustedInfo.streamOffsetUs)
+      previousStreamOffsetUs = adjustedInfo.streamOffsetUs
     }
   }
 
-  @Override
-  public void registerInputFrame() {
-    checkState(!inputStreamEnded);
-    checkStateNotNull(
-        nextInputFrameInfo, "setInputFrameInfo must be called before registering input frames");
+  override fun registerInputFrame() {
+    checkState(!inputStreamEnded)
+    val info = checkStateNotNull(
+        nextInputFrameInfo, "setInputFrameInfo must be called before registering input frames")!!
 
-    inputExternalTextureManager.registerInputFrame(nextInputFrameInfo);
+    inputExternalTextureManager.registerInputFrame(info)
   }
 
-  @Override
-  public int getPendingInputFrameCount() {
-    return inputExternalTextureManager.getPendingFrameCount();
+  override fun getPendingInputFrameCount(): Int {
+    return inputExternalTextureManager.getPendingFrameCount()
   }
 
-  @Override
-  public void setOutputSurfaceInfo(@Nullable SurfaceInfo outputSurfaceInfo) {
-    finalTextureProcessorWrapper.setOutputSurfaceInfo(outputSurfaceInfo);
+  override fun setOutputSurfaceInfo(outputSurfaceInfo: SurfaceInfo?) {
+    finalTextureProcessorWrapper.setOutputSurfaceInfo(outputSurfaceInfo)
   }
 
-  @Override
-  public void releaseOutputFrame(long releaseTimeNs) {
+  override fun releaseOutputFrame(releaseTimeNs: Long) {
     checkState(
         !releaseFramesAutomatically,
-        "Calling this method is not allowed when releaseFramesAutomatically is enabled");
-    frameProcessingTaskExecutor.submitWithHighPriority(
-        () -> finalTextureProcessorWrapper.releaseOutputFrame(releaseTimeNs));
+        "Calling this method is not allowed when releaseFramesAutomatically is enabled")
+    frameProcessingTaskExecutor.submitWithHighPriority {
+      finalTextureProcessorWrapper.releaseOutputFrame(releaseTimeNs)
+    }
   }
 
-  @Override
-  public void signalEndOfInput() {
-    checkState(!inputStreamEnded);
-    inputStreamEnded = true;
-    frameProcessingTaskExecutor.submit(inputExternalTextureManager::signalEndOfInput);
+  override fun signalEndOfInput() {
+    checkState(!inputStreamEnded)
+    inputStreamEnded = true
+    frameProcessingTaskExecutor.submit { inputExternalTextureManager.signalEndOfInput() }
   }
 
-  @Override
-  public void release() {
+  override fun release() {
     try {
       frameProcessingTaskExecutor.release(
-          /* releaseTask= */ this::releaseTextureProcessorsAndDestroyGlContext,
-          RELEASE_WAIT_TIME_MS);
-    } catch (InterruptedException unexpected) {
-      Thread.currentThread().interrupt();
-      throw new IllegalStateException(unexpected);
+          { releaseTextureProcessorsAndDestroyGlContext() },
+          RELEASE_WAIT_TIME_MS)
+    } catch (unexpected: InterruptedException) {
+      Thread.currentThread().interrupt()
+      throw IllegalStateException(unexpected)
     }
-    inputExternalTextureManager.release();
-    inputSurface.release();
+    inputExternalTextureManager.release()
+    inputSurface.release()
   }
 
-  /**
-   * Expands or shrinks the frame based on the {@link FrameInfo#pixelWidthHeightRatio} and returns a
-   * new {@link FrameInfo} instance with scaled dimensions and {@link
-   * FrameInfo#pixelWidthHeightRatio} of {@code 1}.
-   */
-  private FrameInfo adjustForPixelWidthHeightRatio(FrameInfo frameInfo) {
-    if (frameInfo.pixelWidthHeightRatio > 1f) {
-      return new FrameInfo(
-          (int) (frameInfo.width * frameInfo.pixelWidthHeightRatio),
+  private fun adjustForPixelWidthHeightRatio(frameInfo: FrameInfo): FrameInfo {
+    return if (frameInfo.pixelWidthHeightRatio > 1f) {
+      FrameInfo(
+          (frameInfo.width * frameInfo.pixelWidthHeightRatio).toInt(),
           frameInfo.height,
-          /* pixelWidthHeightRatio= */ 1,
-          frameInfo.streamOffsetUs);
+          /* pixelWidthHeightRatio= */ 1f,
+          frameInfo.streamOffsetUs)
     } else if (frameInfo.pixelWidthHeightRatio < 1f) {
-      return new FrameInfo(
+      FrameInfo(
           frameInfo.width,
-          (int) (frameInfo.height / frameInfo.pixelWidthHeightRatio),
-          /* pixelWidthHeightRatio= */ 1,
-          frameInfo.streamOffsetUs);
+          (frameInfo.height / frameInfo.pixelWidthHeightRatio).toInt(),
+          /* pixelWidthHeightRatio= */ 1f,
+          frameInfo.streamOffsetUs)
     } else {
-      return frameInfo;
+      frameInfo
     }
   }
 
-  /**
-   * Releases the {@link GlTextureProcessor} instances and destroys the OpenGL context.
-   *
-   * <p>This method must be called on the {@linkplain #THREAD_NAME background thread}.
-   */
   @WorkerThread
-  private void releaseTextureProcessorsAndDestroyGlContext()
-      throws GlUtil.GlException, FrameProcessingException {
-    for (int i = 0; i < allTextureProcessors.size(); i++) {
-      allTextureProcessors.get(i).release();
+  @Throws(GlUtil.GlException::class, FrameProcessingException::class)
+  private fun releaseTextureProcessorsAndDestroyGlContext() {
+    for (i in 0 until allTextureProcessors.size) {
+      allTextureProcessors[i].release()
     }
-    GlUtil.destroyEglContext(eglDisplay, eglContext);
+    GlUtil.destroyEglContext(eglDisplay, eglContext)
+  }
+
+  /** A factory for [GlEffectsFrameProcessor] instances. */
+  class Factory : FrameProcessor.Factory {
+    @Throws(FrameProcessingException::class)
+    @Suppress("UNCHECKED_CAST")
+    override fun create(
+        context: Context?,
+        listener: FrameProcessor.Listener?,
+        effects: List<Effect?>?,
+        debugViewProvider: DebugViewProvider?,
+        colorInfo: ColorInfo?,
+        releaseFramesAutomatically: Boolean
+    ): GlEffectsFrameProcessor {
+      val ctx = checkNotNull(context)
+      val lst = checkNotNull(listener)
+      val eff = checkNotNull(effects) as List<Effect>
+      val dvp = checkNotNull(debugViewProvider)
+      val ci = checkNotNull(colorInfo)
+
+      val singleThreadExecutorService = Util.newSingleThreadExecutor(THREAD_NAME)
+
+      val glFrameProcessorFuture =
+          singleThreadExecutorService.submit<GlEffectsFrameProcessor> {
+            createOpenGlObjectsAndFrameProcessor(
+                ctx,
+                lst,
+                eff,
+                dvp,
+                ci,
+                releaseFramesAutomatically,
+                singleThreadExecutorService)
+          }
+
+      return try {
+        glFrameProcessorFuture.get()
+      } catch (e: ExecutionException) {
+        throw FrameProcessingException(e)
+      } catch (e: InterruptedException) {
+        Thread.currentThread().interrupt()
+        throw FrameProcessingException(e)
+      }
+    }
+  }
+
+  companion object {
+    private const val THREAD_NAME = "Effect:GlThread"
+    private const val RELEASE_WAIT_TIME_MS = 100L
+
+    @WorkerThread
+    @Throws(GlUtil.GlException::class, FrameProcessingException::class)
+    private fun createOpenGlObjectsAndFrameProcessor(
+        context: Context,
+        listener: FrameProcessor.Listener,
+        effects: List<Effect>,
+        debugViewProvider: DebugViewProvider,
+        colorInfo: ColorInfo,
+        releaseFramesAutomatically: Boolean,
+        singleThreadExecutorService: ExecutorService
+    ): GlEffectsFrameProcessor {
+      checkState(Thread.currentThread().name == THREAD_NAME)
+
+      val useHdr = ColorInfo.isTransferHdr(colorInfo)
+      val eglDisplay = GlUtil.createEglDisplay()
+      val configAttributes =
+          if (useHdr) GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_1010102 else GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_8888
+      val eglContext = GlUtil.createEglContext(eglDisplay, configAttributes)
+      GlUtil.createFocusedPlaceholderEglSurface(eglContext, eglDisplay, configAttributes)
+
+      val textureProcessors =
+          getGlTextureProcessorsForGlEffects(
+              context,
+              effects,
+              eglDisplay,
+              eglContext,
+              listener,
+              debugViewProvider,
+              colorInfo,
+              releaseFramesAutomatically)
+      val frameProcessingTaskExecutor =
+          FrameProcessingTaskExecutor(singleThreadExecutorService, listener)
+      chainTextureProcessorsWithListeners(textureProcessors, frameProcessingTaskExecutor, listener)
+
+      return GlEffectsFrameProcessor(
+          eglDisplay,
+          eglContext,
+          frameProcessingTaskExecutor,
+          textureProcessors,
+          releaseFramesAutomatically)
+    }
+
+    @Throws(FrameProcessingException::class)
+    private fun getGlTextureProcessorsForGlEffects(
+        context: Context,
+        effects: List<Effect>,
+        eglDisplay: EGLDisplay,
+        eglContext: EGLContext,
+        listener: FrameProcessor.Listener,
+        debugViewProvider: DebugViewProvider,
+        colorInfo: ColorInfo,
+        releaseFramesAutomatically: Boolean
+    ): ImmutableList<GlTextureProcessor> {
+      val textureProcessorListBuilder = ImmutableList.Builder<GlTextureProcessor>()
+      var matrixTransformationListBuilder = ImmutableList.Builder<GlMatrixTransformation>()
+      var rgbMatrixListBuilder = ImmutableList.Builder<RgbMatrix>()
+      var sampleFromExternalTexture = true
+
+      for (i in 0 until effects.size) {
+        val effect = effects[i]
+        checkArgument(effect is GlEffect, "GlEffectsFrameProcessor only supports GlEffects")
+        val glEffect = effect as GlEffect
+        if (glEffect is GlMatrixTransformation) {
+          matrixTransformationListBuilder.add(glEffect)
+          continue
+        }
+        if (glEffect is RgbMatrix) {
+          rgbMatrixListBuilder.add(glEffect)
+          continue
+        }
+        val matrixTransformations = matrixTransformationListBuilder.build()
+        val rgbMatrices = rgbMatrixListBuilder.build()
+        if (matrixTransformations.isNotEmpty() || rgbMatrices.isNotEmpty() || sampleFromExternalTexture) {
+          val matrixTextureProcessor: MatrixTextureProcessor =
+              if (sampleFromExternalTexture) {
+                MatrixTextureProcessor.createWithExternalSamplerApplyingEotf(
+                    context, matrixTransformations, rgbMatrices, colorInfo)
+              } else {
+                MatrixTextureProcessor.create(
+                    context, matrixTransformations, rgbMatrices, ColorInfo.isTransferHdr(colorInfo))
+              }
+          textureProcessorListBuilder.add(matrixTextureProcessor)
+          matrixTransformationListBuilder = ImmutableList.Builder()
+          rgbMatrixListBuilder = ImmutableList.Builder()
+          sampleFromExternalTexture = false
+        }
+        val proc = checkNotNull(glEffect.toGlTextureProcessor(context, ColorInfo.isTransferHdr(colorInfo)))
+        textureProcessorListBuilder.add(proc)
+      }
+
+      textureProcessorListBuilder.add(
+          FinalMatrixTextureProcessorWrapper(
+              context,
+              eglDisplay,
+              eglContext,
+              matrixTransformationListBuilder.build(),
+              rgbMatrixListBuilder.build(),
+              listener,
+              debugViewProvider,
+              sampleFromExternalTexture,
+              colorInfo,
+              releaseFramesAutomatically))
+      return textureProcessorListBuilder.build()
+    }
+
+    private fun chainTextureProcessorsWithListeners(
+        textureProcessors: ImmutableList<GlTextureProcessor>,
+        frameProcessingTaskExecutor: FrameProcessingTaskExecutor,
+        frameProcessorListener: FrameProcessor.Listener
+    ) {
+      for (i in 0 until textureProcessors.size - 1) {
+        val producingGlTextureProcessor = textureProcessors[i]
+        val consumingGlTextureProcessor = textureProcessors[i + 1]
+        val chainingGlTextureProcessorListener =
+            ChainingGlTextureProcessorListener(
+                producingGlTextureProcessor,
+                consumingGlTextureProcessor,
+                frameProcessingTaskExecutor)
+        producingGlTextureProcessor.setOutputListener(chainingGlTextureProcessorListener)
+        producingGlTextureProcessor.setErrorListener { e -> frameProcessorListener.onFrameProcessingError(e) }
+        consumingGlTextureProcessor.setInputListener(chainingGlTextureProcessorListener)
+      }
+    }
   }
 }

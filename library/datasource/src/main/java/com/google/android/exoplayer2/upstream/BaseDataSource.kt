@@ -13,68 +13,52 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream;
+package com.google.android.exoplayer2.upstream
 
-import static com.google.android.exoplayer2.util.Assertions.checkNotNull;
-import static com.google.android.exoplayer2.util.Util.castNonNull;
-
-import androidx.annotation.Nullable;
-import java.util.ArrayList;
+import com.google.android.exoplayer2.util.Assertions.checkNotNull
+import com.google.android.exoplayer2.util.Util.castNonNull
+import java.util.ArrayList
 
 /**
- * Base {@link DataSource} implementation to keep a list of {@link TransferListener}s.
+ * Base [DataSource] implementation to keep a list of [TransferListener]s.
  *
- * <p>Subclasses must call {@link #transferInitializing(DataSpec)}, {@link
- * #transferStarted(DataSpec)}, {@link #bytesTransferred(int)}, and {@link #transferEnded()} to
+ * <p>Subclasses must call [transferInitializing], [transferStarted], [bytesTransferred], and [transferEnded] to
  * inform listeners of data transfers.
  */
-public abstract class BaseDataSource implements DataSource {
+abstract class BaseDataSource protected constructor(private val isNetwork: Boolean) : DataSource {
 
-  private final boolean isNetwork;
-  private final ArrayList<TransferListener> listeners;
+  private val listeners: ArrayList<TransferListener> = ArrayList(1)
+  private var listenerCount: Int = 0
+  private var dataSpec: DataSpec? = null
 
-  private int listenerCount;
-  @Nullable private DataSpec dataSpec;
-
-  /**
-   * Creates base data source.
-   *
-   * @param isNetwork Whether the data source loads data through a network.
-   */
-  protected BaseDataSource(boolean isNetwork) {
-    this.isNetwork = isNetwork;
-    this.listeners = new ArrayList<>(/* initialCapacity= */ 1);
-  }
-
-  @Override
-  public final void addTransferListener(TransferListener transferListener) {
-    checkNotNull(transferListener);
+  override fun addTransferListener(transferListener: TransferListener?) {
+    checkNotNull(transferListener)
     if (!listeners.contains(transferListener)) {
-      listeners.add(transferListener);
-      listenerCount++;
+      listeners.add(transferListener!!)
+      listenerCount++
     }
   }
 
   /**
-   * Notifies listeners that data transfer for the specified {@link DataSpec} is being initialized.
+   * Notifies listeners that data transfer for the specified [DataSpec] is being initialized.
    *
-   * @param dataSpec {@link DataSpec} describing the data for initializing transfer.
+   * @param dataSpec [DataSpec] describing the data for initializing transfer.
    */
-  protected final void transferInitializing(DataSpec dataSpec) {
-    for (int i = 0; i < listenerCount; i++) {
-      listeners.get(i).onTransferInitializing(/* source= */ this, dataSpec, isNetwork);
+  protected fun transferInitializing(dataSpec: DataSpec) {
+    for (i in 0 until listenerCount) {
+      listeners[i].onTransferInitializing(/* source= */ this, dataSpec, isNetwork)
     }
   }
 
   /**
-   * Notifies listeners that data transfer for the specified {@link DataSpec} started.
+   * Notifies listeners that data transfer for the specified [DataSpec] started.
    *
-   * @param dataSpec {@link DataSpec} describing the data being transferred.
+   * @param dataSpec [DataSpec] describing the data being transferred.
    */
-  protected final void transferStarted(DataSpec dataSpec) {
-    this.dataSpec = dataSpec;
-    for (int i = 0; i < listenerCount; i++) {
-      listeners.get(i).onTransferStart(/* source= */ this, dataSpec, isNetwork);
+  protected fun transferStarted(dataSpec: DataSpec) {
+    this.dataSpec = dataSpec
+    for (i in 0 until listenerCount) {
+      listeners[i].onTransferStart(/* source= */ this, dataSpec, isNetwork)
     }
   }
 
@@ -84,21 +68,19 @@ public abstract class BaseDataSource implements DataSource {
    * @param bytesTransferred The number of bytes transferred since the previous call to this method
    *     (or if the first call, since the transfer was started).
    */
-  protected final void bytesTransferred(int bytesTransferred) {
-    DataSpec dataSpec = castNonNull(this.dataSpec);
-    for (int i = 0; i < listenerCount; i++) {
-      listeners
-          .get(i)
-          .onBytesTransferred(/* source= */ this, dataSpec, isNetwork, bytesTransferred);
+  protected fun bytesTransferred(bytesTransferred: Int) {
+    val spec = castNonNull(dataSpec)
+    for (i in 0 until listenerCount) {
+      listeners[i].onBytesTransferred(/* source= */ this, spec, isNetwork, bytesTransferred)
     }
   }
 
   /** Notifies listeners that a transfer ended. */
-  protected final void transferEnded() {
-    DataSpec dataSpec = castNonNull(this.dataSpec);
-    for (int i = 0; i < listenerCount; i++) {
-      listeners.get(i).onTransferEnd(/* source= */ this, dataSpec, isNetwork);
+  protected fun transferEnded() {
+    val spec = castNonNull(dataSpec)
+    for (i in 0 until listenerCount) {
+      listeners[i].onTransferEnd(/* source= */ this, spec, isNetwork)
     }
-    this.dataSpec = null;
+    this.dataSpec = null
   }
 }

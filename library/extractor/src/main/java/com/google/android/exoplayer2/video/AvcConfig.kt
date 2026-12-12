@@ -13,120 +13,97 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.video;
+package com.google.android.exoplayer2.video
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.ParserException;
-import com.google.android.exoplayer2.util.CodecSpecificDataUtil;
-import com.google.android.exoplayer2.util.NalUnitUtil;
-import com.google.android.exoplayer2.util.NalUnitUtil.SpsData;
-import com.google.android.exoplayer2.util.ParsableByteArray;
-import java.util.ArrayList;
-import java.util.List;
+import com.google.android.exoplayer2.Format
+import com.google.android.exoplayer2.ParserException
+import com.google.android.exoplayer2.util.CodecSpecificDataUtil
+import com.google.android.exoplayer2.util.NalUnitUtil
+import com.google.android.exoplayer2.util.ParsableByteArray
+import java.util.ArrayList
 
 /** AVC configuration data. */
-public final class AvcConfig {
+class AvcConfig private constructor(
+    /**
+     * List of buffers containing the codec-specific data to be provided to the decoder.
+     */
+    @JvmField val initializationData: List<ByteArray>,
+    /** The length of the NAL unit length field in the bitstream's container, in bytes. */
+    @JvmField val nalUnitLengthFieldLength: Int,
+    /** The width of each decoded frame, or [Format.NO_VALUE] if unknown. */
+    @JvmField val width: Int,
+    /** The height of each decoded frame, or [Format.NO_VALUE] if unknown. */
+    @JvmField val height: Int,
+    /** The pixel width to height ratio. */
+    @JvmField val pixelWidthHeightRatio: Float,
+    /**
+     * An RFC 6381 codecs string representing the video format, or `null` if not known.
+     */
+    @JvmField val codecs: String?
+) {
 
-  /**
-   * Parses AVC configuration data.
-   *
-   * @param data A {@link ParsableByteArray}, whose position is set to the start of the AVC
-   *     configuration data to parse.
-   * @return A parsed representation of the AVC configuration data.
-   * @throws ParserException If an error occurred parsing the data.
-   */
-  public static AvcConfig parse(ParsableByteArray data) throws ParserException {
-    try {
-      data.skipBytes(4); // Skip to the AVCDecoderConfigurationRecord (defined in 14496-15)
-      int nalUnitLengthFieldLength = (data.readUnsignedByte() & 0x3) + 1;
-      if (nalUnitLengthFieldLength == 3) {
-        throw new IllegalStateException();
-      }
-      List<byte[]> initializationData = new ArrayList<>();
-      int numSequenceParameterSets = data.readUnsignedByte() & 0x1F;
-      for (int j = 0; j < numSequenceParameterSets; j++) {
-        initializationData.add(buildNalUnitForChild(data));
-      }
-      int numPictureParameterSets = data.readUnsignedByte();
-      for (int j = 0; j < numPictureParameterSets; j++) {
-        initializationData.add(buildNalUnitForChild(data));
-      }
+  companion object {
 
-      int width = Format.NO_VALUE;
-      int height = Format.NO_VALUE;
-      float pixelWidthHeightRatio = 1;
-      @Nullable String codecs = null;
-      if (numSequenceParameterSets > 0) {
-        byte[] sps = initializationData.get(0);
-        SpsData spsData =
-            NalUnitUtil.parseSpsNalUnit(
-                initializationData.get(0), nalUnitLengthFieldLength, sps.length);
-        width = spsData.width;
-        height = spsData.height;
-        pixelWidthHeightRatio = spsData.pixelWidthHeightRatio;
-        codecs =
-            CodecSpecificDataUtil.buildAvcCodecString(
-                spsData.profileIdc, spsData.constraintsFlagsAndReservedZero2Bits, spsData.levelIdc);
-      }
+    /**
+     * Parses AVC configuration data.
+     *
+     * @param data A [ParsableByteArray], whose position is set to the start of the AVC configuration data to parse.
+     * @return A parsed representation of the AVC configuration data.
+     * @throws ParserException If an error occurred parsing the data.
+     */
+    @JvmStatic
+    @Throws(ParserException::class)
+    fun parse(data: ParsableByteArray): AvcConfig {
+      try {
+        data.skipBytes(4)
+        val nalUnitLengthFieldLength = (data.readUnsignedByte() and 0x3) + 1
+        if (nalUnitLengthFieldLength == 3) {
+          throw IllegalStateException()
+        }
+        val initializationData = ArrayList<ByteArray>()
+        val numSequenceParameterSets = data.readUnsignedByte() and 0x1F
+        for (j in 0 until numSequenceParameterSets) {
+          initializationData.add(buildNalUnitForChild(data))
+        }
+        val numPictureParameterSets = data.readUnsignedByte()
+        for (j in 0 until numPictureParameterSets) {
+          initializationData.add(buildNalUnitForChild(data))
+        }
 
-      return new AvcConfig(
-          initializationData,
-          nalUnitLengthFieldLength,
-          width,
-          height,
-          pixelWidthHeightRatio,
-          codecs);
-    } catch (ArrayIndexOutOfBoundsException e) {
-      throw ParserException.createForMalformedContainer("Error parsing AVC config", e);
+        var width = Format.NO_VALUE
+        var height = Format.NO_VALUE
+        var pixelWidthHeightRatio = 1f
+        var codecs: String? = null
+        if (numSequenceParameterSets > 0) {
+          val sps = initializationData[0]
+          val spsData =
+              NalUnitUtil.parseSpsNalUnit(
+                  initializationData[0], nalUnitLengthFieldLength, sps.size)
+          width = spsData.width
+          height = spsData.height
+          pixelWidthHeightRatio = spsData.pixelWidthHeightRatio
+          codecs =
+              CodecSpecificDataUtil.buildAvcCodecString(
+                  spsData.profileIdc, spsData.constraintsFlagsAndReservedZero2Bits, spsData.levelIdc)
+        }
+
+        return AvcConfig(
+            initializationData,
+            nalUnitLengthFieldLength,
+            width,
+            height,
+            pixelWidthHeightRatio,
+            codecs)
+      } catch (e: ArrayIndexOutOfBoundsException) {
+        throw ParserException.createForMalformedContainer("Error parsing AVC config", e)
+      }
     }
-  }
 
-  /**
-   * List of buffers containing the codec-specific data to be provided to the decoder.
-   *
-   * <p>See {@link Format#initializationData}.
-   */
-  public final List<byte[]> initializationData;
-
-  /** The length of the NAL unit length field in the bitstream's container, in bytes. */
-  public final int nalUnitLengthFieldLength;
-
-  /** The width of each decoded frame, or {@link Format#NO_VALUE} if unknown. */
-  public final int width;
-
-  /** The height of each decoded frame, or {@link Format#NO_VALUE} if unknown. */
-  public final int height;
-
-  /** The pixel width to height ratio. */
-  public final float pixelWidthHeightRatio;
-
-  /**
-   * An RFC 6381 codecs string representing the video format, or {@code null} if not known.
-   *
-   * <p>See {@link Format#codecs}.
-   */
-  @Nullable public final String codecs;
-
-  private AvcConfig(
-      List<byte[]> initializationData,
-      int nalUnitLengthFieldLength,
-      int width,
-      int height,
-      float pixelWidthHeightRatio,
-      @Nullable String codecs) {
-    this.initializationData = initializationData;
-    this.nalUnitLengthFieldLength = nalUnitLengthFieldLength;
-    this.width = width;
-    this.height = height;
-    this.pixelWidthHeightRatio = pixelWidthHeightRatio;
-    this.codecs = codecs;
-  }
-
-  private static byte[] buildNalUnitForChild(ParsableByteArray data) {
-    int length = data.readUnsignedShort();
-    int offset = data.getPosition();
-    data.skipBytes(length);
-    return CodecSpecificDataUtil.buildNalUnit(data.getData(), offset, length);
+    private fun buildNalUnitForChild(data: ParsableByteArray): ByteArray {
+      val length = data.readUnsignedShort()
+      val offset = data.getPosition()
+      data.skipBytes(length)
+      return CodecSpecificDataUtil.buildNalUnit(data.data, offset, length)
+    }
   }
 }

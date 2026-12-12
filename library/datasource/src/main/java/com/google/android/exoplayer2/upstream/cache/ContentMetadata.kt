@@ -56,8 +56,8 @@ interface ContentMetadata {
          * set.
          */
         @JvmStatic
-        fun getContentLength(contentMetadata: ContentMetadata): Long {
-            return contentMetadata[KEY_CONTENT_LENGTH, C.LENGTH_UNSET.toLong()]
+        fun getContentLength(contentMetadata: ContentMetadata?): Long {
+            return contentMetadata?.get(KEY_CONTENT_LENGTH, C.LENGTH_UNSET.toLong()) ?: C.LENGTH_UNSET.toLong()
         }
 
         /**
@@ -65,8 +65,8 @@ interface ContentMetadata {
          * not set.
          */
         @JvmStatic
-        fun getRedirectedUri(contentMetadata: ContentMetadata): Uri? {
-            val redirectedUri = contentMetadata[KEY_REDIRECTED_URI, null as String?]
+        fun getRedirectedUri(contentMetadata: ContentMetadata?): Uri? {
+            val redirectedUri = contentMetadata?.get(KEY_REDIRECTED_URI, null as String?)
             return if (redirectedUri == null) null else Uri.parse(redirectedUri)
         }
 

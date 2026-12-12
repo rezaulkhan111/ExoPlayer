@@ -13,102 +13,96 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream;
+package com.google.android.exoplayer2.upstream
 
-import static com.google.android.exoplayer2.util.Util.castNonNull;
-import static java.lang.Math.min;
+import android.net.Uri
+import android.util.Base64
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.ParserException
+import com.google.android.exoplayer2.PlaybackException
+import com.google.android.exoplayer2.util.Assertions
+import com.google.android.exoplayer2.util.Util
+import com.google.android.exoplayer2.util.Util.castNonNull
+import com.google.common.base.Charsets
+import java.io.IOException
+import java.net.URLDecoder
+import kotlin.math.min
 
-import android.net.Uri;
-import android.util.Base64;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.ParserException;
-import com.google.android.exoplayer2.PlaybackException;
-import com.google.android.exoplayer2.util.Assertions;
-import com.google.android.exoplayer2.util.Util;
-import com.google.common.base.Charsets;
-import java.io.IOException;
-import java.net.URLDecoder;
+/** A [DataSource] for reading data URLs, as defined by RFC 2397. */
+class DataSchemeDataSource : BaseDataSource(/* isNetwork= */ false) {
 
-/** A {@link DataSource} for reading data URLs, as defined by RFC 2397. */
-public final class DataSchemeDataSource extends BaseDataSource {
+  private var dataSpec: DataSpec? = null
+  private var data: ByteArray? = null
+  private var readPosition: Int = 0
+  private var bytesRemaining: Int = 0
 
-  public static final String SCHEME_DATA = "data";
-
-  @Nullable private DataSpec dataSpec;
-  @Nullable private byte[] data;
-  private int readPosition;
-  private int bytesRemaining;
-
-  public DataSchemeDataSource() {
-    super(/* isNetwork= */ false);
-  }
-
-  @Override
-  public long open(DataSpec dataSpec) throws IOException {
-    transferInitializing(dataSpec);
-    this.dataSpec = dataSpec;
-    Uri uri = dataSpec.uri;
-    String scheme = uri.getScheme();
-    Assertions.checkArgument(SCHEME_DATA.equals(scheme), "Unsupported scheme: " + scheme);
-    String[] uriParts = Util.split(uri.getSchemeSpecificPart(), ",");
-    if (uriParts.length != 2) {
+  @Throws(IOException::class)
+  override fun open(dataSpec: DataSpec?): Long {
+    val spec = checkNotNull(dataSpec)
+    transferInitializing(spec)
+    this.dataSpec = spec
+    val uri = spec.uri
+    val scheme = uri.scheme
+    Assertions.checkArgument(SCHEME_DATA == scheme, "Unsupported scheme: $scheme")
+    val uriParts = Util.split(uri.schemeSpecificPart, ",")
+    if (uriParts.size != 2) {
       throw ParserException.createForMalformedDataOfUnknownType(
-          "Unexpected URI format: " + uri, /* cause= */ null);
+          "Unexpected URI format: $uri", /* cause= */ null)
     }
-    String dataString = uriParts[1];
-    if (uriParts[0].contains(";base64")) {
+    val dataString = uriParts[1]
+    if (uriParts[0]!!.contains(";base64")) {
       try {
-        data = Base64.decode(dataString, /* flags= */ Base64.DEFAULT);
-      } catch (IllegalArgumentException e) {
+        data = Base64.decode(dataString, Base64.DEFAULT)
+      } catch (e: IllegalArgumentException) {
         throw ParserException.createForMalformedDataOfUnknownType(
-            "Error while parsing Base64 encoded string: " + dataString, e);
+            "Error while parsing Base64 encoded string: $dataString", e)
       }
     } else {
       // TODO: Add support for other charsets.
-      data = Util.getUtf8Bytes(URLDecoder.decode(dataString, Charsets.US_ASCII.name()));
+      data = Util.getUtf8Bytes(URLDecoder.decode(dataString, Charsets.US_ASCII.name()))
     }
-    if (dataSpec.position > data.length) {
-      data = null;
-      throw new DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE);
+    val localData = data!!
+    if (spec.position > localData.size) {
+      data = null
+      throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
     }
-    readPosition = (int) dataSpec.position;
-    bytesRemaining = data.length - readPosition;
-    if (dataSpec.length != C.LENGTH_UNSET) {
-      bytesRemaining = (int) min(bytesRemaining, dataSpec.length);
+    readPosition = spec.position.toInt()
+    bytesRemaining = localData.size - readPosition
+    if (spec.length != C.LENGTH_UNSET.toLong()) {
+      bytesRemaining = min(bytesRemaining.toLong(), spec.length).toInt()
     }
-    transferStarted(dataSpec);
-    return dataSpec.length != C.LENGTH_UNSET ? dataSpec.length : bytesRemaining;
+    transferStarted(spec)
+    return if (spec.length != C.LENGTH_UNSET.toLong()) spec.length else bytesRemaining.toLong()
   }
 
-  @Override
-  public int read(byte[] buffer, int offset, int length) {
+  override fun read(buffer: ByteArray?, offset: Int, length: Int): Int {
     if (length == 0) {
-      return 0;
+      return 0
     }
     if (bytesRemaining == 0) {
-      return C.RESULT_END_OF_INPUT;
+      return C.RESULT_END_OF_INPUT
     }
-    length = min(length, bytesRemaining);
-    System.arraycopy(castNonNull(data), readPosition, buffer, offset, length);
-    readPosition += length;
-    bytesRemaining -= length;
-    bytesTransferred(length);
-    return length;
+    val actualLength = min(length, bytesRemaining)
+    System.arraycopy(castNonNull(data)!!, readPosition, buffer!!, offset, actualLength)
+    readPosition += actualLength
+    bytesRemaining -= actualLength
+    bytesTransferred(actualLength)
+    return actualLength
   }
 
-  @Override
-  @Nullable
-  public Uri getUri() {
-    return dataSpec != null ? dataSpec.uri : null;
+  override fun getUri(): Uri? {
+    return dataSpec?.uri
   }
 
-  @Override
-  public void close() {
+  override fun close() {
     if (data != null) {
-      data = null;
-      transferEnded();
+      data = null
+      transferEnded()
     }
-    dataSpec = null;
+    dataSpec = null
+  }
+
+  companion object {
+    const val SCHEME_DATA = "data"
   }
 }

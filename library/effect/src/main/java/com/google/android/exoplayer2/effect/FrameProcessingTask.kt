@@ -22,7 +22,7 @@ import com.google.android.exoplayer2.util.GlUtil.GlException
  * Interface for tasks that may throw a [GlUtil.GlException] or [ ].
  */
 /* package */
-internal interface FrameProcessingTask {
+internal fun interface FrameProcessingTask {
     /** Runs the task.  */
     @Throws(FrameProcessingException::class, GlException::class)
     fun run()

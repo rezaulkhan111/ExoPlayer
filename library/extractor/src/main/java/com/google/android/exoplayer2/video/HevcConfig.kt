@@ -13,140 +13,114 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.video;
+package com.google.android.exoplayer2.video
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.ParserException;
-import com.google.android.exoplayer2.util.CodecSpecificDataUtil;
-import com.google.android.exoplayer2.util.NalUnitUtil;
-import com.google.android.exoplayer2.util.ParsableByteArray;
-import java.util.Collections;
-import java.util.List;
+import com.google.android.exoplayer2.Format
+import com.google.android.exoplayer2.ParserException
+import com.google.android.exoplayer2.util.CodecSpecificDataUtil
+import com.google.android.exoplayer2.util.NalUnitUtil
+import com.google.android.exoplayer2.util.ParsableByteArray
 
 /** HEVC configuration data. */
-public final class HevcConfig {
+class HevcConfig private constructor(
+    /**
+     * List of buffers containing the codec-specific data to be provided to the decoder.
+     */
+    @JvmField val initializationData: List<ByteArray>,
+    /** The length of the NAL unit length field in the bitstream's container, in bytes. */
+    @JvmField val nalUnitLengthFieldLength: Int,
+    /** The width of each decoded frame, or [Format.NO_VALUE] if unknown. */
+    @JvmField val width: Int,
+    /** The height of each decoded frame, or [Format.NO_VALUE] if unknown. */
+    @JvmField val height: Int,
+    /** The pixel width to height ratio. */
+    @JvmField val pixelWidthHeightRatio: Float,
+    /**
+     * An RFC 6381 codecs string representing the video format, or `null` if not known.
+     */
+    @JvmField val codecs: String?
+) {
 
-  /**
-   * Parses HEVC configuration data.
-   *
-   * @param data A {@link ParsableByteArray}, whose position is set to the start of the HEVC
-   *     configuration data to parse.
-   * @return A parsed representation of the HEVC configuration data.
-   * @throws ParserException If an error occurred parsing the data.
-   */
-  public static HevcConfig parse(ParsableByteArray data) throws ParserException {
-    try {
-      data.skipBytes(21); // Skip to the NAL unit length size field.
-      int lengthSizeMinusOne = data.readUnsignedByte() & 0x03;
+  companion object {
 
-      // Calculate the combined size of all VPS/SPS/PPS bitstreams.
-      int numberOfArrays = data.readUnsignedByte();
-      int csdLength = 0;
-      int csdStartPosition = data.getPosition();
-      for (int i = 0; i < numberOfArrays; i++) {
-        data.skipBytes(1); // completeness (1), reserved (1), nal_unit_type (6)
-        int numberOfNalUnits = data.readUnsignedShort();
-        for (int j = 0; j < numberOfNalUnits; j++) {
-          int nalUnitLength = data.readUnsignedShort();
-          csdLength += 4 + nalUnitLength; // Start code and NAL unit.
-          data.skipBytes(nalUnitLength);
-        }
-      }
+    private const val SPS_NAL_UNIT_TYPE = 33
 
-      // Concatenate the codec-specific data into a single buffer.
-      data.setPosition(csdStartPosition);
-      byte[] buffer = new byte[csdLength];
-      int bufferPosition = 0;
-      int width = Format.NO_VALUE;
-      int height = Format.NO_VALUE;
-      float pixelWidthHeightRatio = 1;
-      @Nullable String codecs = null;
-      for (int i = 0; i < numberOfArrays; i++) {
-        int nalUnitType =
-            data.readUnsignedByte() & 0x3F; // completeness (1), reserved (1), nal_unit_type (6)
-        int numberOfNalUnits = data.readUnsignedShort();
-        for (int j = 0; j < numberOfNalUnits; j++) {
-          int nalUnitLength = data.readUnsignedShort();
-          System.arraycopy(
-              NalUnitUtil.NAL_START_CODE,
-              0,
-              buffer,
-              bufferPosition,
-              NalUnitUtil.NAL_START_CODE.length);
-          bufferPosition += NalUnitUtil.NAL_START_CODE.length;
-          System.arraycopy(
-              data.getData(), data.getPosition(), buffer, bufferPosition, nalUnitLength);
-          if (nalUnitType == SPS_NAL_UNIT_TYPE && j == 0) {
-            NalUnitUtil.H265SpsData spsData =
-                NalUnitUtil.parseH265SpsNalUnit(
-                    buffer, bufferPosition, bufferPosition + nalUnitLength);
-            width = spsData.width;
-            height = spsData.height;
-            pixelWidthHeightRatio = spsData.pixelWidthHeightRatio;
-            codecs =
-                CodecSpecificDataUtil.buildHevcCodecString(
-                    spsData.generalProfileSpace,
-                    spsData.generalTierFlag,
-                    spsData.generalProfileIdc,
-                    spsData.generalProfileCompatibilityFlags,
-                    spsData.constraintBytes,
-                    spsData.generalLevelIdc);
+    /**
+     * Parses HEVC configuration data.
+     *
+     * @param data A [ParsableByteArray], whose position is set to the start of the HEVC configuration data to parse.
+     * @return A parsed representation of the HEVC configuration data.
+     * @throws ParserException If an error occurred parsing the data.
+     */
+    @JvmStatic
+    @Throws(ParserException::class)
+    fun parse(data: ParsableByteArray): HevcConfig {
+      try {
+        data.skipBytes(21)
+        val lengthSizeMinusOne = data.readUnsignedByte() and 0x03
+
+        val numberOfArrays = data.readUnsignedByte()
+        var csdLength = 0
+        val csdStartPosition = data.getPosition()
+        for (i in 0 until numberOfArrays) {
+          data.skipBytes(1)
+          val numberOfNalUnits = data.readUnsignedShort()
+          for (j in 0 until numberOfNalUnits) {
+            val nalUnitLength = data.readUnsignedShort()
+            csdLength += 4 + nalUnitLength
+            data.skipBytes(nalUnitLength)
           }
-          bufferPosition += nalUnitLength;
-          data.skipBytes(nalUnitLength);
         }
+
+        data.setPosition(csdStartPosition)
+        val buffer = ByteArray(csdLength)
+        var bufferPosition = 0
+        var width = Format.NO_VALUE
+        var height = Format.NO_VALUE
+        var pixelWidthHeightRatio = 1f
+        var codecs: String? = null
+        for (i in 0 until numberOfArrays) {
+          val nalUnitType = data.readUnsignedByte() and 0x3F
+          val numberOfNalUnits = data.readUnsignedShort()
+          for (j in 0 until numberOfNalUnits) {
+            val nalUnitLength = data.readUnsignedShort()
+            System.arraycopy(
+                NalUnitUtil.NAL_START_CODE,
+                0,
+                buffer,
+                bufferPosition,
+                NalUnitUtil.NAL_START_CODE.size)
+            bufferPosition += NalUnitUtil.NAL_START_CODE.size
+            System.arraycopy(
+                data.data!!, data.getPosition(), buffer, bufferPosition, nalUnitLength)
+            if (nalUnitType == SPS_NAL_UNIT_TYPE && j == 0) {
+              val spsData =
+                  NalUnitUtil.parseH265SpsNalUnit(
+                      buffer, bufferPosition, bufferPosition + nalUnitLength)
+              width = spsData.width
+              height = spsData.height
+              pixelWidthHeightRatio = spsData.pixelWidthHeightRatio
+              codecs =
+                  CodecSpecificDataUtil.buildHevcCodecString(
+                      spsData.generalProfileSpace,
+                      spsData.generalTierFlag,
+                      spsData.generalProfileIdc,
+                      spsData.generalProfileCompatibilityFlags,
+                      spsData.constraintBytes,
+                      spsData.generalLevelIdc)
+            }
+            bufferPosition += nalUnitLength
+            data.skipBytes(nalUnitLength)
+          }
+        }
+
+        val initializationData =
+            if (csdLength == 0) emptyList() else listOf(buffer)
+        return HevcConfig(
+            initializationData, lengthSizeMinusOne + 1, width, height, pixelWidthHeightRatio, codecs)
+      } catch (e: ArrayIndexOutOfBoundsException) {
+        throw ParserException.createForMalformedContainer("Error parsing HEVC config", e)
       }
-
-      List<byte[]> initializationData =
-          csdLength == 0 ? Collections.emptyList() : Collections.singletonList(buffer);
-      return new HevcConfig(
-          initializationData, lengthSizeMinusOne + 1, width, height, pixelWidthHeightRatio, codecs);
-    } catch (ArrayIndexOutOfBoundsException e) {
-      throw ParserException.createForMalformedContainer("Error parsing HEVC config", e);
     }
-  }
-
-  private static final int SPS_NAL_UNIT_TYPE = 33;
-
-  /**
-   * List of buffers containing the codec-specific data to be provided to the decoder.
-   *
-   * <p>See {@link Format#initializationData}.
-   */
-  public final List<byte[]> initializationData;
-
-  /** The length of the NAL unit length field in the bitstream's container, in bytes. */
-  public final int nalUnitLengthFieldLength;
-
-  /** The width of each decoded frame, or {@link Format#NO_VALUE} if unknown. */
-  public final int width;
-
-  /** The height of each decoded frame, or {@link Format#NO_VALUE} if unknown. */
-  public final int height;
-
-  /** The pixel width to height ratio. */
-  public final float pixelWidthHeightRatio;
-
-  /**
-   * An RFC 6381 codecs string representing the video format, or {@code null} if not known.
-   *
-   * <p>See {@link Format#codecs}.
-   */
-  @Nullable public final String codecs;
-
-  private HevcConfig(
-      List<byte[]> initializationData,
-      int nalUnitLengthFieldLength,
-      int width,
-      int height,
-      float pixelWidthHeightRatio,
-      @Nullable String codecs) {
-    this.initializationData = initializationData;
-    this.nalUnitLengthFieldLength = nalUnitLengthFieldLength;
-    this.width = width;
-    this.height = height;
-    this.pixelWidthHeightRatio = pixelWidthHeightRatio;
-    this.codecs = codecs;
   }
 }

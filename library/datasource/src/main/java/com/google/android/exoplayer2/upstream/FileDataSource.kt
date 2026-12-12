@@ -13,206 +13,194 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream;
+package com.google.android.exoplayer2.upstream
 
-import static com.google.android.exoplayer2.util.Util.castNonNull;
-import static java.lang.Math.min;
+import android.net.Uri
+import android.system.ErrnoException
+import android.system.OsConstants
+import android.text.TextUtils
+import androidx.annotation.DoNotInline
+import androidx.annotation.RequiresApi
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.PlaybackException
+import com.google.android.exoplayer2.util.Assertions
+import com.google.android.exoplayer2.util.Util.castNonNull
+import com.google.errorprone.annotations.CanIgnoreReturnValue
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.io.RandomAccessFile
+import kotlin.math.min
 
-import android.net.Uri;
-import android.system.ErrnoException;
-import android.system.OsConstants;
-import android.text.TextUtils;
-import androidx.annotation.DoNotInline;
-import androidx.annotation.Nullable;
-import androidx.annotation.RequiresApi;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.PlaybackException;
-import com.google.android.exoplayer2.util.Assertions;
-import com.google.android.exoplayer2.util.Util;
-import com.google.errorprone.annotations.CanIgnoreReturnValue;
-import java.io.FileNotFoundException;
-import java.io.IOException;
-import java.io.RandomAccessFile;
+/** A [DataSource] for reading local files. */
+class FileDataSource : BaseDataSource(/* isNetwork= */ false) {
 
-/** A {@link DataSource} for reading local files. */
-public final class FileDataSource extends BaseDataSource {
-
-  /** Thrown when a {@link FileDataSource} encounters an error reading a file. */
-  public static class FileDataSourceException extends DataSourceException {
+  /** Thrown when a [FileDataSource] encounters an error reading a file. */
+  open class FileDataSourceException : DataSourceException {
 
     /**
-     * @deprecated Use {@link #FileDataSourceException(Throwable, int)}
+     * @deprecated Use [FileDataSourceException].
      */
-    @Deprecated
-    public FileDataSourceException(Exception cause) {
-      super(cause, PlaybackException.ERROR_CODE_IO_UNSPECIFIED);
-    }
+    @Deprecated("Use FileDataSourceException(Throwable?, Int)")
+    constructor(cause: Exception) : super(cause, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
 
     /**
-     * @deprecated Use {@link #FileDataSourceException(String, Throwable, int)}
+     * @deprecated Use [FileDataSourceException].
      */
-    @Deprecated
-    public FileDataSourceException(String message, IOException cause) {
-      super(message, cause, PlaybackException.ERROR_CODE_IO_UNSPECIFIED);
-    }
+    @Deprecated("Use FileDataSourceException(String?, Throwable?, Int)")
+    constructor(message: String?, cause: IOException) : super(message, cause, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
 
-    /** Creates a {@code FileDataSourceException}. */
-    public FileDataSourceException(Throwable cause, @PlaybackException.ErrorCode int errorCode) {
-      super(cause, errorCode);
-    }
+    /** Creates a [FileDataSourceException]. */
+    constructor(
+        cause: Throwable?,
+        @PlaybackException.ErrorCode errorCode: Int
+    ) : super(cause, errorCode)
 
-    /** Creates a {@code FileDataSourceException}. */
-    public FileDataSourceException(
-        @Nullable String message,
-        @Nullable Throwable cause,
-        @PlaybackException.ErrorCode int errorCode) {
-      super(message, cause, errorCode);
-    }
+    /** Creates a [FileDataSourceException]. */
+    constructor(
+        message: String?,
+        cause: Throwable?,
+        @PlaybackException.ErrorCode errorCode: Int
+    ) : super(message, cause, errorCode)
   }
 
-  /** {@link DataSource.Factory} for {@link FileDataSource} instances. */
-  public static final class Factory implements DataSource.Factory {
+  /** [DataSource.Factory] for [FileDataSource] instances. */
+  class Factory : DataSource.Factory {
 
-    @Nullable private TransferListener listener;
+    private var listener: TransferListener? = null
 
     /**
-     * Sets a {@link TransferListener} for {@link FileDataSource} instances created by this factory.
+     * Sets a [TransferListener] for [FileDataSource] instances created by this factory.
      *
-     * @param listener The {@link TransferListener}.
+     * @param listener The [TransferListener].
      * @return This factory.
      */
     @CanIgnoreReturnValue
-    public Factory setListener(@Nullable TransferListener listener) {
-      this.listener = listener;
-      return this;
+    fun setListener(listener: TransferListener?): Factory {
+      this.listener = listener
+      return this
     }
 
-    @Override
-    public FileDataSource createDataSource() {
-      FileDataSource dataSource = new FileDataSource();
+    override fun createDataSource(): FileDataSource {
+      val dataSource = FileDataSource()
       if (listener != null) {
-        dataSource.addTransferListener(listener);
+        dataSource.addTransferListener(listener)
       }
-      return dataSource;
+      return dataSource
     }
   }
 
-  @Nullable private RandomAccessFile file;
-  @Nullable private Uri uri;
-  private long bytesRemaining;
-  private boolean opened;
+  private var file: RandomAccessFile? = null
+  private var uri: Uri? = null
+  private var bytesRemaining: Long = 0
+  private var opened: Boolean = false
 
-  public FileDataSource() {
-    super(/* isNetwork= */ false);
-  }
-
-  @Override
-  public long open(DataSpec dataSpec) throws FileDataSourceException {
-    Uri uri = dataSpec.uri;
-    this.uri = uri;
-    transferInitializing(dataSpec);
-    this.file = openLocalFile(uri);
+  @Throws(FileDataSourceException::class)
+  override fun open(dataSpec: DataSpec?): Long {
+    val spec = checkNotNull(dataSpec)
+    val dataUri = spec.uri
+    this.uri = dataUri
+    transferInitializing(spec)
+    val localFile = openLocalFile(dataUri)
+    this.file = localFile
     try {
-      file.seek(dataSpec.position);
+      localFile.seek(spec.position)
       bytesRemaining =
-          dataSpec.length == C.LENGTH_UNSET ? file.length() - dataSpec.position : dataSpec.length;
-    } catch (IOException e) {
-      throw new FileDataSourceException(e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED);
+          if (spec.length == C.LENGTH_UNSET.toLong()) localFile.length() - spec.position else spec.length
+    } catch (e: IOException) {
+      throw FileDataSourceException(e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
     }
     if (bytesRemaining < 0) {
-      throw new FileDataSourceException(
+      throw FileDataSourceException(
           /* message= */ null,
           /* cause= */ null,
-          PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE);
+          PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
     }
 
-    opened = true;
-    transferStarted(dataSpec);
+    opened = true
+    transferStarted(spec)
 
-    return bytesRemaining;
+    return bytesRemaining
   }
 
-  @Override
-  public int read(byte[] buffer, int offset, int length) throws FileDataSourceException {
+  @Throws(FileDataSourceException::class)
+  override fun read(buffer: ByteArray?, offset: Int, length: Int): Int {
     if (length == 0) {
-      return 0;
-    } else if (bytesRemaining == 0) {
-      return C.RESULT_END_OF_INPUT;
+      return 0
+    } else if (bytesRemaining == 0L) {
+      return C.RESULT_END_OF_INPUT
     } else {
-      int bytesRead;
+      val bytesRead: Int
       try {
-        bytesRead = castNonNull(file).read(buffer, offset, (int) min(bytesRemaining, length));
-      } catch (IOException e) {
-        throw new FileDataSourceException(e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED);
+        bytesRead = castNonNull(file)!!.read(buffer!!, offset, min(bytesRemaining, length.toLong()).toInt())
+      } catch (e: IOException) {
+        throw FileDataSourceException(e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
       }
 
       if (bytesRead > 0) {
-        bytesRemaining -= bytesRead;
-        bytesTransferred(bytesRead);
+        bytesRemaining -= bytesRead.toLong()
+        bytesTransferred(bytesRead)
       }
 
-      return bytesRead;
+      return bytesRead
     }
   }
 
-  @Override
-  @Nullable
-  public Uri getUri() {
-    return uri;
+  override fun getUri(): Uri? {
+    return uri
   }
 
-  @Override
-  public void close() throws FileDataSourceException {
-    uri = null;
+  @Throws(FileDataSourceException::class)
+  override fun close() {
+    uri = null
     try {
-      if (file != null) {
-        file.close();
-      }
-    } catch (IOException e) {
-      throw new FileDataSourceException(e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED);
+      file?.close()
+    } catch (e: IOException) {
+      throw FileDataSourceException(e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
     } finally {
-      file = null;
+      file = null
       if (opened) {
-        opened = false;
-        transferEnded();
+        opened = false
+        transferEnded()
       }
     }
   }
 
-  private static RandomAccessFile openLocalFile(Uri uri) throws FileDataSourceException {
-    try {
-      return new RandomAccessFile(Assertions.checkNotNull(uri.getPath()), "r");
-    } catch (FileNotFoundException e) {
-      if (!TextUtils.isEmpty(uri.getQuery()) || !TextUtils.isEmpty(uri.getFragment())) {
-        throw new FileDataSourceException(
-            String.format(
-                "uri has query and/or fragment, which are not supported. Did you call Uri.parse()"
-                    + " on a string containing '?' or '#'? Use Uri.fromFile(new File(path)) to"
-                    + " avoid this. path=%s,query=%s,fragment=%s",
-                uri.getPath(), uri.getQuery(), uri.getFragment()),
+  companion object {
+    @Throws(FileDataSourceException::class)
+    private fun openLocalFile(uri: Uri): RandomAccessFile {
+      try {
+        return RandomAccessFile(Assertions.checkNotNull(uri.path), "r")
+      } catch (e: FileNotFoundException) {
+        if (!TextUtils.isEmpty(uri.query) || !TextUtils.isEmpty(uri.fragment)) {
+          throw FileDataSourceException(
+              String.format(
+                  "uri has query and/or fragment, which are not supported. Did you call Uri.parse()" +
+                      " on a string containing '?' or '#'? Use Uri.fromFile(new File(path)) to" +
+                      " avoid this. path=%s,query=%s,fragment=%s",
+                  uri.path, uri.query, uri.fragment),
+              e,
+              PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK)
+        }
+
+        throw FileDataSourceException(
             e,
-            PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK);
+            if (android.os.Build.VERSION.SDK_INT >= 21 && Api21.isPermissionError(e.cause))
+              PlaybackException.ERROR_CODE_IO_NO_PERMISSION
+            else
+              PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)
+      } catch (e: SecurityException) {
+        throw FileDataSourceException(e, PlaybackException.ERROR_CODE_IO_NO_PERMISSION)
+      } catch (e: RuntimeException) {
+        throw FileDataSourceException(e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
       }
-
-      // TODO(internal b/193503588): Add tests to ensure the correct error codes are assigned under
-      // different SDK versions.
-      throw new FileDataSourceException(
-          e,
-          Util.SDK_INT >= 21 && Api21.isPermissionError(e.getCause())
-              ? PlaybackException.ERROR_CODE_IO_NO_PERMISSION
-              : PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND);
-    } catch (SecurityException e) {
-      throw new FileDataSourceException(e, PlaybackException.ERROR_CODE_IO_NO_PERMISSION);
-    } catch (RuntimeException e) {
-      throw new FileDataSourceException(e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED);
     }
-  }
 
-  @RequiresApi(21)
-  private static final class Api21 {
-    @DoNotInline
-    private static boolean isPermissionError(@Nullable Throwable e) {
-      return e instanceof ErrnoException && ((ErrnoException) e).errno == OsConstants.EACCES;
+    @RequiresApi(21)
+    private object Api21 {
+      @DoNotInline
+      fun isPermissionError(e: Throwable?): Boolean {
+        return e is ErrnoException && e.errno == OsConstants.EACCES
+      }
     }
   }
 }

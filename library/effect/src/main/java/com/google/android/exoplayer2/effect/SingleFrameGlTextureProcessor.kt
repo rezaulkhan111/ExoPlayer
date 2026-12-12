@@ -13,164 +13,116 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.effect;
+package com.google.android.exoplayer2.effect
 
-import static com.google.android.exoplayer2.util.Assertions.checkState;
-
-import android.util.Pair;
-import androidx.annotation.CallSuper;
-import com.google.android.exoplayer2.util.FrameProcessingException;
-import com.google.android.exoplayer2.util.GlUtil;
-import org.checkerframework.checker.nullness.qual.EnsuresNonNull;
-import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+import android.util.Pair
+import androidx.annotation.CallSuper
+import com.google.android.exoplayer2.util.Assertions.checkState
+import com.google.android.exoplayer2.util.FrameProcessingException
+import com.google.android.exoplayer2.util.GlUtil
 
 /**
  * Manages a GLSL shader program for processing a frame. Implementations generally copy input pixels
  * into an output frame, with changes to pixels specific to the implementation.
- *
- * <p>{@code SingleFrameGlTextureProcessor} implementations must produce exactly one output frame
- * per input frame with the same presentation timestamp. For more flexibility, implement {@link
- * GlTextureProcessor} directly.
- *
- * <p>All methods in this class must be called on the thread that owns the OpenGL context.
  */
-public abstract class SingleFrameGlTextureProcessor implements GlTextureProcessor {
+abstract class SingleFrameGlTextureProcessor(private val useHdr: Boolean) : GlTextureProcessor {
 
-  private final boolean useHdr;
-
-  private InputListener inputListener;
-  private OutputListener outputListener;
-  private ErrorListener errorListener;
-  private int inputWidth;
-  private int inputHeight;
-  private @MonotonicNonNull TextureInfo outputTexture;
-  private boolean outputTextureInUse;
-
-  /**
-   * Creates a {@code SingleFrameGlTextureProcessor} instance.
-   *
-   * @param useHdr Whether input textures come from an HDR source. If {@code true}, colors will be
-   *     in linear RGB BT.2020. If {@code false}, colors will be in linear RGB BT.709.
-   */
-  public SingleFrameGlTextureProcessor(boolean useHdr) {
-    this.useHdr = useHdr;
-    inputListener = new InputListener() {};
-    outputListener = new OutputListener() {};
-    errorListener = (frameProcessingException) -> {};
-  }
+  private var inputListener: GlTextureProcessor.InputListener = object : GlTextureProcessor.InputListener {}
+  private var outputListener: GlTextureProcessor.OutputListener = object : GlTextureProcessor.OutputListener {}
+  private var errorListener: GlTextureProcessor.ErrorListener = GlTextureProcessor.ErrorListener { }
+  private var inputWidth = 0
+  private var inputHeight = 0
+  private var outputTexture: TextureInfo? = null
+  private var outputTextureInUse = false
 
   /**
    * Configures the texture processor based on the input dimensions.
-   *
-   * <p>This method must be called before {@linkplain #drawFrame(int,long) drawing} the first frame
-   * and before drawing subsequent frames with different input dimensions.
-   *
-   * @param inputWidth The input width, in pixels.
-   * @param inputHeight The input height, in pixels.
-   * @return The output width and height of frames processed through {@link #drawFrame(int, long)}.
    */
-  public abstract Pair<Integer, Integer> configure(int inputWidth, int inputHeight);
+  abstract fun configure(inputWidth: Int, inputHeight: Int): Pair<Int, Int>
 
   /**
    * Draws one frame.
-   *
-   * <p>This method may only be called after the texture processor has been {@link #configure(int,
-   * int) configured}. The caller is responsible for focussing the correct render target before
-   * calling this method.
-   *
-   * <p>A minimal implementation should tell OpenGL to use its shader program, bind the shader
-   * program's vertex attributes and uniforms, and issue a drawing command.
-   *
-   * @param inputTexId Identifier of a 2D OpenGL texture containing the input frame.
-   * @param presentationTimeUs The presentation timestamp of the current frame, in microseconds.
-   * @throws FrameProcessingException If an error occurs while processing or drawing the frame.
    */
-  public abstract void drawFrame(int inputTexId, long presentationTimeUs)
-      throws FrameProcessingException;
+  @Throws(FrameProcessingException::class)
+  abstract fun drawFrame(inputTexId: Int, presentationTimeUs: Long)
 
-  @Override
-  public final void setInputListener(InputListener inputListener) {
-    this.inputListener = inputListener;
+  override fun setInputListener(inputListener: GlTextureProcessor.InputListener?) {
+    this.inputListener = inputListener ?: object : GlTextureProcessor.InputListener {}
     if (!outputTextureInUse) {
-      inputListener.onReadyToAcceptInputFrame();
+      this.inputListener.onReadyToAcceptInputFrame()
     }
   }
 
-  @Override
-  public final void setOutputListener(OutputListener outputListener) {
-    this.outputListener = outputListener;
+  override fun setOutputListener(outputListener: GlTextureProcessor.OutputListener?) {
+    this.outputListener = outputListener ?: object : GlTextureProcessor.OutputListener {}
   }
 
-  @Override
-  public final void setErrorListener(ErrorListener errorListener) {
-    this.errorListener = errorListener;
+  override fun setErrorListener(errorListener: GlTextureProcessor.ErrorListener?) {
+    this.errorListener = errorListener ?: GlTextureProcessor.ErrorListener { }
   }
 
-  @Override
-  public final void queueInputFrame(TextureInfo inputTexture, long presentationTimeUs) {
+  override fun queueInputFrame(inputTexture: TextureInfo?, presentationTimeUs: Long) {
     checkState(
         !outputTextureInUse,
-        "The texture processor does not currently accept input frames. Release prior output frames"
-            + " first.");
+        "The texture processor does not currently accept input frames. Release prior output frames first.")
 
+    val inputTex = checkNotNull(inputTexture)
     try {
-      if (outputTexture == null
-          || inputTexture.width != inputWidth
-          || inputTexture.height != inputHeight) {
-        configureOutputTexture(inputTexture.width, inputTexture.height);
+      if (outputTexture == null ||
+          inputTex.width != inputWidth ||
+          inputTex.height != inputHeight) {
+        configureOutputTexture(inputTex.width, inputTex.height)
       }
-      outputTextureInUse = true;
+      outputTextureInUse = true
+      val outTex = outputTexture!!
       GlUtil.focusFramebufferUsingCurrentContext(
-          outputTexture.fboId, outputTexture.width, outputTexture.height);
-      GlUtil.clearOutputFrame();
-      drawFrame(inputTexture.texId, presentationTimeUs);
-      inputListener.onInputFrameProcessed(inputTexture);
-      outputListener.onOutputFrameAvailable(outputTexture, presentationTimeUs);
-    } catch (FrameProcessingException | GlUtil.GlException | RuntimeException e) {
+          outTex.fboId, outTex.width, outTex.height)
+      GlUtil.clearOutputFrame()
+      drawFrame(inputTex.texId, presentationTimeUs)
+      inputListener.onInputFrameProcessed(inputTex)
+      outputListener.onOutputFrameAvailable(outTex, presentationTimeUs)
+    } catch (e: Exception) {
       errorListener.onFrameProcessingError(
-          e instanceof FrameProcessingException
-              ? (FrameProcessingException) e
-              : new FrameProcessingException(e));
+          if (e is FrameProcessingException) e else FrameProcessingException(e))
     }
   }
 
-  @EnsuresNonNull("outputTexture")
-  private void configureOutputTexture(int inputWidth, int inputHeight) throws GlUtil.GlException {
-    this.inputWidth = inputWidth;
-    this.inputHeight = inputHeight;
-    Pair<Integer, Integer> outputSize = configure(inputWidth, inputHeight);
-    if (outputTexture == null
-        || outputSize.first != outputTexture.width
-        || outputSize.second != outputTexture.height) {
-      if (outputTexture != null) {
-        GlUtil.deleteTexture(outputTexture.texId);
+  @Throws(GlUtil.GlException::class)
+  private fun configureOutputTexture(inputWidth: Int, inputHeight: Int) {
+    this.inputWidth = inputWidth
+    this.inputHeight = inputHeight
+    val outputSize = configure(inputWidth, inputHeight)
+    val outTex = outputTexture
+    if (outTex == null ||
+        outputSize.first != outTex.width ||
+        outputSize.second != outTex.height) {
+      if (outTex != null) {
+        GlUtil.deleteTexture(outTex.texId)
       }
-      int outputTexId = GlUtil.createTexture(outputSize.first, outputSize.second, useHdr);
-      int outputFboId = GlUtil.createFboForTexture(outputTexId);
-      outputTexture =
-          new TextureInfo(outputTexId, outputFboId, outputSize.first, outputSize.second);
+      val outputTexId = GlUtil.createTexture(outputSize.first, outputSize.second, useHdr)
+      val outputFboId = GlUtil.createFboForTexture(outputTexId)
+      outputTexture = TextureInfo(outputTexId, outputFboId, outputSize.first, outputSize.second)
     }
   }
 
-  @Override
-  public final void releaseOutputFrame(TextureInfo outputTexture) {
-    outputTextureInUse = false;
-    inputListener.onReadyToAcceptInputFrame();
+  override fun releaseOutputFrame(outputTexture: TextureInfo?) {
+    outputTextureInUse = false
+    inputListener.onReadyToAcceptInputFrame()
   }
 
-  @Override
-  public final void signalEndOfCurrentInputStream() {
-    outputListener.onCurrentOutputStreamEnded();
+  override fun signalEndOfCurrentInputStream() {
+    outputListener.onCurrentOutputStreamEnded()
   }
 
-  @Override
   @CallSuper
-  public void release() throws FrameProcessingException {
-    if (outputTexture != null) {
+  @Throws(FrameProcessingException::class)
+  override fun release() {
+    val outTex = outputTexture
+    if (outTex != null) {
       try {
-        GlUtil.deleteTexture(outputTexture.texId);
-      } catch (GlUtil.GlException e) {
-        throw new FrameProcessingException(e);
+        GlUtil.deleteTexture(outTex.texId)
+      } catch (e: GlUtil.GlException) {
+        throw FrameProcessingException(e)
       }
     }
   }

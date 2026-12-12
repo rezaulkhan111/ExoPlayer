@@ -13,36 +13,28 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.text.dvb;
+package com.google.android.exoplayer2.text.dvb
 
-import com.google.android.exoplayer2.text.SimpleSubtitleDecoder;
-import com.google.android.exoplayer2.text.Subtitle;
-import com.google.android.exoplayer2.util.ParsableByteArray;
-import java.util.List;
+import com.google.android.exoplayer2.text.SimpleSubtitleDecoder
+import com.google.android.exoplayer2.text.Subtitle
+import com.google.android.exoplayer2.util.ParsableByteArray
 
-/** A {@link SimpleSubtitleDecoder} for DVB subtitles. */
-public final class DvbDecoder extends SimpleSubtitleDecoder {
+/** A [SimpleSubtitleDecoder] for DVB subtitles. */
+class DvbDecoder(initializationData: List<ByteArray>) : SimpleSubtitleDecoder("DvbDecoder") {
 
-  private final DvbParser parser;
+  private val parser: DvbParser
 
-  /**
-   * @param initializationData The initialization data for the decoder. The initialization data must
-   *     consist of a single byte array containing 5 bytes: flag_pes_stripped (1), composition_page
-   *     (2), ancillary_page (2).
-   */
-  public DvbDecoder(List<byte[]> initializationData) {
-    super("DvbDecoder");
-    ParsableByteArray data = new ParsableByteArray(initializationData.get(0));
-    int subtitleCompositionPage = data.readUnsignedShort();
-    int subtitleAncillaryPage = data.readUnsignedShort();
-    parser = new DvbParser(subtitleCompositionPage, subtitleAncillaryPage);
+  init {
+    val data = ParsableByteArray(initializationData[0])
+    val subtitleCompositionPage = data.readUnsignedShort()
+    val subtitleAncillaryPage = data.readUnsignedShort()
+    parser = DvbParser(subtitleCompositionPage, subtitleAncillaryPage)
   }
 
-  @Override
-  protected Subtitle decode(byte[] data, int length, boolean reset) {
+  override fun decode(data: ByteArray, length: Int, reset: Boolean): Subtitle {
     if (reset) {
-      parser.reset();
+      parser.reset()
     }
-    return new DvbSubtitle(parser.decode(data, length));
+    return DvbSubtitle(parser.decode(data, length))
   }
 }

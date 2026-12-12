@@ -13,64 +13,36 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream.cache;
+package com.google.android.exoplayer2.upstream.cache
 
-import android.net.Uri;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.util.Assertions;
-import com.google.errorprone.annotations.CanIgnoreReturnValue;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Map.Entry;
+import android.net.Uri
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.util.Assertions.checkNotNull
+import com.google.errorprone.annotations.CanIgnoreReturnValue
+import java.util.ArrayList
+import java.util.Arrays
+import java.util.Collections
+import java.util.HashMap
 
 /**
  * Defines multiple mutations on metadata value which are applied atomically. This class isn't
  * thread safe.
  */
-public class ContentMetadataMutations {
+open class ContentMetadataMutations {
+
+  private val editedValues: MutableMap<String, Any> = HashMap()
+  private val removedValues: MutableList<String> = ArrayList()
 
   /**
-   * Adds a mutation to set the {@link ContentMetadata#KEY_CONTENT_LENGTH} value, or to remove any
-   * existing value if {@link C#LENGTH_UNSET} is passed.
+   * Adds a mutation to set a metadata value.
    *
-   * @param mutations The mutations to modify.
-   * @param length The length value, or {@link C#LENGTH_UNSET} to remove any existing entry.
-   * @return The mutations instance, for convenience.
+   * @param name The name of the metadata value.
+   * @param value The value to be set.
+   * @return This instance, for convenience.
    */
-  public static ContentMetadataMutations setContentLength(
-      ContentMetadataMutations mutations, long length) {
-    return mutations.set(ContentMetadata.KEY_CONTENT_LENGTH, length);
-  }
-
-  /**
-   * Adds a mutation to set the {@link ContentMetadata#KEY_REDIRECTED_URI} value, or to remove any
-   * existing entry if {@code null} is passed.
-   *
-   * @param mutations The mutations to modify.
-   * @param uri The {@link Uri} value, or {@code null} to remove any existing entry.
-   * @return The mutations instance, for convenience.
-   */
-  public static ContentMetadataMutations setRedirectedUri(
-      ContentMetadataMutations mutations, @Nullable Uri uri) {
-    if (uri == null) {
-      return mutations.remove(ContentMetadata.KEY_REDIRECTED_URI);
-    } else {
-      return mutations.set(ContentMetadata.KEY_REDIRECTED_URI, uri.toString());
-    }
-  }
-
-  private final Map<String, Object> editedValues;
-  private final List<String> removedValues;
-
-  /** Constructs a DefaultMetadataMutations. */
-  public ContentMetadataMutations() {
-    editedValues = new HashMap<>();
-    removedValues = new ArrayList<>();
+  @CanIgnoreReturnValue
+  fun set(name: String, value: String): ContentMetadataMutations {
+    return checkAndSet(name, value)
   }
 
   /**
@@ -81,8 +53,8 @@ public class ContentMetadataMutations {
    * @return This instance, for convenience.
    */
   @CanIgnoreReturnValue
-  public ContentMetadataMutations set(String name, String value) {
-    return checkAndSet(name, value);
+  fun set(name: String, value: Long): ContentMetadataMutations {
+    return checkAndSet(name, value)
   }
 
   /**
@@ -93,20 +65,8 @@ public class ContentMetadataMutations {
    * @return This instance, for convenience.
    */
   @CanIgnoreReturnValue
-  public ContentMetadataMutations set(String name, long value) {
-    return checkAndSet(name, value);
-  }
-
-  /**
-   * Adds a mutation to set a metadata value.
-   *
-   * @param name The name of the metadata value.
-   * @param value The value to be set.
-   * @return This instance, for convenience.
-   */
-  @CanIgnoreReturnValue
-  public ContentMetadataMutations set(String name, byte[] value) {
-    return checkAndSet(name, Arrays.copyOf(value, value.length));
+  fun set(name: String, value: ByteArray): ContentMetadataMutations {
+    return checkAndSet(name, Arrays.copyOf(value, value.size))
   }
 
   /**
@@ -116,34 +76,70 @@ public class ContentMetadataMutations {
    * @return This instance, for convenience.
    */
   @CanIgnoreReturnValue
-  public ContentMetadataMutations remove(String name) {
-    removedValues.add(name);
-    editedValues.remove(name);
-    return this;
+  fun remove(name: String): ContentMetadataMutations {
+    removedValues.add(name)
+    editedValues.remove(name)
+    return this
   }
 
   /** Returns a list of names of metadata values to be removed. */
-  public List<String> getRemovedValues() {
-    return Collections.unmodifiableList(new ArrayList<>(removedValues));
+  fun getRemovedValues(): List<String> {
+    return Collections.unmodifiableList(ArrayList(removedValues))
   }
 
   /** Returns a map of metadata name, value pairs to be set. Values are copied. */
-  public Map<String, Object> getEditedValues() {
-    HashMap<String, Object> hashMap = new HashMap<>(editedValues);
-    for (Entry<String, Object> entry : hashMap.entrySet()) {
-      Object value = entry.getValue();
-      if (value instanceof byte[]) {
-        byte[] bytes = (byte[]) value;
-        entry.setValue(Arrays.copyOf(bytes, bytes.length));
+  fun getEditedValues(): Map<String, Any> {
+    val hashMap = HashMap<String, Any>(editedValues)
+    for ((key, value) in hashMap.entries) {
+      if (value is ByteArray) {
+        hashMap[key] = Arrays.copyOf(value, value.size)
       }
     }
-    return Collections.unmodifiableMap(hashMap);
+    return Collections.unmodifiableMap(hashMap)
   }
 
   @CanIgnoreReturnValue
-  private ContentMetadataMutations checkAndSet(String name, Object value) {
-    editedValues.put(Assertions.checkNotNull(name), Assertions.checkNotNull(value));
-    removedValues.remove(name);
-    return this;
+  private fun checkAndSet(name: String, value: Any): ContentMetadataMutations {
+    editedValues[checkNotNull(name)!!] = checkNotNull(value)!!
+    removedValues.remove(name)
+    return this
+  }
+
+  companion object {
+    /**
+     * Adds a mutation to set the [ContentMetadata.KEY_CONTENT_LENGTH] value, or to remove any
+     * existing value if [C.LENGTH_UNSET] is passed.
+     *
+     * @param mutations The mutations to modify.
+     * @param length The length value, or [C.LENGTH_UNSET] to remove any existing entry.
+     * @return The mutations instance, for convenience.
+     */
+    @JvmStatic
+    @CanIgnoreReturnValue
+    fun setContentLength(mutations: ContentMetadataMutations, length: Long): ContentMetadataMutations {
+      return if (length == C.LENGTH_UNSET.toLong()) {
+        mutations.remove(ContentMetadata.KEY_CONTENT_LENGTH)
+      } else {
+        mutations.set(ContentMetadata.KEY_CONTENT_LENGTH, length)
+      }
+    }
+
+    /**
+     * Adds a mutation to set the [ContentMetadata.KEY_REDIRECTED_URI] value, or to remove any
+     * existing entry if `null` is passed.
+     *
+     * @param mutations The mutations to modify.
+     * @param uri The [Uri] value, or `null` to remove any existing entry.
+     * @return The mutations instance, for convenience.
+     */
+    @JvmStatic
+    @CanIgnoreReturnValue
+    fun setRedirectedUri(mutations: ContentMetadataMutations, uri: Uri?): ContentMetadataMutations {
+      return if (uri == null) {
+        mutations.remove(ContentMetadata.KEY_REDIRECTED_URI)
+      } else {
+        mutations.set(ContentMetadata.KEY_REDIRECTED_URI, uri.toString())
+      }
+    }
   }
 }

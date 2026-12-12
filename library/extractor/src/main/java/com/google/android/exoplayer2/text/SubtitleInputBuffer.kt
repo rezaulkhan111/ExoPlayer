@@ -13,21 +13,16 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.text;
+package com.google.android.exoplayer2.text
 
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.decoder.DecoderInputBuffer;
+import com.google.android.exoplayer2.Format
+import com.google.android.exoplayer2.decoder.DecoderInputBuffer
 
-/** A {@link DecoderInputBuffer} for a {@link SubtitleDecoder}. */
-public class SubtitleInputBuffer extends DecoderInputBuffer {
+/** A [DecoderInputBuffer] for a [SubtitleDecoder]. */
+open class SubtitleInputBuffer : DecoderInputBuffer(BUFFER_REPLACEMENT_MODE_NORMAL) {
 
   /**
-   * An offset that must be added to the subtitle's event times after it's been decoded, or {@link
-   * Format#OFFSET_SAMPLE_RELATIVE} if {@link #timeUs} should be added.
+   * An offset that must be added to the subtitle's event times after it's been decoded, or [Format.OFFSET_SAMPLE_RELATIVE] if [timeUs] should be added.
    */
-  public long subsampleOffsetUs;
-
-  public SubtitleInputBuffer() {
-    super(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL);
-  }
+  @JvmField var subsampleOffsetUs: Long = 0
 }

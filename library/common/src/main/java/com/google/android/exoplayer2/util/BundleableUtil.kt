@@ -31,8 +31,8 @@ object BundleableUtil {
     }
 
     /** Converts a list of [Bundle] to a list of [Bundleable].  */
-    fun <T : Bundleable?> fromBundleList(
-            creator: Bundleable.Creator<T>, bundleList: List<Bundle>): ImmutableList<T> {
+    fun <T : Bundleable> fromBundleList(
+            creator: Bundleable.Creator<out T>, bundleList: List<Bundle>): ImmutableList<T> {
         val builder: ImmutableList.Builder<T> = ImmutableList.builder()
         for (i in bundleList.indices) {
             val bundle: Bundle? = Assertions.checkNotNull(bundleList.get(i)) // Fail fast during parsing.

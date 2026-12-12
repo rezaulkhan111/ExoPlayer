@@ -14,33 +14,24 @@
  * limitations under the License.
  */
 
-package com.google.android.exoplayer2.effect;
+package com.google.android.exoplayer2.effect
 
-import static com.google.android.exoplayer2.util.Assertions.checkArgument;
+import android.content.Context
+import com.google.android.exoplayer2.util.Assertions.checkArgument
+import com.google.android.exoplayer2.util.FrameProcessingException
 
-import android.content.Context;
-import com.google.android.exoplayer2.util.FrameProcessingException;
+/** A [GlEffect] to control the contrast of video frames. */
+open class Contrast(
+    /** Adjusts the contrast of video frames in the interval [-1, 1]. */
+    @JvmField val contrast: Float
+) : GlEffect {
 
-/** A {@link GlEffect} to control the contrast of video frames. */
-public class Contrast implements GlEffect {
-
-  /** Adjusts the contrast of video frames in the interval [-1, 1]. */
-  public final float contrast;
-
-  /**
-   * Creates a new instance for the given contrast value.
-   *
-   * <p>Contrast values range from -1 (all gray pixels) to 1 (maximum difference of colors). 0 means
-   * to add no contrast and leaves the frames unchanged.
-   */
-  public Contrast(float contrast) {
-    checkArgument(-1 <= contrast && contrast <= 1, "Contrast needs to be in the interval [-1, 1].");
-    this.contrast = contrast;
+  init {
+    checkArgument(contrast in -1.0f..1.0f, "Contrast needs to be in the interval [-1, 1].")
   }
 
-  @Override
-  public SingleFrameGlTextureProcessor toGlTextureProcessor(Context context, boolean useHdr)
-      throws FrameProcessingException {
-    return new ContrastProcessor(context, this, useHdr);
+  @Throws(FrameProcessingException::class)
+  override fun toGlTextureProcessor(context: Context, useHdr: Boolean): GlTextureProcessor {
+    return ContrastProcessor(context, this, useHdr)
   }
 }

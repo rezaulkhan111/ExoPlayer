@@ -13,161 +13,125 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream.cache;
+package com.google.android.exoplayer2.upstream.cache
 
-import androidx.annotation.Nullable;
-import com.google.common.base.Charsets;
-import java.nio.ByteBuffer;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Map.Entry;
-import java.util.Set;
+import com.google.common.base.Charsets
+import java.nio.ByteBuffer
+import java.util.Arrays
+import java.util.Collections
+import java.util.HashMap
 
-/** Default implementation of {@link ContentMetadata}. Values are stored as byte arrays. */
-public final class DefaultContentMetadata implements ContentMetadata {
+/** Default implementation of [ContentMetadata]. Values are stored as byte arrays. */
+class DefaultContentMetadata @JvmOverloads constructor(
+    metadata: Map<String, ByteArray> = emptyMap()
+) : ContentMetadata {
 
-  /** An empty DefaultContentMetadata. */
-  public static final DefaultContentMetadata EMPTY =
-      new DefaultContentMetadata(Collections.emptyMap());
-
-  private int hashCode;
-
-  private final Map<String, byte[]> metadata;
-
-  public DefaultContentMetadata() {
-    this(Collections.emptyMap());
-  }
+  private val metadata: Map<String, ByteArray> = Collections.unmodifiableMap(metadata)
+  private var hashCode: Int = 0
 
   /**
-   * @param metadata The metadata entries in their raw byte array form.
+   * Returns a copy [DefaultContentMetadata] with `mutations` applied. If `mutations` don't change anything, returns this instance.
    */
-  public DefaultContentMetadata(Map<String, byte[]> metadata) {
-    this.metadata = Collections.unmodifiableMap(metadata);
-  }
-
-  /**
-   * Returns a copy {@link DefaultContentMetadata} with {@code mutations} applied. If {@code
-   * mutations} don't change anything, returns this instance.
-   */
-  public DefaultContentMetadata copyWithMutationsApplied(ContentMetadataMutations mutations) {
-    Map<String, byte[]> mutatedMetadata = applyMutations(metadata, mutations);
+  fun copyWithMutationsApplied(mutations: ContentMetadataMutations): DefaultContentMetadata {
+    val mutatedMetadata = applyMutations(metadata, mutations)
     if (isMetadataEqual(metadata, mutatedMetadata)) {
-      return this;
+      return this
     }
-    return new DefaultContentMetadata(mutatedMetadata);
+    return DefaultContentMetadata(mutatedMetadata)
   }
 
   /** Returns the set of metadata entries in their raw byte array form. */
-  public Set<Entry<String, byte[]>> entrySet() {
-    return metadata.entrySet();
+  fun entrySet(): Set<Map.Entry<String, ByteArray>> {
+    return metadata.entries
   }
 
-  @Override
-  @Nullable
-  public final byte[] get(String key, @Nullable byte[] defaultValue) {
-    @Nullable byte[] bytes = metadata.get(key);
-    if (bytes != null) {
-      return Arrays.copyOf(bytes, bytes.length);
-    } else {
-      return defaultValue;
+  override fun get(key: String?, defaultValue: ByteArray?): ByteArray? {
+    val bytes = metadata[key]
+    return if (bytes != null) Arrays.copyOf(bytes, bytes.size) else defaultValue
+  }
+
+  override fun get(key: String?, defaultValue: String?): String? {
+    val bytes = metadata[key]
+    return if (bytes != null) String(bytes, Charsets.UTF_8) else defaultValue
+  }
+
+  override fun get(key: String?, defaultValue: Long): Long {
+    val bytes = metadata[key]
+    return if (bytes != null) ByteBuffer.wrap(bytes).long else defaultValue
+  }
+
+  override fun contains(key: String?): Boolean {
+    return metadata.containsKey(key)
+  }
+
+  override fun equals(other: Any?): Boolean {
+    if (this === other) {
+      return true
     }
-  }
-
-  @Override
-  @Nullable
-  public final String get(String key, @Nullable String defaultValue) {
-    @Nullable byte[] bytes = metadata.get(key);
-    if (bytes != null) {
-      return new String(bytes, Charsets.UTF_8);
-    } else {
-      return defaultValue;
+    if (other == null || javaClass != other.javaClass) {
+      return false
     }
+    return isMetadataEqual(metadata, (other as DefaultContentMetadata).metadata)
   }
 
-  @Override
-  public final long get(String key, long defaultValue) {
-    @Nullable byte[] bytes = metadata.get(key);
-    if (bytes != null) {
-      return ByteBuffer.wrap(bytes).getLong();
-    } else {
-      return defaultValue;
-    }
-  }
-
-  @Override
-  public final boolean contains(String key) {
-    return metadata.containsKey(key);
-  }
-
-  @Override
-  public boolean equals(@Nullable Object o) {
-    if (this == o) {
-      return true;
-    }
-    if (o == null || getClass() != o.getClass()) {
-      return false;
-    }
-    return isMetadataEqual(metadata, ((DefaultContentMetadata) o).metadata);
-  }
-
-  @Override
-  public int hashCode() {
+  override fun hashCode(): Int {
     if (hashCode == 0) {
-      int result = 0;
-      for (Entry<String, byte[]> entry : metadata.entrySet()) {
-        result += entry.getKey().hashCode() ^ Arrays.hashCode(entry.getValue());
+      var result = 0
+      for ((key, value) in metadata.entries) {
+        result += key.hashCode() xor Arrays.hashCode(value)
       }
-      hashCode = result;
+      hashCode = result
     }
-    return hashCode;
+    return hashCode
   }
 
-  private static boolean isMetadataEqual(Map<String, byte[]> first, Map<String, byte[]> second) {
-    if (first.size() != second.size()) {
-      return false;
+  companion object {
+    /** An empty DefaultContentMetadata. */
+    @JvmField
+    val EMPTY = DefaultContentMetadata(emptyMap())
+
+    private fun isMetadataEqual(first: Map<String, ByteArray>, second: Map<String, ByteArray>): Boolean {
+      if (first.size != second.size) {
+        return false
+      }
+      for ((key, value) in first.entries) {
+        val otherValue = second[key]
+        if (!Arrays.equals(value, otherValue)) {
+          return false
+        }
+      }
+      return true
     }
-    for (Entry<String, byte[]> entry : first.entrySet()) {
-      byte[] value = entry.getValue();
-      @Nullable byte[] otherValue = second.get(entry.getKey());
-      if (!Arrays.equals(value, otherValue)) {
-        return false;
+
+    private fun applyMutations(
+        otherMetadata: Map<String, ByteArray>,
+        mutations: ContentMetadataMutations
+    ): Map<String, ByteArray> {
+      val metadata = HashMap<String, ByteArray>(otherMetadata)
+      removeValues(metadata, mutations.getRemovedValues())
+      addValues(metadata, mutations.getEditedValues())
+      return metadata
+    }
+
+    private fun removeValues(metadata: HashMap<String, ByteArray>, names: List<String>) {
+      for (i in 0 until names.size) {
+        metadata.remove(names[i])
       }
     }
-    return true;
-  }
 
-  private static Map<String, byte[]> applyMutations(
-      Map<String, byte[]> otherMetadata, ContentMetadataMutations mutations) {
-    HashMap<String, byte[]> metadata = new HashMap<>(otherMetadata);
-    removeValues(metadata, mutations.getRemovedValues());
-    addValues(metadata, mutations.getEditedValues());
-    return metadata;
-  }
-
-  private static void removeValues(HashMap<String, byte[]> metadata, List<String> names) {
-    for (int i = 0; i < names.size(); i++) {
-      metadata.remove(names.get(i));
+    private fun addValues(metadata: HashMap<String, ByteArray>, values: Map<String, Any>) {
+      for ((key, value) in values.entries) {
+        metadata[key] = getBytes(value)
+      }
     }
-  }
 
-  private static void addValues(HashMap<String, byte[]> metadata, Map<String, Object> values) {
-    for (Entry<String, Object> entry : values.entrySet()) {
-      metadata.put(entry.getKey(), getBytes(entry.getValue()));
-    }
-  }
-
-  private static byte[] getBytes(Object value) {
-    if (value instanceof Long) {
-      return ByteBuffer.allocate(8).putLong((Long) value).array();
-    } else if (value instanceof String) {
-      return ((String) value).getBytes(Charsets.UTF_8);
-    } else if (value instanceof byte[]) {
-      return (byte[]) value;
-    } else {
-      throw new IllegalArgumentException();
+    private fun getBytes(value: Any): ByteArray {
+      return when (value) {
+        is Long -> ByteBuffer.allocate(8).putLong(value).array()
+        is String -> value.toByteArray(Charsets.UTF_8)
+        is ByteArray -> value
+        else -> throw IllegalArgumentException()
+      }
     }
   }
 }

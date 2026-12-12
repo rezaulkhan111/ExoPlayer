@@ -13,85 +13,47 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream.cache;
+package com.google.android.exoplayer2.upstream.cache
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import java.io.File;
+import com.google.android.exoplayer2.C
+import java.io.File
 
-/** Defines a span of data that may or may not be cached (as indicated by {@link #isCached}). */
-public class CacheSpan implements Comparable<CacheSpan> {
+/** Defines a span of data that may or may not be cached (as indicated by [isCached]). */
+open class CacheSpan @JvmOverloads constructor(
+    /** The cache key that uniquely identifies the resource. */
+    @JvmField val key: String,
+    /** The position of the [CacheSpan] in the resource. */
+    @JvmField val position: Long,
+    /**
+     * The length of the [CacheSpan], or [C.LENGTH_UNSET] if this is an open-ended hole.
+     */
+    @JvmField val length: Long,
+    /** The last touch timestamp, or [C.TIME_UNSET] if [isCached] is false. */
+    @JvmField val lastTouchTimestamp: Long = C.TIME_UNSET,
+    /** The file corresponding to this [CacheSpan], or null if [isCached] is false. */
+    @JvmField val file: File? = null
+) : Comparable<CacheSpan> {
 
-  /** The cache key that uniquely identifies the resource. */
-  public final String key;
-  /** The position of the {@link CacheSpan} in the resource. */
-  public final long position;
-  /**
-   * The length of the {@link CacheSpan}, or {@link C#LENGTH_UNSET} if this is an open-ended hole.
-   */
-  public final long length;
-  /** Whether the {@link CacheSpan} is cached. */
-  public final boolean isCached;
-  /** The file corresponding to this {@link CacheSpan}, or null if {@link #isCached} is false. */
-  @Nullable public final File file;
-  /** The last touch timestamp, or {@link C#TIME_UNSET} if {@link #isCached} is false. */
-  public final long lastTouchTimestamp;
+  /** Whether the [CacheSpan] is cached. */
+  @JvmField val isCached: Boolean = file != null
 
-  /**
-   * Creates a hole CacheSpan which isn't cached, has no last touch timestamp and no file
-   * associated.
-   *
-   * @param key The cache key that uniquely identifies the resource.
-   * @param position The position of the {@link CacheSpan} in the resource.
-   * @param length The length of the {@link CacheSpan}, or {@link C#LENGTH_UNSET} if this is an
-   *     open-ended hole.
-   */
-  public CacheSpan(String key, long position, long length) {
-    this(key, position, length, C.TIME_UNSET, null);
-  }
+  /** Returns whether this is an open-ended [CacheSpan]. */
+  val isOpenEnded: Boolean
+    get() = length == C.LENGTH_UNSET.toLong()
 
-  /**
-   * Creates a CacheSpan.
-   *
-   * @param key The cache key that uniquely identifies the resource.
-   * @param position The position of the {@link CacheSpan} in the resource.
-   * @param length The length of the {@link CacheSpan}, or {@link C#LENGTH_UNSET} if this is an
-   *     open-ended hole.
-   * @param lastTouchTimestamp The last touch timestamp, or {@link C#TIME_UNSET} if {@link
-   *     #isCached} is false.
-   * @param file The file corresponding to this {@link CacheSpan}, or null if it's a hole.
-   */
-  public CacheSpan(
-      String key, long position, long length, long lastTouchTimestamp, @Nullable File file) {
-    this.key = key;
-    this.position = position;
-    this.length = length;
-    this.isCached = file != null;
-    this.file = file;
-    this.lastTouchTimestamp = lastTouchTimestamp;
-  }
+  /** Returns whether this is a hole [CacheSpan]. */
+  val isHoleSpan: Boolean
+    get() = !isCached
 
-  /** Returns whether this is an open-ended {@link CacheSpan}. */
-  public boolean isOpenEnded() {
-    return length == C.LENGTH_UNSET;
-  }
-
-  /** Returns whether this is a hole {@link CacheSpan}. */
-  public boolean isHoleSpan() {
-    return !isCached;
-  }
-
-  @Override
-  public int compareTo(CacheSpan another) {
-    if (!key.equals(another.key)) {
-      return key.compareTo(another.key);
+  override fun compareTo(other: CacheSpan): Int {
+    if (key != other.key) {
+      return key.compareTo(other.key)
     }
-    long startOffsetDiff = position - another.position;
-    return startOffsetDiff == 0 ? 0 : ((startOffsetDiff < 0) ? -1 : 1);
+    val startOffsetDiff = position - other.position
+    return if (startOffsetDiff == 0L) 0 else if (startOffsetDiff < 0) -1 else 1
   }
 
-  @Override
-  public String toString() {
-    return "[" + position + ", " + length + "]";
+  override fun toString(): String {
+    return "[$position, $length]"
   }
 }

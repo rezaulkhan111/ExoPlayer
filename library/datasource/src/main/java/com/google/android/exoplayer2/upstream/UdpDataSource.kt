@@ -13,182 +13,147 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream;
+package com.google.android.exoplayer2.upstream
 
-import static com.google.android.exoplayer2.util.Assertions.checkNotNull;
-import static java.lang.Math.min;
+import android.net.Uri
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.PlaybackException
+import com.google.android.exoplayer2.util.Assertions.checkNotNull
+import java.io.IOException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.MulticastSocket
+import java.net.SocketTimeoutException
+import kotlin.math.min
 
-import android.net.Uri;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.PlaybackException;
-import java.io.IOException;
-import java.net.DatagramPacket;
-import java.net.DatagramSocket;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.MulticastSocket;
-import java.net.SocketTimeoutException;
+/** A UDP [DataSource]. */
+class UdpDataSource @JvmOverloads constructor(
+    maxPacketSize: Int = DEFAULT_MAX_PACKET_SIZE,
+    private val socketTimeoutMillis: Int = DEFAULT_SOCKET_TIMEOUT_MILLIS
+) : BaseDataSource(/* isNetwork= */ true) {
 
-/** A UDP {@link DataSource}. */
-public final class UdpDataSource extends BaseDataSource {
+  /** Thrown when an error is encountered when trying to read from a [UdpDataSource]. */
+  class UdpDataSourceException(
+      cause: Throwable?,
+      @PlaybackException.ErrorCode errorCode: Int
+  ) : DataSourceException(cause, errorCode)
 
-  /** Thrown when an error is encountered when trying to read from a {@link UdpDataSource}. */
-  public static final class UdpDataSourceException extends DataSourceException {
+  private val packetBuffer: ByteArray = ByteArray(maxPacketSize)
+  private val packet: DatagramPacket = DatagramPacket(packetBuffer, 0, maxPacketSize)
 
-    /**
-     * Creates a {@code UdpDataSourceException}.
-     *
-     * @param cause The error cause.
-     * @param errorCode Reason of the error, should be one of the {@code ERROR_CODE_IO_*} in {@link
-     *     PlaybackException.ErrorCode}.
-     */
-    public UdpDataSourceException(Throwable cause, @PlaybackException.ErrorCode int errorCode) {
-      super(cause, errorCode);
+  private var uri: Uri? = null
+  private var socket: DatagramSocket? = null
+  private var multicastSocket: MulticastSocket? = null
+  private var address: InetAddress? = null
+  private var opened: Boolean = false
+
+  private var packetRemaining: Int = 0
+
+  /**
+   * Returns the local port number opened for the UDP connection, or [UDP_PORT_UNSET] if no
+   * connection is open.
+   */
+  val localPort: Int
+    get() {
+      val s = socket
+      return s?.localPort ?: UDP_PORT_UNSET
     }
-  }
 
-  /** The default maximum datagram packet size, in bytes. */
-  public static final int DEFAULT_MAX_PACKET_SIZE = 2000;
-
-  /** The default socket timeout, in milliseconds. */
-  public static final int DEFAULT_SOCKET_TIMEOUT_MILLIS = 8 * 1000;
-
-  public static final int UDP_PORT_UNSET = -1;
-
-  private final int socketTimeoutMillis;
-  private final byte[] packetBuffer;
-  private final DatagramPacket packet;
-
-  @Nullable private Uri uri;
-  @Nullable private DatagramSocket socket;
-  @Nullable private MulticastSocket multicastSocket;
-  @Nullable private InetAddress address;
-  private boolean opened;
-
-  private int packetRemaining;
-
-  public UdpDataSource() {
-    this(DEFAULT_MAX_PACKET_SIZE);
-  }
-
-  /**
-   * Constructs a new instance.
-   *
-   * @param maxPacketSize The maximum datagram packet size, in bytes.
-   */
-  public UdpDataSource(int maxPacketSize) {
-    this(maxPacketSize, DEFAULT_SOCKET_TIMEOUT_MILLIS);
-  }
-
-  /**
-   * Constructs a new instance.
-   *
-   * @param maxPacketSize The maximum datagram packet size, in bytes.
-   * @param socketTimeoutMillis The socket timeout in milliseconds. A timeout of zero is interpreted
-   *     as an infinite timeout.
-   */
-  public UdpDataSource(int maxPacketSize, int socketTimeoutMillis) {
-    super(/* isNetwork= */ true);
-    this.socketTimeoutMillis = socketTimeoutMillis;
-    packetBuffer = new byte[maxPacketSize];
-    packet = new DatagramPacket(packetBuffer, 0, maxPacketSize);
-  }
-
-  @Override
-  public long open(DataSpec dataSpec) throws UdpDataSourceException {
-    uri = dataSpec.uri;
-    String host = checkNotNull(uri.getHost());
-    int port = uri.getPort();
-    transferInitializing(dataSpec);
+  @Throws(UdpDataSourceException::class)
+  override fun open(dataSpec: DataSpec?): Long {
+    val spec = dataSpec!!
+    val dataUri = spec.uri
+    uri = dataUri
+    val host = checkNotNull(dataUri.host)!!
+    val port = dataUri.port
+    transferInitializing(spec)
     try {
-      address = InetAddress.getByName(host);
-      InetSocketAddress socketAddress = new InetSocketAddress(address, port);
-      if (address.isMulticastAddress()) {
-        multicastSocket = new MulticastSocket(socketAddress);
-        multicastSocket.joinGroup(address);
-        socket = multicastSocket;
+      val inetAddr = InetAddress.getByName(host)
+      address = inetAddr
+      val socketAddress = InetSocketAddress(inetAddr, port)
+      if (inetAddr.isMulticastAddress) {
+        val mSocket = MulticastSocket(socketAddress)
+        multicastSocket = mSocket
+        mSocket.joinGroup(inetAddr)
+        socket = mSocket
       } else {
-        socket = new DatagramSocket(socketAddress);
+        socket = DatagramSocket(socketAddress)
       }
-      socket.setSoTimeout(socketTimeoutMillis);
-    } catch (SecurityException e) {
-      throw new UdpDataSourceException(e, PlaybackException.ERROR_CODE_IO_NO_PERMISSION);
-    } catch (IOException e) {
-      throw new UdpDataSourceException(
-          e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED);
+      socket!!.soTimeout = socketTimeoutMillis
+    } catch (e: SecurityException) {
+      throw UdpDataSourceException(e, PlaybackException.ERROR_CODE_IO_NO_PERMISSION)
+    } catch (e: IOException) {
+      throw UdpDataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
     }
 
-    opened = true;
-    transferStarted(dataSpec);
-    return C.LENGTH_UNSET;
+    opened = true
+    transferStarted(spec)
+    return C.LENGTH_UNSET.toLong()
   }
 
-  @Override
-  public int read(byte[] buffer, int offset, int length) throws UdpDataSourceException {
+  @Throws(UdpDataSourceException::class)
+  override fun read(buffer: ByteArray?, offset: Int, length: Int): Int {
     if (length == 0) {
-      return 0;
+      return 0
     }
 
     if (packetRemaining == 0) {
       // We've read all of the data from the current packet. Get another.
       try {
-        checkNotNull(socket).receive(packet);
-      } catch (SocketTimeoutException e) {
-        throw new UdpDataSourceException(
-            e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT);
-      } catch (IOException e) {
-        throw new UdpDataSourceException(
-            e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED);
+        checkNotNull(socket)!!.receive(packet)
+      } catch (e: SocketTimeoutException) {
+        throw UdpDataSourceException(
+            e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
+      } catch (e: IOException) {
+        throw UdpDataSourceException(
+            e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
       }
-      packetRemaining = packet.getLength();
-      bytesTransferred(packetRemaining);
+      packetRemaining = packet.length
+      bytesTransferred(packetRemaining)
     }
 
-    int packetOffset = packet.getLength() - packetRemaining;
-    int bytesToRead = min(packetRemaining, length);
-    System.arraycopy(packetBuffer, packetOffset, buffer, offset, bytesToRead);
-    packetRemaining -= bytesToRead;
-    return bytesToRead;
+    val packetOffset = packet.length - packetRemaining
+    val bytesToRead = min(packetRemaining, length)
+    System.arraycopy(packetBuffer, packetOffset, buffer!!, offset, bytesToRead)
+    packetRemaining -= bytesToRead
+    return bytesToRead
   }
 
-  @Override
-  @Nullable
-  public Uri getUri() {
-    return uri;
+  override fun getUri(): Uri? {
+    return uri
   }
 
-  @Override
-  public void close() {
-    uri = null;
+  override fun close() {
+    uri = null
     if (multicastSocket != null) {
       try {
-        multicastSocket.leaveGroup(checkNotNull(address));
-      } catch (IOException e) {
+        multicastSocket!!.leaveGroup(checkNotNull(address)!!)
+      } catch (e: IOException) {
         // Do nothing.
       }
-      multicastSocket = null;
+      multicastSocket = null
     }
     if (socket != null) {
-      socket.close();
-      socket = null;
+      socket!!.close()
+      socket = null
     }
-    address = null;
-    packetRemaining = 0;
+    address = null
+    packetRemaining = 0
     if (opened) {
-      opened = false;
-      transferEnded();
+      opened = false
+      transferEnded()
     }
   }
 
-  /**
-   * Returns the local port number opened for the UDP connection, or {@link #UDP_PORT_UNSET} if no
-   * connection is open
-   */
-  public int getLocalPort() {
-    if (socket == null) {
-      return UDP_PORT_UNSET;
-    }
-    return socket.getLocalPort();
+  companion object {
+    /** The default maximum datagram packet size, in bytes. */
+    const val DEFAULT_MAX_PACKET_SIZE = 2000
+
+    /** The default socket timeout, in milliseconds. */
+    const val DEFAULT_SOCKET_TIMEOUT_MILLIS = 8 * 1000
+
+    const val UDP_PORT_UNSET = -1
   }
 }

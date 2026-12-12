@@ -13,45 +13,30 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.text.cea;
+package com.google.android.exoplayer2.text.cea
 
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.text.Cue;
-import com.google.android.exoplayer2.text.Subtitle;
-import com.google.android.exoplayer2.util.Assertions;
-import java.util.Collections;
-import java.util.List;
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.text.Cue
+import com.google.android.exoplayer2.text.Subtitle
+import com.google.android.exoplayer2.util.Assertions.checkArgument
 
 /** A representation of a CEA subtitle. */
-/* package */ final class CeaSubtitle implements Subtitle {
+internal class CeaSubtitle(private val cues: List<Cue>) : Subtitle {
 
-  private final List<Cue> cues;
-
-  /**
-   * @param cues The subtitle cues.
-   */
-  public CeaSubtitle(List<Cue> cues) {
-    this.cues = cues;
+  override fun getNextEventTimeIndex(timeUs: Long): Int {
+    return if (timeUs < 0) 0 else C.INDEX_UNSET
   }
 
-  @Override
-  public int getNextEventTimeIndex(long timeUs) {
-    return timeUs < 0 ? 0 : C.INDEX_UNSET;
+  override fun getEventTimeCount(): Int {
+    return 1
   }
 
-  @Override
-  public int getEventTimeCount() {
-    return 1;
+  override fun getEventTime(index: Int): Long {
+    checkArgument(index == 0)
+    return 0
   }
 
-  @Override
-  public long getEventTime(int index) {
-    Assertions.checkArgument(index == 0);
-    return 0;
-  }
-
-  @Override
-  public List<Cue> getCues(long timeUs) {
-    return timeUs >= 0 ? cues : Collections.emptyList();
+  override fun getCues(timeUs: Long): List<Cue> {
+    return if (timeUs >= 0) cues else emptyList()
   }
 }

@@ -13,72 +13,73 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.decoder;
+package com.google.android.exoplayer2.decoder
 
-import com.google.android.exoplayer2.C;
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.C.BufferFlags
 
 /** Base class for buffers with flags. */
-public abstract class Buffer {
+abstract class Buffer {
 
-  private @C.BufferFlags int flags;
+  private var flags: @C.BufferFlags Int = 0
 
   /** Clears the buffer. */
-  public void clear() {
-    flags = 0;
+  open fun clear() {
+    flags = 0
   }
 
-  /** Returns whether the {@link C#BUFFER_FLAG_DECODE_ONLY} flag is set. */
-  public final boolean isDecodeOnly() {
-    return getFlag(C.BUFFER_FLAG_DECODE_ONLY);
+  /** Returns whether the [C.BUFFER_FLAG_DECODE_ONLY] flag is set. */
+  fun isDecodeOnly(): Boolean {
+    return getFlag(C.BUFFER_FLAG_DECODE_ONLY)
   }
 
-  /** Returns whether the {@link C#BUFFER_FLAG_FIRST_SAMPLE} flag is set. */
-  public final boolean isFirstSample() {
-    return getFlag(C.BUFFER_FLAG_FIRST_SAMPLE);
+  /** Returns whether the [C.BUFFER_FLAG_FIRST_SAMPLE] flag is set. */
+  fun isFirstSample(): Boolean {
+    return getFlag(C.BUFFER_FLAG_FIRST_SAMPLE)
   }
 
-  /** Returns whether the {@link C#BUFFER_FLAG_END_OF_STREAM} flag is set. */
-  public final boolean isEndOfStream() {
-    return getFlag(C.BUFFER_FLAG_END_OF_STREAM);
+  /** Returns whether the [C.BUFFER_FLAG_END_OF_STREAM] flag is set. */
+  fun isEndOfStream(): Boolean {
+    return getFlag(C.BUFFER_FLAG_END_OF_STREAM)
   }
 
-  /** Returns whether the {@link C#BUFFER_FLAG_KEY_FRAME} flag is set. */
-  public final boolean isKeyFrame() {
-    return getFlag(C.BUFFER_FLAG_KEY_FRAME);
+  /** Returns whether the [C.BUFFER_FLAG_KEY_FRAME] flag is set. */
+  fun isKeyFrame(): Boolean {
+    return getFlag(C.BUFFER_FLAG_KEY_FRAME)
   }
 
-  /** Returns whether the {@link C#BUFFER_FLAG_HAS_SUPPLEMENTAL_DATA} flag is set. */
-  public final boolean hasSupplementalData() {
-    return getFlag(C.BUFFER_FLAG_HAS_SUPPLEMENTAL_DATA);
+  /** Returns whether the [C.BUFFER_FLAG_HAS_SUPPLEMENTAL_DATA] flag is set. */
+  fun hasSupplementalData(): Boolean {
+    return getFlag(C.BUFFER_FLAG_HAS_SUPPLEMENTAL_DATA)
   }
 
   /**
-   * Replaces this buffer's flags with {@code flags}.
+   * Replaces this buffer's flags with `flags`.
    *
-   * @param flags The flags to set, which should be a combination of the {@code C.BUFFER_FLAG_*}
+   * @param flags The flags to set, which should be a combination of the `C.BUFFER_FLAG_*`
    *     constants.
    */
-  public final void setFlags(@C.BufferFlags int flags) {
-    this.flags = flags;
+  fun setFlags(@C.BufferFlags flags: Int) {
+    this.flags = flags
   }
 
   /**
-   * Adds the {@code flag} to this buffer's flags.
+   * Adds the `flag` to this buffer's flags.
    *
-   * @param flag The flag to add to this buffer's flags, which should be one of the {@code
-   *     C.BUFFER_FLAG_*} constants.
+   * @param flag The flag to add to this buffer's flags, which should be one of the `C.BUFFER_FLAG_*`
+   *     constants.
    */
-  public final void addFlag(@C.BufferFlags int flag) {
-    flags |= flag;
+  fun addFlag(@C.BufferFlags flag: Int) {
+    flags = flags or flag
   }
 
   /**
-   * Removes the {@code flag} from this buffer's flags, if it is set.
+   * Removes the `flag` from this buffer's flags, if it is set.
    *
    * @param flag The flag to remove.
    */
-  public final void clearFlag(@C.BufferFlags int flag) {
-    flags &= ~flag;
+  fun clearFlag(@C.BufferFlags flag: Int) {
+    flags = flags and flag.inv()
   }
 
   /**
@@ -87,7 +88,7 @@ public abstract class Buffer {
    * @param flag The flag to check.
    * @return Whether the flag is set.
    */
-  protected final boolean getFlag(@C.BufferFlags int flag) {
-    return (flags & flag) == flag;
+  protected fun getFlag(@C.BufferFlags flag: Int): Boolean {
+    return (flags and flag) == flag
   }
 }

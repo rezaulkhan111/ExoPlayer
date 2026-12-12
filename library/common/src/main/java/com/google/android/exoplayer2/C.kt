@@ -987,7 +987,7 @@ object C {
      */
     @Documented
     @Retention(AnnotationRetention.SOURCE)
-    @Target(TYPE_USE)
+    @Target(AnnotationTarget.FIELD, AnnotationTarget.FUNCTION, AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.PROPERTY_SETTER, AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.LOCAL_VARIABLE, AnnotationTarget.TYPE)
     @IntDef(open = true, value = [CRYPTO_TYPE_UNSUPPORTED, CRYPTO_TYPE_NONE, CRYPTO_TYPE_FRAMEWORK])
     annotation class CryptoType
 
@@ -997,7 +997,7 @@ object C {
      */
     @Documented
     @Retention(AnnotationRetention.SOURCE)
-    @Target(TYPE_USE)
+    @Target(AnnotationTarget.FIELD, AnnotationTarget.FUNCTION, AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.PROPERTY_SETTER, AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.LOCAL_VARIABLE, AnnotationTarget.TYPE)
     @IntDef(value = [CRYPTO_MODE_UNENCRYPTED, CRYPTO_MODE_AES_CTR, CRYPTO_MODE_AES_CBC])
     annotation class CryptoMode
 
@@ -1020,14 +1020,14 @@ object C {
      */
     @Documented
     @Retention(AnnotationRetention.SOURCE)
-    @Target(TYPE_USE)
+    @Target(AnnotationTarget.FIELD, AnnotationTarget.FUNCTION, AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.PROPERTY_SETTER, AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.LOCAL_VARIABLE, AnnotationTarget.TYPE)
     @IntDef(value = [Format.Companion.NO_VALUE, ENCODING_INVALID, ENCODING_PCM_8BIT, ENCODING_PCM_16BIT, ENCODING_PCM_16BIT_BIG_ENDIAN, ENCODING_PCM_24BIT, ENCODING_PCM_32BIT, ENCODING_PCM_FLOAT])
     annotation class PcmEncoding
 
     /** Represents the behavior affecting whether spatialization will be used.  */
     @Documented
     @Retention(AnnotationRetention.SOURCE)
-    @Target(TYPE_USE)
+    @Target(AnnotationTarget.FIELD, AnnotationTarget.FUNCTION, AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.PROPERTY_SETTER, AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.LOCAL_VARIABLE, AnnotationTarget.TYPE)
     @IntDef(value = [SPATIALIZATION_BEHAVIOR_AUTO, SPATIALIZATION_BEHAVIOR_NEVER])
     annotation class SpatializationBehavior
 
@@ -1149,7 +1149,7 @@ object C {
      */
     @Documented
     @Retention(AnnotationRetention.SOURCE)
-    @Target(TYPE_USE)
+    @Target(AnnotationTarget.FIELD, AnnotationTarget.FUNCTION, AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.PROPERTY_SETTER, AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.LOCAL_VARIABLE, AnnotationTarget.TYPE)
     @IntDef(
         flag = true,
         value = [BUFFER_FLAG_KEY_FRAME, BUFFER_FLAG_END_OF_STREAM, BUFFER_FLAG_FIRST_SAMPLE, BUFFER_FLAG_HAS_SUPPLEMENTAL_DATA, BUFFER_FLAG_LAST_SAMPLE, BUFFER_FLAG_ENCRYPTED, BUFFER_FLAG_DECODE_ONLY]
@@ -1161,7 +1161,7 @@ object C {
      */
     @Documented
     @Retention(AnnotationRetention.SOURCE)
-    @Target(TYPE_USE)
+    @Target(AnnotationTarget.FIELD, AnnotationTarget.FUNCTION, AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.PROPERTY_SETTER, AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.LOCAL_VARIABLE, AnnotationTarget.TYPE)
     @IntDef(value = [VIDEO_OUTPUT_MODE_NONE, VIDEO_OUTPUT_MODE_YUV, VIDEO_OUTPUT_MODE_SURFACE_YUV])
     annotation class VideoOutputMode
 
@@ -1258,7 +1258,7 @@ object C {
      */
     @Documented
     @Retention(AnnotationRetention.SOURCE)
-    @Target(TYPE_USE)
+    @Target(AnnotationTarget.FIELD, AnnotationTarget.FUNCTION, AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.PROPERTY_SETTER, AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.LOCAL_VARIABLE, AnnotationTarget.TYPE)
     @IntDef(
         open = true,
         value = [DATA_TYPE_UNKNOWN, DATA_TYPE_MEDIA, DATA_TYPE_MEDIA_INITIALIZATION, DATA_TYPE_DRM, DATA_TYPE_MANIFEST, DATA_TYPE_TIME_SYNCHRONIZATION, DATA_TYPE_AD, DATA_TYPE_MEDIA_PROGRESSIVE_LIVE]
@@ -1291,7 +1291,7 @@ object C {
      */
     @Documented
     @Retention(AnnotationRetention.SOURCE)
-    @Target(TYPE_USE)
+    @Target(AnnotationTarget.FIELD, AnnotationTarget.FUNCTION, AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.PROPERTY_SETTER, AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.LOCAL_VARIABLE, AnnotationTarget.TYPE)
     @IntDef(
         open = true,
         value = [SELECTION_REASON_UNKNOWN, SELECTION_REASON_INITIAL, SELECTION_REASON_MANUAL, SELECTION_REASON_ADAPTIVE, SELECTION_REASON_TRICK_PLAY]
@@ -1303,7 +1303,7 @@ object C {
      */
     @Documented
     @Retention(AnnotationRetention.SOURCE)
-    @Target(TYPE_USE)
+    @Target(AnnotationTarget.FIELD, AnnotationTarget.FUNCTION, AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.PROPERTY_SETTER, AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.LOCAL_VARIABLE, AnnotationTarget.TYPE)
     @IntDef(value = [Format.NO_VALUE, STEREO_MODE_MONO, STEREO_MODE_TOP_BOTTOM, STEREO_MODE_LEFT_RIGHT, STEREO_MODE_STEREO_MESH])
     annotation class StereoMode
     // LINT.IfChange(color_space)
@@ -1312,7 +1312,7 @@ object C {
      */
     @Documented
     @Retention(AnnotationRetention.SOURCE)
-    @Target(TYPE_USE)
+    @Target(AnnotationTarget.FIELD, AnnotationTarget.FUNCTION, AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.PROPERTY_SETTER, AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.LOCAL_VARIABLE, AnnotationTarget.TYPE)
     @IntDef(value = [Format.NO_VALUE, COLOR_SPACE_BT601, COLOR_SPACE_BT709, COLOR_SPACE_BT2020])
     annotation class ColorSpace
     // LINT.IfChange(color_transfer)
@@ -1321,7 +1321,7 @@ object C {
      */
     @Documented
     @Retention(AnnotationRetention.SOURCE)
-    @Target(TYPE_USE)
+    @Target(AnnotationTarget.FIELD, AnnotationTarget.FUNCTION, AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.PROPERTY_SETTER, AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.LOCAL_VARIABLE, AnnotationTarget.TYPE)
     @IntDef(value = [Format.NO_VALUE, COLOR_TRANSFER_SDR, COLOR_TRANSFER_ST2084, COLOR_TRANSFER_HLG])
     annotation class ColorTransfer
     // LINT.IfChange(color_range)
@@ -1330,14 +1330,14 @@ object C {
      */
     @Documented
     @Retention(AnnotationRetention.SOURCE)
-    @Target(TYPE_USE)
+    @Target(AnnotationTarget.FIELD, AnnotationTarget.FUNCTION, AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.PROPERTY_SETTER, AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.LOCAL_VARIABLE, AnnotationTarget.TYPE)
     @IntDef(value = [Format.NO_VALUE, COLOR_RANGE_LIMITED, COLOR_RANGE_FULL])
     annotation class ColorRange
 
     /** Video projection types.  */
     @Documented
     @Retention(AnnotationRetention.SOURCE)
-    @Target(TYPE_USE)
+    @Target(AnnotationTarget.FIELD, AnnotationTarget.FUNCTION, AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.PROPERTY_SETTER, AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.LOCAL_VARIABLE, AnnotationTarget.TYPE)
     @IntDef(value = [Format.NO_VALUE, PROJECTION_RECTANGULAR, PROJECTION_EQUIRECTANGULAR, PROJECTION_CUBEMAP, PROJECTION_MESH])
     annotation class Projection
 

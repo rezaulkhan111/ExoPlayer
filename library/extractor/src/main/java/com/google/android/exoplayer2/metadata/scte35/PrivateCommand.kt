@@ -13,63 +13,63 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.metadata.scte35;
+package com.google.android.exoplayer2.metadata.scte35
 
-import android.os.Parcel;
-import android.os.Parcelable;
-import com.google.android.exoplayer2.util.ParsableByteArray;
-import com.google.android.exoplayer2.util.Util;
+import android.os.Parcel
+import android.os.Parcelable
+import com.google.android.exoplayer2.util.Assertions.checkNotNull
+import com.google.android.exoplayer2.util.ParsableByteArray
 
 /** Represents a private command as defined in SCTE35, Section 9.3.6. */
-public final class PrivateCommand extends SpliceCommand {
+class PrivateCommand : SpliceCommand {
 
-  /** The {@code pts_adjustment} as defined in SCTE35, Section 9.2. */
-  public final long ptsAdjustment;
+  /** The `pts_adjustment` as defined in SCTE35, Section 9.2. */
+  @JvmField val ptsAdjustment: Long
   /** The identifier as defined in SCTE35, Section 9.3.6. */
-  public final long identifier;
+  @JvmField val identifier: Long
   /** The private bytes as defined in SCTE35, Section 9.3.6. */
-  public final byte[] commandBytes;
+  @JvmField val commandBytes: ByteArray
 
-  private PrivateCommand(long identifier, byte[] commandBytes, long ptsAdjustment) {
-    this.ptsAdjustment = ptsAdjustment;
-    this.identifier = identifier;
-    this.commandBytes = commandBytes;
+  private constructor(identifier: Long, commandBytes: ByteArray, ptsAdjustment: Long) {
+    this.ptsAdjustment = ptsAdjustment
+    this.identifier = identifier
+    this.commandBytes = commandBytes
   }
 
-  private PrivateCommand(Parcel in) {
-    ptsAdjustment = in.readLong();
-    identifier = in.readLong();
-    commandBytes = Util.castNonNull(in.createByteArray());
+  private constructor(`in`: Parcel) {
+    ptsAdjustment = `in`.readLong()
+    identifier = `in`.readLong()
+    commandBytes = checkNotNull(`in`.createByteArray())!!
   }
 
-  /* package */ static PrivateCommand parseFromSection(
-      ParsableByteArray sectionData, int commandLength, long ptsAdjustment) {
-    long identifier = sectionData.readUnsignedInt();
-    byte[] privateBytes = new byte[commandLength - 4 /* identifier size */];
-    sectionData.readBytes(privateBytes, 0, privateBytes.length);
-    return new PrivateCommand(identifier, privateBytes, ptsAdjustment);
+  override fun writeToParcel(dest: Parcel, flags: Int) {
+    dest.writeLong(ptsAdjustment)
+    dest.writeLong(identifier)
+    dest.writeByteArray(commandBytes)
   }
 
-  // Parcelable implementation.
+  companion object {
 
-  @Override
-  public void writeToParcel(Parcel dest, int flags) {
-    dest.writeLong(ptsAdjustment);
-    dest.writeLong(identifier);
-    dest.writeByteArray(commandBytes);
-  }
+    @JvmStatic
+    internal fun parseFromSection(
+        sectionData: ParsableByteArray, commandLength: Int, ptsAdjustment: Long
+    ): PrivateCommand {
+      val identifier = sectionData.readUnsignedInt()
+      val privateBytes = ByteArray(commandLength - 4)
+      sectionData.readBytes(privateBytes, 0, privateBytes.size)
+      return PrivateCommand(identifier, privateBytes, ptsAdjustment)
+    }
 
-  public static final Parcelable.Creator<PrivateCommand> CREATOR =
-      new Parcelable.Creator<PrivateCommand>() {
+    @JvmField
+    val CREATOR: Parcelable.Creator<PrivateCommand> =
+        object : Parcelable.Creator<PrivateCommand> {
+          override fun createFromParcel(`in`: Parcel): PrivateCommand {
+            return PrivateCommand(`in`)
+          }
 
-        @Override
-        public PrivateCommand createFromParcel(Parcel in) {
-          return new PrivateCommand(in);
+          override fun newArray(size: Int): Array<PrivateCommand?> {
+            return arrayOfNulls(size)
+          }
         }
-
-        @Override
-        public PrivateCommand[] newArray(int size) {
-          return new PrivateCommand[size];
-        }
-      };
+  }
 }

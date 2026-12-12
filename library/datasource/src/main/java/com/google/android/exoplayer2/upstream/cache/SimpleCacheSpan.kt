@@ -13,183 +13,22 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream.cache;
+package com.google.android.exoplayer2.upstream.cache
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.util.Assertions;
-import com.google.android.exoplayer2.util.Util;
-import java.io.File;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.util.Assertions
+import com.google.android.exoplayer2.util.Util
+import java.io.File
+import java.util.regex.Pattern
 
-/** A {@link CacheSpan} that encodes metadata into the names of the underlying cache files. */
-/* package */ final class SimpleCacheSpan extends CacheSpan {
-
-  /* package */ static final String COMMON_SUFFIX = ".exo";
-
-  private static final String SUFFIX = ".v3" + COMMON_SUFFIX;
-  private static final Pattern CACHE_FILE_PATTERN_V1 =
-      Pattern.compile("^(.+)\\.(\\d+)\\.(\\d+)\\.v1\\.exo$", Pattern.DOTALL);
-  private static final Pattern CACHE_FILE_PATTERN_V2 =
-      Pattern.compile("^(.+)\\.(\\d+)\\.(\\d+)\\.v2\\.exo$", Pattern.DOTALL);
-  private static final Pattern CACHE_FILE_PATTERN_V3 =
-      Pattern.compile("^(\\d+)\\.(\\d+)\\.(\\d+)\\.v3\\.exo$", Pattern.DOTALL);
-
-  /**
-   * Returns a new {@link File} instance from {@code cacheDir}, {@code id}, {@code position}, {@code
-   * timestamp}.
-   *
-   * @param cacheDir The parent abstract pathname.
-   * @param id The cache file id.
-   * @param position The position of the stored data in the resource.
-   * @param timestamp The file timestamp.
-   * @return The cache file.
-   */
-  public static File getCacheFile(File cacheDir, int id, long position, long timestamp) {
-    return new File(cacheDir, id + "." + position + "." + timestamp + SUFFIX);
-  }
-
-  /**
-   * Creates a lookup span.
-   *
-   * @param key The cache key of the resource.
-   * @param position The position of the span in the resource.
-   * @return The span.
-   */
-  public static SimpleCacheSpan createLookup(String key, long position) {
-    return new SimpleCacheSpan(key, position, C.LENGTH_UNSET, C.TIME_UNSET, null);
-  }
-
-  /**
-   * Creates a hole span.
-   *
-   * @param key The cache key of the resource.
-   * @param position The position of the span in the resource.
-   * @param length The length of the span, or {@link C#LENGTH_UNSET} if unbounded.
-   * @return The hole span.
-   */
-  public static SimpleCacheSpan createHole(String key, long position, long length) {
-    return new SimpleCacheSpan(key, position, length, C.TIME_UNSET, null);
-  }
-
-  /**
-   * Creates a cache span from an underlying cache file. Upgrades the file if necessary.
-   *
-   * @param file The cache file.
-   * @param length The length of the cache file in bytes, or {@link C#LENGTH_UNSET} to query the
-   *     underlying file system. Querying the underlying file system can be expensive, so callers
-   *     that already know the length of the file should pass it explicitly.
-   * @param index The cached content index.
-   * @return The span, or null if the file name is not correctly formatted, or if the id is not
-   *     present in the content index, or if the length is 0.
-   */
-  @Nullable
-  public static SimpleCacheSpan createCacheEntry(File file, long length, CachedContentIndex index) {
-    return createCacheEntry(file, length, /* lastTouchTimestamp= */ C.TIME_UNSET, index);
-  }
-
-  /**
-   * Creates a cache span from an underlying cache file. Upgrades the file if necessary.
-   *
-   * @param file The cache file.
-   * @param length The length of the cache file in bytes, or {@link C#LENGTH_UNSET} to query the
-   *     underlying file system. Querying the underlying file system can be expensive, so callers
-   *     that already know the length of the file should pass it explicitly.
-   * @param lastTouchTimestamp The last touch timestamp, or {@link C#TIME_UNSET} to use the file
-   *     timestamp.
-   * @param index The cached content index.
-   * @return The span, or null if the file name is not correctly formatted, or if the id is not
-   *     present in the content index, or if the length is 0.
-   */
-  @Nullable
-  public static SimpleCacheSpan createCacheEntry(
-      File file, long length, long lastTouchTimestamp, CachedContentIndex index) {
-    String name = file.getName();
-    if (!name.endsWith(SUFFIX)) {
-      @Nullable File upgradedFile = upgradeFile(file, index);
-      if (upgradedFile == null) {
-        return null;
-      }
-      file = upgradedFile;
-      name = file.getName();
-    }
-
-    Matcher matcher = CACHE_FILE_PATTERN_V3.matcher(name);
-    if (!matcher.matches()) {
-      return null;
-    }
-
-    int id = Integer.parseInt(Assertions.checkNotNull(matcher.group(1)));
-    @Nullable String key = index.getKeyForId(id);
-    if (key == null) {
-      return null;
-    }
-
-    if (length == C.LENGTH_UNSET) {
-      length = file.length();
-    }
-    if (length == 0) {
-      return null;
-    }
-
-    long position = Long.parseLong(Assertions.checkNotNull(matcher.group(2)));
-    if (lastTouchTimestamp == C.TIME_UNSET) {
-      lastTouchTimestamp = Long.parseLong(Assertions.checkNotNull(matcher.group(3)));
-    }
-    return new SimpleCacheSpan(key, position, length, lastTouchTimestamp, file);
-  }
-
-  /**
-   * Upgrades the cache file if it is created by an earlier version of {@link SimpleCache}.
-   *
-   * @param file The cache file.
-   * @param index The cached content index.
-   * @return Upgraded cache file or {@code null} if the file name is not correctly formatted or the
-   *     file can not be renamed.
-   */
-  @Nullable
-  private static File upgradeFile(File file, CachedContentIndex index) {
-    @Nullable String key = null;
-    String filename = file.getName();
-    Matcher matcher = CACHE_FILE_PATTERN_V2.matcher(filename);
-    if (matcher.matches()) {
-      key = Util.unescapeFileName(Assertions.checkNotNull(matcher.group(1)));
-    } else {
-      matcher = CACHE_FILE_PATTERN_V1.matcher(filename);
-      if (matcher.matches()) {
-        key = Assertions.checkNotNull(matcher.group(1)); // Keys were not escaped in version 1.
-      }
-    }
-
-    if (key == null) {
-      return null;
-    }
-
-    File newCacheFile =
-        getCacheFile(
-            Assertions.checkStateNotNull(file.getParentFile()),
-            index.assignIdForKey(key),
-            Long.parseLong(Assertions.checkNotNull(matcher.group(2))),
-            Long.parseLong(Assertions.checkNotNull(matcher.group(3))));
-    if (!file.renameTo(newCacheFile)) {
-      return null;
-    }
-    return newCacheFile;
-  }
-
-  /**
-   * @param key The cache key of the resource.
-   * @param position The position of the span in the resource.
-   * @param length The length of the span, or {@link C#LENGTH_UNSET} if this is an open-ended hole.
-   * @param lastTouchTimestamp The last touch timestamp, or {@link C#TIME_UNSET} if {@link
-   *     #isCached} is false.
-   * @param file The file corresponding to this span, or null if it's a hole.
-   */
-  private SimpleCacheSpan(
-      String key, long position, long length, long lastTouchTimestamp, @Nullable File file) {
-    super(key, position, length, lastTouchTimestamp, file);
-  }
+/** A [CacheSpan] that encodes metadata into the names of the underlying cache files. */
+internal class SimpleCacheSpan private constructor(
+    key: String,
+    position: Long,
+    length: Long,
+    lastTouchTimestamp: Long,
+    file: File?
+) : CacheSpan(key, position, length, lastTouchTimestamp, file) {
 
   /**
    * Returns a copy of this CacheSpan with a new file and last touch timestamp.
@@ -197,10 +36,128 @@ import java.util.regex.Pattern;
    * @param file The new file.
    * @param lastTouchTimestamp The new last touch time.
    * @return A copy with the new file and last touch timestamp.
-   * @throws IllegalStateException If called on a non-cached span (i.e. {@link #isCached} is false).
+   * @throws IllegalStateException If called on a non-cached span (i.e. [isCached] is false).
    */
-  public SimpleCacheSpan copyWithFileAndLastTouchTimestamp(File file, long lastTouchTimestamp) {
-    Assertions.checkState(isCached);
-    return new SimpleCacheSpan(key, position, length, lastTouchTimestamp, file);
+  fun copyWithFileAndLastTouchTimestamp(file: File, lastTouchTimestamp: Long): SimpleCacheSpan {
+    Assertions.checkState(isCached)
+    return SimpleCacheSpan(key, position, length, lastTouchTimestamp, file)
+  }
+
+  companion object {
+    internal const val COMMON_SUFFIX = ".exo"
+    private const val SUFFIX = ".v3$COMMON_SUFFIX"
+    private val CACHE_FILE_PATTERN_V1: Pattern =
+        Pattern.compile("^(.+)\\.(\\d+)\\.(\\d+)\\.v1\\.exo$", Pattern.DOTALL)
+    private val CACHE_FILE_PATTERN_V2: Pattern =
+        Pattern.compile("^(.+)\\.(\\d+)\\.(\\d+)\\.v2\\.exo$", Pattern.DOTALL)
+    private val CACHE_FILE_PATTERN_V3: Pattern =
+        Pattern.compile("^(\\d+)\\.(\\d+)\\.(\\d+)\\.v3\\.exo$", Pattern.DOTALL)
+
+    /**
+     * Returns a new [File] instance from `cacheDir`, `id`, `position`, `timestamp`.
+     */
+    @JvmStatic
+    fun getCacheFile(cacheDir: File, id: Int, position: Long, timestamp: Long): File {
+      return File(cacheDir, "$id.$position.$timestamp$SUFFIX")
+    }
+
+    /**
+     * Creates a lookup span.
+     */
+    @JvmStatic
+    fun createLookup(key: String, position: Long): SimpleCacheSpan {
+      return SimpleCacheSpan(key, position, C.LENGTH_UNSET.toLong(), C.TIME_UNSET, null)
+    }
+
+    /**
+     * Creates a hole span.
+     */
+    @JvmStatic
+    fun createHole(key: String, position: Long, length: Long): SimpleCacheSpan {
+      return SimpleCacheSpan(key, position, length, C.TIME_UNSET, null)
+    }
+
+    /**
+     * Creates a cache span from an underlying cache file. Upgrades the file if necessary.
+     */
+    @JvmStatic
+    fun createCacheEntry(
+        file: File,
+        length: Long,
+        index: CachedContentIndex
+    ): SimpleCacheSpan? {
+      return createCacheEntry(file, length, /* lastTouchTimestamp= */ C.TIME_UNSET, index)
+    }
+
+    /**
+     * Creates a cache span from an underlying cache file. Upgrades the file if necessary.
+     */
+    @JvmStatic
+    fun createCacheEntry(
+        file: File,
+        length: Long,
+        lastTouchTimestamp: Long,
+        index: CachedContentIndex
+    ): SimpleCacheSpan? {
+      var currentFile = file
+      var name = currentFile.name
+      if (!name.endsWith(SUFFIX)) {
+        val upgradedFile = upgradeFile(currentFile, index) ?: return null
+        currentFile = upgradedFile
+        name = currentFile.name
+      }
+
+      val matcher = CACHE_FILE_PATTERN_V3.matcher(name)
+      if (!matcher.matches()) {
+        return null
+      }
+
+      val id = Assertions.checkNotNull(matcher.group(1))!!.toInt()
+      val key = index.getKeyForId(id) ?: return null
+
+      var actualLength = length
+      if (actualLength == C.LENGTH_UNSET.toLong()) {
+        actualLength = currentFile.length()
+      }
+      if (actualLength == 0L) {
+        return null
+      }
+
+      val position = Assertions.checkNotNull(matcher.group(2))!!.toLong()
+      var timestamp = lastTouchTimestamp
+      if (timestamp == C.TIME_UNSET) {
+        timestamp = Assertions.checkNotNull(matcher.group(3))!!.toLong()
+      }
+      return SimpleCacheSpan(key, position, actualLength, timestamp, currentFile)
+    }
+
+    private fun upgradeFile(file: File, index: CachedContentIndex): File? {
+      var key: String? = null
+      val filename = file.name
+      var matcher = CACHE_FILE_PATTERN_V2.matcher(filename)
+      if (matcher.matches()) {
+        key = Util.unescapeFileName(Assertions.checkNotNull(matcher.group(1))!!)
+      } else {
+        matcher = CACHE_FILE_PATTERN_V1.matcher(filename)
+        if (matcher.matches()) {
+          key = Assertions.checkNotNull(matcher.group(1))!!
+        }
+      }
+
+      if (key == null) {
+        return null
+      }
+
+      val newCacheFile =
+          getCacheFile(
+              Assertions.checkStateNotNull(file.parentFile)!!,
+              index.assignIdForKey(key),
+              Assertions.checkNotNull(matcher.group(2))!!.toLong(),
+              Assertions.checkNotNull(matcher.group(3))!!.toLong())
+      if (!file.renameTo(newCacheFile)) {
+        return null
+      }
+      return newCacheFile
+    }
   }
 }

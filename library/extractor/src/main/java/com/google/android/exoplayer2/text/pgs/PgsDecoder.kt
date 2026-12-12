@@ -13,251 +13,226 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.text.pgs;
+package com.google.android.exoplayer2.text.pgs
 
-import static java.lang.Math.min;
+import android.graphics.Bitmap
+import com.google.android.exoplayer2.text.Cue
+import com.google.android.exoplayer2.text.SimpleSubtitleDecoder
+import com.google.android.exoplayer2.text.Subtitle
+import com.google.android.exoplayer2.text.SubtitleDecoderException
+import com.google.android.exoplayer2.util.ParsableByteArray
+import com.google.android.exoplayer2.util.Util
+import java.util.ArrayList
+import java.util.Arrays
+import java.util.zip.Inflater
+import kotlin.math.min
 
-import android.graphics.Bitmap;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.text.Cue;
-import com.google.android.exoplayer2.text.SimpleSubtitleDecoder;
-import com.google.android.exoplayer2.text.Subtitle;
-import com.google.android.exoplayer2.text.SubtitleDecoderException;
-import com.google.android.exoplayer2.util.ParsableByteArray;
-import com.google.android.exoplayer2.util.Util;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.zip.Inflater;
+/** A [SimpleSubtitleDecoder] for PGS subtitles. */
+class PgsDecoder : SimpleSubtitleDecoder("PgsDecoder") {
 
-/** A {@link SimpleSubtitleDecoder} for PGS subtitles. */
-public final class PgsDecoder extends SimpleSubtitleDecoder {
+  private val buffer: ParsableByteArray = ParsableByteArray()
+  private val inflatedBuffer: ParsableByteArray = ParsableByteArray()
+  private val cueBuilder: CueBuilder = CueBuilder()
 
-  private static final int SECTION_TYPE_PALETTE = 0x14;
-  private static final int SECTION_TYPE_BITMAP_PICTURE = 0x15;
-  private static final int SECTION_TYPE_IDENTIFIER = 0x16;
-  private static final int SECTION_TYPE_END = 0x80;
+  private var inflater: Inflater? = null
 
-  private static final byte INFLATE_HEADER = 0x78;
-
-  private final ParsableByteArray buffer;
-  private final ParsableByteArray inflatedBuffer;
-  private final CueBuilder cueBuilder;
-
-  @Nullable private Inflater inflater;
-
-  public PgsDecoder() {
-    super("PgsDecoder");
-    buffer = new ParsableByteArray();
-    inflatedBuffer = new ParsableByteArray();
-    cueBuilder = new CueBuilder();
-  }
-
-  @Override
-  protected Subtitle decode(byte[] data, int length, boolean reset)
-      throws SubtitleDecoderException {
-    buffer.reset(data, length);
-    maybeInflateData(buffer);
-    cueBuilder.reset();
-    ArrayList<Cue> cues = new ArrayList<>();
+  @Throws(SubtitleDecoderException::class)
+  override fun decode(data: ByteArray, length: Int, reset: Boolean): Subtitle {
+    buffer.reset(data, length)
+    maybeInflateData(buffer)
+    cueBuilder.reset()
+    val cues = ArrayList<Cue>()
     while (buffer.bytesLeft() >= 3) {
-      Cue cue = readNextSection(buffer, cueBuilder);
+      val cue = readNextSection(buffer, cueBuilder)
       if (cue != null) {
-        cues.add(cue);
+        cues.add(cue)
       }
     }
-    return new PgsSubtitle(Collections.unmodifiableList(cues));
+    return PgsSubtitle(cues)
   }
 
-  private void maybeInflateData(ParsableByteArray buffer) {
-    if (buffer.bytesLeft() > 0 && buffer.peekUnsignedByte() == INFLATE_HEADER) {
+  private fun maybeInflateData(buffer: ParsableByteArray) {
+    if (buffer.bytesLeft() > 0 && buffer.peekUnsignedByte() == INFLATE_HEADER.toInt()) {
       if (inflater == null) {
-        inflater = new Inflater();
+        inflater = Inflater()
       }
       if (Util.inflate(buffer, inflatedBuffer, inflater)) {
-        buffer.reset(inflatedBuffer.getData(), inflatedBuffer.limit());
-      } // else assume data is not compressed.
+        buffer.reset(inflatedBuffer.data!!, inflatedBuffer.limit())
+      }
     }
   }
 
-  @Nullable
-  private static Cue readNextSection(ParsableByteArray buffer, CueBuilder cueBuilder) {
-    int limit = buffer.limit();
-    int sectionType = buffer.readUnsignedByte();
-    int sectionLength = buffer.readUnsignedShort();
+  private class CueBuilder {
 
-    int nextSectionPosition = buffer.getPosition() + sectionLength;
-    if (nextSectionPosition > limit) {
-      buffer.setPosition(limit);
-      return null;
-    }
+    private val bitmapData: ParsableByteArray = ParsableByteArray()
+    private val colors: IntArray = IntArray(256)
 
-    Cue cue = null;
-    switch (sectionType) {
-      case SECTION_TYPE_PALETTE:
-        cueBuilder.parsePaletteSection(buffer, sectionLength);
-        break;
-      case SECTION_TYPE_BITMAP_PICTURE:
-        cueBuilder.parseBitmapSection(buffer, sectionLength);
-        break;
-      case SECTION_TYPE_IDENTIFIER:
-        cueBuilder.parseIdentifierSection(buffer, sectionLength);
-        break;
-      case SECTION_TYPE_END:
-        cue = cueBuilder.build();
-        cueBuilder.reset();
-        break;
-      default:
-        break;
-    }
+    private var colorsSet = false
+    private var planeWidth = 0
+    private var planeHeight = 0
+    private var bitmapX = 0
+    private var bitmapY = 0
+    private var bitmapWidth = 0
+    private var bitmapHeight = 0
 
-    buffer.setPosition(nextSectionPosition);
-    return cue;
-  }
-
-  private static final class CueBuilder {
-
-    private final ParsableByteArray bitmapData;
-    private final int[] colors;
-
-    private boolean colorsSet;
-    private int planeWidth;
-    private int planeHeight;
-    private int bitmapX;
-    private int bitmapY;
-    private int bitmapWidth;
-    private int bitmapHeight;
-
-    public CueBuilder() {
-      bitmapData = new ParsableByteArray();
-      colors = new int[256];
-    }
-
-    private void parsePaletteSection(ParsableByteArray buffer, int sectionLength) {
+    fun parsePaletteSection(buffer: ParsableByteArray, sectionLength: Int) {
       if ((sectionLength % 5) != 2) {
-        // Section must be two bytes then a whole number of (index, Y, Cr, Cb, alpha) entries.
-        return;
+        return
       }
-      buffer.skipBytes(2);
+      buffer.skipBytes(2)
 
-      Arrays.fill(colors, 0);
-      int entryCount = sectionLength / 5;
-      for (int i = 0; i < entryCount; i++) {
-        int index = buffer.readUnsignedByte();
-        int y = buffer.readUnsignedByte();
-        int cr = buffer.readUnsignedByte();
-        int cb = buffer.readUnsignedByte();
-        int a = buffer.readUnsignedByte();
-        int r = (int) (y + (1.40200 * (cr - 128)));
-        int g = (int) (y - (0.34414 * (cb - 128)) - (0.71414 * (cr - 128)));
-        int b = (int) (y + (1.77200 * (cb - 128)));
+      Arrays.fill(colors, 0)
+      val entryCount = sectionLength / 5
+      for (i in 0 until entryCount) {
+        val index = buffer.readUnsignedByte()
+        val y = buffer.readUnsignedByte()
+        val cr = buffer.readUnsignedByte()
+        val cb = buffer.readUnsignedByte()
+        val a = buffer.readUnsignedByte()
+        val r = (y + (1.40200 * (cr - 128))).toInt()
+        val g = (y - (0.34414 * (cb - 128)) - (0.71414 * (cr - 128))).toInt()
+        val b = (y + (1.77200 * (cb - 128))).toInt()
         colors[index] =
-            (a << 24)
-                | (Util.constrainValue(r, 0, 255) << 16)
-                | (Util.constrainValue(g, 0, 255) << 8)
-                | Util.constrainValue(b, 0, 255);
+            (a shl 24) or
+                (Util.constrainValue(r, 0, 255) shl 16) or
+                (Util.constrainValue(g, 0, 255) shl 8) or
+                Util.constrainValue(b, 0, 255)
       }
-      colorsSet = true;
+      colorsSet = true
     }
 
-    private void parseBitmapSection(ParsableByteArray buffer, int sectionLength) {
-      if (sectionLength < 4) {
-        return;
+    fun parseBitmapSection(buffer: ParsableByteArray, sectionLength: Int) {
+      var remainingLength = sectionLength
+      if (remainingLength < 4) {
+        return
       }
-      buffer.skipBytes(3); // Id (2 bytes), version (1 byte).
-      boolean isBaseSection = (0x80 & buffer.readUnsignedByte()) != 0;
-      sectionLength -= 4;
+      buffer.skipBytes(3)
+      val isBaseSection = (0x80 and buffer.readUnsignedByte()) != 0
+      remainingLength -= 4
 
       if (isBaseSection) {
-        if (sectionLength < 7) {
-          return;
+        if (remainingLength < 7) {
+          return
         }
-        int totalLength = buffer.readUnsignedInt24();
+        val totalLength = buffer.readUnsignedInt24()
         if (totalLength < 4) {
-          return;
+          return
         }
-        bitmapWidth = buffer.readUnsignedShort();
-        bitmapHeight = buffer.readUnsignedShort();
-        bitmapData.reset(totalLength - 4);
-        sectionLength -= 7;
+        bitmapWidth = buffer.readUnsignedShort()
+        bitmapHeight = buffer.readUnsignedShort()
+        bitmapData.reset(totalLength - 4)
+        remainingLength -= 7
       }
 
-      int position = bitmapData.getPosition();
-      int limit = bitmapData.limit();
-      if (position < limit && sectionLength > 0) {
-        int bytesToRead = min(sectionLength, limit - position);
-        buffer.readBytes(bitmapData.getData(), position, bytesToRead);
-        bitmapData.setPosition(position + bytesToRead);
+      val position = bitmapData.getPosition()
+      val limit = bitmapData.limit()
+      if (position < limit && remainingLength > 0) {
+        val bytesToRead = min(remainingLength, limit - position)
+        buffer.readBytes(bitmapData.data!!, position, bytesToRead)
+        bitmapData.setPosition(position + bytesToRead)
       }
     }
 
-    private void parseIdentifierSection(ParsableByteArray buffer, int sectionLength) {
+    fun parseIdentifierSection(buffer: ParsableByteArray, sectionLength: Int) {
       if (sectionLength < 19) {
-        return;
+        return
       }
-      planeWidth = buffer.readUnsignedShort();
-      planeHeight = buffer.readUnsignedShort();
-      buffer.skipBytes(11);
-      bitmapX = buffer.readUnsignedShort();
-      bitmapY = buffer.readUnsignedShort();
+      planeWidth = buffer.readUnsignedShort()
+      planeHeight = buffer.readUnsignedShort()
+      buffer.skipBytes(11)
+      bitmapX = buffer.readUnsignedShort()
+      bitmapY = buffer.readUnsignedShort()
     }
 
-    @Nullable
-    public Cue build() {
-      if (planeWidth == 0
-          || planeHeight == 0
-          || bitmapWidth == 0
-          || bitmapHeight == 0
-          || bitmapData.limit() == 0
-          || bitmapData.getPosition() != bitmapData.limit()
-          || !colorsSet) {
-        return null;
+    fun build(): Cue? {
+      if (planeWidth == 0 ||
+          planeHeight == 0 ||
+          bitmapWidth == 0 ||
+          bitmapHeight == 0 ||
+          bitmapData.limit() == 0 ||
+          bitmapData.getPosition() != bitmapData.limit() ||
+          !colorsSet) {
+        return null
       }
-      // Build the bitmapData.
-      bitmapData.setPosition(0);
-      int[] argbBitmapData = new int[bitmapWidth * bitmapHeight];
-      int argbBitmapDataIndex = 0;
-      while (argbBitmapDataIndex < argbBitmapData.length) {
-        int colorIndex = bitmapData.readUnsignedByte();
+      bitmapData.setPosition(0)
+      val argbBitmapData = IntArray(bitmapWidth * bitmapHeight)
+      var argbBitmapDataIndex = 0
+      while (argbBitmapDataIndex < argbBitmapData.size) {
+        val colorIndex = bitmapData.readUnsignedByte()
         if (colorIndex != 0) {
-          argbBitmapData[argbBitmapDataIndex++] = colors[colorIndex];
+          argbBitmapData[argbBitmapDataIndex++] = colors[colorIndex]
         } else {
-          int switchBits = bitmapData.readUnsignedByte();
+          val switchBits = bitmapData.readUnsignedByte()
           if (switchBits != 0) {
-            int runLength =
-                (switchBits & 0x40) == 0
-                    ? (switchBits & 0x3F)
-                    : (((switchBits & 0x3F) << 8) | bitmapData.readUnsignedByte());
-            int color = (switchBits & 0x80) == 0 ? 0 : colors[bitmapData.readUnsignedByte()];
+            val runLength =
+                if ((switchBits and 0x40) == 0)
+                  (switchBits and 0x3F)
+                else (((switchBits and 0x3F) shl 8) or bitmapData.readUnsignedByte())
+            val color = if ((switchBits and 0x80) == 0) 0 else colors[bitmapData.readUnsignedByte()]
             Arrays.fill(
-                argbBitmapData, argbBitmapDataIndex, argbBitmapDataIndex + runLength, color);
-            argbBitmapDataIndex += runLength;
+                argbBitmapData, argbBitmapDataIndex, argbBitmapDataIndex + runLength, color)
+            argbBitmapDataIndex += runLength
           }
         }
       }
-      Bitmap bitmap =
-          Bitmap.createBitmap(argbBitmapData, bitmapWidth, bitmapHeight, Bitmap.Config.ARGB_8888);
-      // Build the cue.
-      return new Cue.Builder()
+      val bitmap =
+          Bitmap.createBitmap(argbBitmapData, bitmapWidth, bitmapHeight, Bitmap.Config.ARGB_8888)
+      return Cue.Builder()
           .setBitmap(bitmap)
-          .setPosition((float) bitmapX / planeWidth)
+          .setPosition(bitmapX.toFloat() / planeWidth)
           .setPositionAnchor(Cue.ANCHOR_TYPE_START)
-          .setLine((float) bitmapY / planeHeight, Cue.LINE_TYPE_FRACTION)
+          .setLine(bitmapY.toFloat() / planeHeight, Cue.LINE_TYPE_FRACTION)
           .setLineAnchor(Cue.ANCHOR_TYPE_START)
-          .setSize((float) bitmapWidth / planeWidth)
-          .setBitmapHeight((float) bitmapHeight / planeHeight)
-          .build();
+          .setSize(bitmapWidth.toFloat() / planeWidth)
+          .setBitmapHeight(bitmapHeight.toFloat() / planeHeight)
+          .build()
     }
 
-    public void reset() {
-      planeWidth = 0;
-      planeHeight = 0;
-      bitmapX = 0;
-      bitmapY = 0;
-      bitmapWidth = 0;
-      bitmapHeight = 0;
-      bitmapData.reset(0);
-      colorsSet = false;
+    fun reset() {
+      planeWidth = 0
+      planeHeight = 0
+      bitmapX = 0
+      bitmapY = 0
+      bitmapWidth = 0
+      bitmapHeight = 0
+      bitmapData.reset(0)
+      colorsSet = false
+    }
+  }
+
+  companion object {
+    private const val SECTION_TYPE_PALETTE = 0x14
+    private const val SECTION_TYPE_BITMAP_PICTURE = 0x15
+    private const val SECTION_TYPE_IDENTIFIER = 0x16
+    private const val SECTION_TYPE_END = 0x80
+
+    private const val INFLATE_HEADER: Byte = 0x78
+
+    private fun readNextSection(buffer: ParsableByteArray, cueBuilder: CueBuilder): Cue? {
+      val limit = buffer.limit()
+      val sectionType = buffer.readUnsignedByte()
+      val sectionLength = buffer.readUnsignedShort()
+
+      val nextSectionPosition = buffer.getPosition() + sectionLength
+      if (nextSectionPosition > limit) {
+        buffer.setPosition(limit)
+        return null
+      }
+
+      var cue: Cue? = null
+      when (sectionType) {
+        SECTION_TYPE_PALETTE -> cueBuilder.parsePaletteSection(buffer, sectionLength)
+        SECTION_TYPE_BITMAP_PICTURE -> cueBuilder.parseBitmapSection(buffer, sectionLength)
+        SECTION_TYPE_IDENTIFIER -> cueBuilder.parseIdentifierSection(buffer, sectionLength)
+        SECTION_TYPE_END -> {
+          cue = cueBuilder.build()
+          cueBuilder.reset()
+        }
+        else -> {}
+      }
+
+      buffer.setPosition(nextSectionPosition)
+      return cue
     }
   }
 }

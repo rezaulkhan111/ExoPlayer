@@ -13,32 +13,31 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.text;
+package com.google.android.exoplayer2.text
 
-import android.os.Bundle;
-import android.os.Parcel;
-import com.google.android.exoplayer2.util.BundleableUtil;
-import java.util.ArrayList;
-import java.util.List;
+import android.os.Bundle
+import android.os.Parcel
 
-/** Encodes data that can be decoded by {@link CueDecoder}. */
-public final class CueEncoder {
+/** Encodes data that can be decoded by [CueDecoder]. */
+class CueEncoder {
   /**
-   * Encodes an {@link List} of {@link Cue} to a byte array that can be decoded by {@link
-   * CueDecoder}.
+   * Encodes a [List] of [Cue] to a byte array that can be decoded by [CueDecoder].
    *
    * @param cues Cues to be encoded.
    * @return The serialized byte array.
    */
-  public byte[] encode(List<Cue> cues) {
-    ArrayList<Bundle> bundledCues = BundleableUtil.toBundleArrayList(cues);
-    Bundle allCuesBundle = new Bundle();
-    allCuesBundle.putParcelableArrayList(CueDecoder.BUNDLED_CUES, bundledCues);
-    Parcel parcel = Parcel.obtain();
-    parcel.writeBundle(allCuesBundle);
-    byte[] bytes = parcel.marshall();
-    parcel.recycle();
+  fun encode(cues: List<Cue>): ByteArray {
+    val bundledCues = ArrayList<Bundle>(cues.size)
+    for (i in cues.indices) {
+      bundledCues.add(cues[i].toBundle())
+    }
+    val allCuesBundle = Bundle()
+    allCuesBundle.putParcelableArrayList(CueDecoder.BUNDLED_CUES, bundledCues)
+    val parcel = Parcel.obtain()
+    parcel.writeBundle(allCuesBundle)
+    val bytes = parcel.marshall()
+    parcel.recycle()
 
-    return bytes;
+    return bytes
   }
 }

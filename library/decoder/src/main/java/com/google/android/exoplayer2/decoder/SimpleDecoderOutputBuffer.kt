@@ -13,50 +13,43 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.decoder;
+package com.google.android.exoplayer2.decoder
 
-import androidx.annotation.Nullable;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
-/** Buffer for {@link SimpleDecoder} output. */
-public class SimpleDecoderOutputBuffer extends DecoderOutputBuffer {
+/** Buffer for [SimpleDecoder] output. */
+open class SimpleDecoderOutputBuffer(
+    private val owner: Owner<SimpleDecoderOutputBuffer>
+) : DecoderOutputBuffer() {
 
-  private final Owner<SimpleDecoderOutputBuffer> owner;
-
-  @Nullable public ByteBuffer data;
-
-  public SimpleDecoderOutputBuffer(Owner<SimpleDecoderOutputBuffer> owner) {
-    this.owner = owner;
-  }
+  @JvmField var data: ByteBuffer? = null
 
   /**
    * Initializes the buffer.
    *
    * @param timeUs The presentation timestamp for the buffer, in microseconds.
    * @param size An upper bound on the size of the data that will be written to the buffer.
-   * @return The {@link #data} buffer, for convenience.
+   * @return The [data] buffer, for convenience.
    */
-  public ByteBuffer init(long timeUs, int size) {
-    this.timeUs = timeUs;
-    if (data == null || data.capacity() < size) {
-      data = ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder());
+  fun init(timeUs: Long, size: Int): ByteBuffer {
+    this.timeUs = timeUs
+    var buf = data
+    if (buf == null || buf.capacity() < size) {
+      buf = ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder())
+      data = buf
     }
-    data.position(0);
-    data.limit(size);
-    return data;
+    buf.position(0)
+    buf.limit(size)
+    return buf
   }
 
-  @Override
-  public void clear() {
-    super.clear();
-    if (data != null) {
-      data.clear();
-    }
+  override fun clear() {
+    super.clear()
+    data?.clear()
   }
 
-  @Override
-  public void release() {
-    owner.releaseOutputBuffer(this);
+  override fun release() {
+    owner.releaseOutputBuffer(this)
   }
 }

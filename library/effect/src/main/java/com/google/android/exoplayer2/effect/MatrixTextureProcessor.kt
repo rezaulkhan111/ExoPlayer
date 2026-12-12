@@ -13,516 +13,357 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.effect;
+package com.google.android.exoplayer2.effect
 
-import static com.google.android.exoplayer2.util.Assertions.checkArgument;
-import static com.google.android.exoplayer2.util.Assertions.checkState;
-
-import android.content.Context;
-import android.opengl.GLES20;
-import android.opengl.Matrix;
-import android.util.Pair;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.util.FrameProcessingException;
-import com.google.android.exoplayer2.util.GlProgram;
-import com.google.android.exoplayer2.util.GlUtil;
-import com.google.android.exoplayer2.video.ColorInfo;
-import com.google.common.collect.ImmutableList;
-import java.io.IOException;
-import java.util.Arrays;
-import java.util.List;
+import android.content.Context
+import android.opengl.GLES20
+import android.opengl.Matrix
+import android.util.Pair
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.Format
+import com.google.android.exoplayer2.util.Assertions.checkArgument
+import com.google.android.exoplayer2.util.Assertions.checkState
+import com.google.android.exoplayer2.util.FrameProcessingException
+import com.google.android.exoplayer2.util.GlProgram
+import com.google.android.exoplayer2.util.GlUtil
+import com.google.android.exoplayer2.video.ColorInfo
+import com.google.common.collect.ImmutableList
+import java.util.Arrays
 
 /**
- * Applies a sequence of {@link MatrixTransformation MatrixTransformations} in the vertex shader and
- * a sequence of {@link RgbMatrix RgbMatrices} in the fragment shader. Copies input pixels into an
- * output frame based on their locations after applying the sequence of transformation matrices.
- *
- * <p>{@link MatrixTransformation} operations are done on normalized device coordinates (-1 to 1 on
- * x, y, and z axes). Transformed vertices that are moved outside of this range after any of the
- * transformation matrices are clipped to the NDC range.
- *
- * <p>After applying all {@link RgbMatrix} instances, color values are clamped to the limits of the
- * color space (e.g. BT.709 for SDR). Intermediate results are not clamped.
- *
- * <p>The background color of the output frame will be (r=0, g=0, b=0, a=0).
- *
- * <p>Can copy frames from an external texture and apply color transformations for HDR if needed.
+ * Applies a sequence of [GlMatrixTransformation]s in the vertex shader and
+ * a sequence of [RgbMatrix]s in the fragment shader.
  */
-@SuppressWarnings("FunctionalInterfaceClash") // b/228192298
-/* package */ final class MatrixTextureProcessor extends SingleFrameGlTextureProcessor
-    implements ExternalTextureProcessor {
+internal class MatrixTextureProcessor private constructor(
+    private val glProgram: GlProgram,
+    private val matrixTransformations: ImmutableList<GlMatrixTransformation>,
+    private val rgbMatrices: ImmutableList<RgbMatrix>,
+    private val useHdr: Boolean
+) : SingleFrameGlTextureProcessor(useHdr), ExternalTextureProcessor {
 
-  private static final String VERTEX_SHADER_TRANSFORMATION_PATH =
-      "shaders/vertex_shader_transformation_es2.glsl";
-  private static final String VERTEX_SHADER_TRANSFORMATION_ES3_PATH =
-      "shaders/vertex_shader_transformation_es3.glsl";
-  private static final String FRAGMENT_SHADER_TRANSFORMATION_PATH =
-      "shaders/fragment_shader_transformation_es2.glsl";
-  private static final String FRAGMENT_SHADER_OETF_ES3_PATH =
-      "shaders/fragment_shader_oetf_es3.glsl";
-  private static final String FRAGMENT_SHADER_TRANSFORMATION_SDR_OETF_ES2_PATH =
-      "shaders/fragment_shader_transformation_sdr_oetf_es2.glsl";
-  private static final String FRAGMENT_SHADER_TRANSFORMATION_EXTERNAL_YUV_ES3_PATH =
-      "shaders/fragment_shader_transformation_external_yuv_es3.glsl";
-  private static final String FRAGMENT_SHADER_TRANSFORMATION_SDR_EXTERNAL_PATH =
-      "shaders/fragment_shader_transformation_sdr_external_es2.glsl";
-  private static final ImmutableList<float[]> NDC_SQUARE =
-      ImmutableList.of(
-          new float[] {-1, -1, 0, 1},
-          new float[] {-1, 1, 0, 1},
-          new float[] {1, 1, 0, 1},
-          new float[] {1, -1, 0, 1});
+  private val transformationMatrixCache: Array<FloatArray> = Array(matrixTransformations.size) { FloatArray(16) }
+  private val rgbMatrixCache: Array<FloatArray> = Array(rgbMatrices.size) { FloatArray(16) }
+  private val compositeTransformationMatrixArray: FloatArray = GlUtil.create4x4IdentityMatrix()
+  private val compositeRgbMatrixArray: FloatArray = GlUtil.create4x4IdentityMatrix()
+  private val tempResultMatrix: FloatArray = FloatArray(16)
 
-  // YUV to RGB color transform coefficients can be calculated from the BT.2020 specification, by
-  // inverting the RGB to YUV equations, and scaling for limited range.
-  // https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.2020-2-201510-I!!PDF-E.pdf
-  private static final float[] BT2020_FULL_RANGE_YUV_TO_RGB_COLOR_TRANSFORM_MATRIX = {
-    1.0000f, 1.0000f, 1.0000f,
-    0.0000f, -0.1646f, 1.8814f,
-    1.4746f, -0.5714f, 0.0000f
-  };
-  private static final float[] BT2020_LIMITED_RANGE_YUV_TO_RGB_COLOR_TRANSFORM_MATRIX = {
-    1.1689f, 1.1689f, 1.1689f,
-    0.0000f, -0.1881f, 2.1502f,
-    1.6853f, -0.6530f, 0.0000f,
-  };
+  private var visiblePolygon: ImmutableList<FloatArray> = NDC_SQUARE
 
-  /** The {@link MatrixTransformation MatrixTransformations} to apply. */
-  private final ImmutableList<GlMatrixTransformation> matrixTransformations;
-  /** The {@link RgbMatrix RgbMatrices} to apply. */
-  private final ImmutableList<RgbMatrix> rgbMatrices;
-  /** Whether the frame is in HDR or not. */
-  private final boolean useHdr;
-  /**
-   * The transformation matrices provided by the {@link MatrixTransformation MatrixTransformations}
-   * for the most recent frame.
-   */
-  private final float[][] transformationMatrixCache;
-  /** The RGB matrices provided by the {@link RgbMatrix RgbMatrices} for the most recent frame. */
-  private final float[][] rgbMatrixCache;
-  /**
-   * The product of the {@link #transformationMatrixCache} for the most recent frame, to be applied
-   * in the vertex shader.
-   */
-  private final float[] compositeTransformationMatrixArray;
-  /**
-   * The product of the {@link #rgbMatrixCache} for the most recent frame, to be applied in the
-   * fragment shader.
-   */
-  private final float[] compositeRgbMatrixArray;
-  /** Matrix for storing an intermediate calculation result. */
-  private final float[] tempResultMatrix;
-
-  /**
-   * A polygon in the input space chosen such that no additional clipping is needed to keep vertices
-   * inside the NDC range when applying each of the {@link #matrixTransformations}.
-   *
-   * <p>This means that this polygon and {@link #compositeTransformationMatrixArray} can be used
-   * instead of applying each of the {@link #matrixTransformations} to {@link #NDC_SQUARE} in
-   * separate shaders.
-   */
-  private ImmutableList<float[]> visiblePolygon;
-
-  private final GlProgram glProgram;
-
-  /**
-   * Creates a new instance.
-   *
-   * <p>Input and output are both intermediate optical/linear colors, and RGB BT.2020 if {@code
-   * useHdr} is {@code true} and RGB BT.709 if not.
-   *
-   * @param context The {@link Context}.
-   * @param matrixTransformations The {@link GlMatrixTransformation GlMatrixTransformations} to
-   *     apply to each frame in order. Can be empty to apply no vertex transformations.
-   * @param rgbMatrices The {@link RgbMatrix RgbMatrices} to apply to each frame in order. Can be
-   *     empty to apply no color transformations.
-   * @param useHdr Whether input and output colors are HDR.
-   * @throws FrameProcessingException If a problem occurs while reading shader files or an OpenGL
-   *     operation fails or is unsupported.
-   */
-  public static MatrixTextureProcessor create(
-      Context context,
-      List<GlMatrixTransformation> matrixTransformations,
-      List<RgbMatrix> rgbMatrices,
-      boolean useHdr)
-      throws FrameProcessingException {
-    GlProgram glProgram =
-        createGlProgram(
-            context, VERTEX_SHADER_TRANSFORMATION_PATH, FRAGMENT_SHADER_TRANSFORMATION_PATH);
-
-    // No transfer functions needed, because input and output are both optical colors.
-    // TODO(b/241902517): Add transfer functions since existing color filters may change the colors.
-    return new MatrixTextureProcessor(
-        glProgram,
-        ImmutableList.copyOf(matrixTransformations),
-        ImmutableList.copyOf(rgbMatrices),
-        useHdr);
+  override fun setTextureTransformMatrix(textureTransformMatrix: FloatArray?) {
+    glProgram.setFloatsUniform("uTexTransformationMatrix", textureTransformMatrix!!)
   }
 
-  /**
-   * Creates a new instance.
-   *
-   * <p>Input will be sampled from an external texture. The caller should use {@link
-   * #setTextureTransformMatrix(float[])} to provide the transformation matrix associated with the
-   * external texture.
-   *
-   * <p>Applies the {@code electricalColorInfo} EOTF to convert from electrical color input, to
-   * intermediate optical {@link GlTextureProcessor} color output, before {@code
-   * matrixTransformations} and {@code rgbMatrices} are applied.
-   *
-   * <p>Intermediate optical/linear colors are RGB BT.2020 if {@code electricalColorInfo} is
-   * {@linkplain ColorInfo#isTransferHdr(ColorInfo) HDR}, and RGB BT.709 if not.
-   *
-   * @param context The {@link Context}.
-   * @param matrixTransformations The {@link GlMatrixTransformation GlMatrixTransformations} to
-   *     apply to each frame in order. Can be empty to apply no vertex transformations.
-   * @param rgbMatrices The {@link RgbMatrix RgbMatrices} to apply to each frame in order. Can be
-   *     empty to apply no color transformations.
-   * @param electricalColorInfo The electrical {@link ColorInfo} describing input colors.
-   * @throws FrameProcessingException If a problem occurs while reading shader files or an OpenGL
-   *     operation fails or is unsupported.
-   */
-  public static MatrixTextureProcessor createWithExternalSamplerApplyingEotf(
-      Context context,
-      List<GlMatrixTransformation> matrixTransformations,
-      List<RgbMatrix> rgbMatrices,
-      ColorInfo electricalColorInfo)
-      throws FrameProcessingException {
-    boolean useHdr = ColorInfo.isTransferHdr(electricalColorInfo);
-    String vertexShaderFilePath =
-        useHdr ? VERTEX_SHADER_TRANSFORMATION_ES3_PATH : VERTEX_SHADER_TRANSFORMATION_PATH;
-    String fragmentShaderFilePath =
-        useHdr
-            ? FRAGMENT_SHADER_TRANSFORMATION_EXTERNAL_YUV_ES3_PATH
-            : FRAGMENT_SHADER_TRANSFORMATION_SDR_EXTERNAL_PATH;
-    GlProgram glProgram = createGlProgram(context, vertexShaderFilePath, fragmentShaderFilePath);
-
-    if (useHdr) {
-      // In HDR editing mode the decoder output is sampled in YUV.
-      if (!GlUtil.isYuvTargetExtensionSupported()) {
-        throw new FrameProcessingException(
-            "The EXT_YUV_target extension is required for HDR editing input.");
-      }
-      glProgram.setFloatsUniform(
-          "uYuvToRgbColorTransform",
-          electricalColorInfo.colorRange == C.COLOR_RANGE_FULL
-              ? BT2020_FULL_RANGE_YUV_TO_RGB_COLOR_TRANSFORM_MATRIX
-              : BT2020_LIMITED_RANGE_YUV_TO_RGB_COLOR_TRANSFORM_MATRIX);
-
-      @C.ColorTransfer int colorTransfer = electricalColorInfo.colorTransfer;
-      checkArgument(
-          colorTransfer == C.COLOR_TRANSFER_HLG || colorTransfer == C.COLOR_TRANSFER_ST2084);
-      glProgram.setIntUniform("uEotfColorTransfer", colorTransfer);
-    } else {
-      glProgram.setIntUniform("uApplyOetf", 0);
-    }
-
-    return new MatrixTextureProcessor(
-        glProgram,
-        ImmutableList.copyOf(matrixTransformations),
-        ImmutableList.copyOf(rgbMatrices),
-        useHdr);
+  override fun configure(inputWidth: Int, inputHeight: Int): Pair<Int, Int> {
+    return MatrixUtils.configureAndGetOutputSize(inputWidth, inputHeight, matrixTransformations)
   }
 
-  /**
-   * Creates a new instance.
-   *
-   * <p>Applies the {@code electricalColorInfo} OETF to convert from intermediate optical {@link
-   * GlTextureProcessor} color input, to electrical color output, after {@code
-   * matrixTransformations} and {@code rgbMatrices} are applied.
-   *
-   * <p>Intermediate optical/linear colors are RGB BT.2020 if {@code electricalColorInfo} is
-   * {@linkplain ColorInfo#isTransferHdr(ColorInfo) HDR}, and RGB BT.709 if not.
-   *
-   * @param context The {@link Context}.
-   * @param matrixTransformations The {@link GlMatrixTransformation GlMatrixTransformations} to
-   *     apply to each frame in order. Can be empty to apply no vertex transformations.
-   * @param rgbMatrices The {@link RgbMatrix RgbMatrices} to apply to each frame in order. Can be
-   *     empty to apply no color transformations.
-   * @param electricalColorInfo The electrical {@link ColorInfo} describing output colors.
-   * @throws FrameProcessingException If a problem occurs while reading shader files or an OpenGL
-   *     operation fails or is unsupported.
-   */
-  public static MatrixTextureProcessor createApplyingOetf(
-      Context context,
-      List<GlMatrixTransformation> matrixTransformations,
-      List<RgbMatrix> rgbMatrices,
-      ColorInfo electricalColorInfo)
-      throws FrameProcessingException {
-    boolean useHdr = ColorInfo.isTransferHdr(electricalColorInfo);
-    String vertexShaderFilePath =
-        useHdr ? VERTEX_SHADER_TRANSFORMATION_ES3_PATH : VERTEX_SHADER_TRANSFORMATION_PATH;
-    String fragmentShaderFilePath =
-        useHdr ? FRAGMENT_SHADER_OETF_ES3_PATH : FRAGMENT_SHADER_TRANSFORMATION_SDR_OETF_ES2_PATH;
-    GlProgram glProgram = createGlProgram(context, vertexShaderFilePath, fragmentShaderFilePath);
-
-    if (useHdr) {
-      @C.ColorTransfer int colorTransfer = electricalColorInfo.colorTransfer;
-      checkArgument(
-          colorTransfer == C.COLOR_TRANSFER_HLG || colorTransfer == C.COLOR_TRANSFER_ST2084);
-      glProgram.setIntUniform("uOetfColorTransfer", colorTransfer);
-    }
-
-    return new MatrixTextureProcessor(
-        glProgram,
-        ImmutableList.copyOf(matrixTransformations),
-        ImmutableList.copyOf(rgbMatrices),
-        useHdr);
-  }
-
-  /**
-   * Creates a new instance.
-   *
-   * <p>Input will be sampled from an external texture. The caller should use {@link
-   * #setTextureTransformMatrix(float[])} to provide the transformation matrix associated with the
-   * external texture.
-   *
-   * <p>Applies the EOTF, {@code matrixTransformations}, {@code rgbMatrices}, then the OETF, to
-   * convert from and to input and output electrical colors.
-   *
-   * @param context The {@link Context}.
-   * @param matrixTransformations The {@link GlMatrixTransformation GlMatrixTransformations} to
-   *     apply to each frame in order. Can be empty to apply no vertex transformations.
-   * @param rgbMatrices The {@link RgbMatrix RgbMatrices} to apply to each frame in order. Can be
-   *     empty to apply no color transformations.
-   * @param electricalColorInfo The electrical {@link ColorInfo} describing input and output colors.
-   * @throws FrameProcessingException If a problem occurs while reading shader files or an OpenGL
-   *     operation fails or is unsupported.
-   */
-  public static MatrixTextureProcessor createWithExternalSamplerApplyingEotfThenOetf(
-      Context context,
-      List<GlMatrixTransformation> matrixTransformations,
-      List<RgbMatrix> rgbMatrices,
-      ColorInfo electricalColorInfo)
-      throws FrameProcessingException {
-    boolean useHdr = ColorInfo.isTransferHdr(electricalColorInfo);
-    String vertexShaderFilePath =
-        useHdr ? VERTEX_SHADER_TRANSFORMATION_ES3_PATH : VERTEX_SHADER_TRANSFORMATION_PATH;
-    String fragmentShaderFilePath =
-        useHdr
-            ? FRAGMENT_SHADER_TRANSFORMATION_EXTERNAL_YUV_ES3_PATH
-            : FRAGMENT_SHADER_TRANSFORMATION_SDR_EXTERNAL_PATH;
-    GlProgram glProgram = createGlProgram(context, vertexShaderFilePath, fragmentShaderFilePath);
-
-    if (useHdr) {
-      // In HDR editing mode the decoder output is sampled in YUV.
-      if (!GlUtil.isYuvTargetExtensionSupported()) {
-        throw new FrameProcessingException(
-            "The EXT_YUV_target extension is required for HDR editing input.");
-      }
-      glProgram.setFloatsUniform(
-          "uYuvToRgbColorTransform",
-          electricalColorInfo.colorRange == C.COLOR_RANGE_FULL
-              ? BT2020_FULL_RANGE_YUV_TO_RGB_COLOR_TRANSFORM_MATRIX
-              : BT2020_LIMITED_RANGE_YUV_TO_RGB_COLOR_TRANSFORM_MATRIX);
-
-      // No transfer functions needed, because the EOTF and OETF cancel out.
-      glProgram.setIntUniform("uEotfColorTransfer", Format.NO_VALUE);
-    } else {
-      glProgram.setIntUniform("uApplyOetf", 1);
-    }
-
-    return new MatrixTextureProcessor(
-        glProgram,
-        ImmutableList.copyOf(matrixTransformations),
-        ImmutableList.copyOf(rgbMatrices),
-        useHdr);
-  }
-
-  /**
-   * Creates a new instance.
-   *
-   * @param glProgram The {@link GlProgram}.
-   * @param matrixTransformations The {@link GlMatrixTransformation GlMatrixTransformations} to
-   *     apply to each frame in order. Can be empty to apply no vertex transformations.
-   * @param rgbMatrices The {@link RgbMatrix RgbMatrices} to apply to each frame in order. Can be
-   *     empty to apply no color transformations.
-   * @param useHdr Whether to process the input as an HDR signal. Using HDR requires the {@code
-   *     EXT_YUV_target} OpenGL extension.
-   */
-  private MatrixTextureProcessor(
-      GlProgram glProgram,
-      ImmutableList<GlMatrixTransformation> matrixTransformations,
-      ImmutableList<RgbMatrix> rgbMatrices,
-      boolean useHdr) {
-    super(useHdr);
-    this.glProgram = glProgram;
-    this.matrixTransformations = matrixTransformations;
-    this.rgbMatrices = rgbMatrices;
-    this.useHdr = useHdr;
-
-    transformationMatrixCache = new float[matrixTransformations.size()][16];
-    rgbMatrixCache = new float[rgbMatrices.size()][16];
-    compositeTransformationMatrixArray = GlUtil.create4x4IdentityMatrix();
-    compositeRgbMatrixArray = GlUtil.create4x4IdentityMatrix();
-    tempResultMatrix = new float[16];
-    visiblePolygon = NDC_SQUARE;
-  }
-
-  private static GlProgram createGlProgram(
-      Context context, String vertexShaderFilePath, String fragmentShaderFilePath)
-      throws FrameProcessingException {
-
-    GlProgram glProgram;
-    try {
-      glProgram = new GlProgram(context, vertexShaderFilePath, fragmentShaderFilePath);
-    } catch (IOException | GlUtil.GlException e) {
-      throw new FrameProcessingException(e);
-    }
-
-    float[] identityMatrix = GlUtil.create4x4IdentityMatrix();
-    glProgram.setFloatsUniform("uTexTransformationMatrix", identityMatrix);
-    return glProgram;
-  }
-
-  @Override
-  public void setTextureTransformMatrix(float[] textureTransformMatrix) {
-    glProgram.setFloatsUniform("uTexTransformationMatrix", textureTransformMatrix);
-  }
-
-  @Override
-  public Pair<Integer, Integer> configure(int inputWidth, int inputHeight) {
-    return MatrixUtils.configureAndGetOutputSize(inputWidth, inputHeight, matrixTransformations);
-  }
-
-  @Override
-  public void drawFrame(int inputTexId, long presentationTimeUs) throws FrameProcessingException {
-    updateCompositeRgbaMatrixArray(presentationTimeUs);
-    updateCompositeTransformationMatrixAndVisiblePolygon(presentationTimeUs);
-    if (visiblePolygon.size() < 3) {
-      return; // Need at least three visible vertices for a triangle.
+  @Throws(FrameProcessingException::class)
+  override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+    updateCompositeRgbaMatrixArray(presentationTimeUs)
+    updateCompositeTransformationMatrixAndVisiblePolygon(presentationTimeUs)
+    if (visiblePolygon.size < 3) {
+      return
     }
 
     try {
-      glProgram.use();
-      glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, /* texUnitIndex= */ 0);
-      glProgram.setFloatsUniform("uTransformationMatrix", compositeTransformationMatrixArray);
-      glProgram.setFloatsUniform("uRgbMatrix", compositeRgbMatrixArray);
+      glProgram.use()
+      glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, /* texUnitIndex= */ 0)
+      glProgram.setFloatsUniform("uTransformationMatrix", compositeTransformationMatrixArray)
+      glProgram.setFloatsUniform("uRgbMatrix", compositeRgbMatrixArray)
       glProgram.setBufferAttribute(
           "aFramePosition",
           GlUtil.createVertexBuffer(visiblePolygon),
-          GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE);
-      glProgram.bindAttributesAndUniforms();
+          GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
+      glProgram.bindAttributesAndUniforms()
       GLES20.glDrawArrays(
-          GLES20.GL_TRIANGLE_FAN, /* first= */ 0, /* count= */ visiblePolygon.size());
-      GlUtil.checkGlError();
-    } catch (GlUtil.GlException e) {
-      throw new FrameProcessingException(e, presentationTimeUs);
+          GLES20.GL_TRIANGLE_FAN, /* first= */ 0, /* count= */ visiblePolygon.size)
+      GlUtil.checkGlError()
+    } catch (e: GlUtil.GlException) {
+      throw FrameProcessingException(e, presentationTimeUs)
     }
   }
 
-  @Override
-  public void release() throws FrameProcessingException {
-    super.release();
+  @Throws(FrameProcessingException::class)
+  override fun release() {
+    super.release()
     try {
-      glProgram.delete();
-    } catch (GlUtil.GlException e) {
-      throw new FrameProcessingException(e);
+      glProgram.delete()
+    } catch (e: GlUtil.GlException) {
+      throw FrameProcessingException(e)
     }
   }
 
-  /**
-   * Updates {@link #compositeTransformationMatrixArray} and {@link #visiblePolygon} based on the
-   * given frame timestamp.
-   */
-  private void updateCompositeTransformationMatrixAndVisiblePolygon(long presentationTimeUs) {
-    float[][] matricesAtPresentationTime = new float[matrixTransformations.size()][16];
-    for (int i = 0; i < matrixTransformations.size(); i++) {
-      matricesAtPresentationTime[i] =
-          matrixTransformations.get(i).getGlMatrixArray(presentationTimeUs);
+  private fun updateCompositeTransformationMatrixAndVisiblePolygon(presentationTimeUs: Long) {
+    val matricesAtPresentationTime = Array(matrixTransformations.size) { FloatArray(16) }
+    for (i in 0 until matrixTransformations.size) {
+      matricesAtPresentationTime[i] = matrixTransformations[i].getGlMatrixArray(presentationTimeUs)!!
     }
 
     if (!updateMatrixCache(transformationMatrixCache, matricesAtPresentationTime)) {
-      return;
+      return
     }
 
-    // Compute the compositeTransformationMatrix and transform and clip the visiblePolygon for each
-    // MatrixTransformation's matrix.
-    GlUtil.setToIdentity(compositeTransformationMatrixArray);
-    visiblePolygon = NDC_SQUARE;
-    for (float[] transformationMatrix : transformationMatrixCache) {
+    GlUtil.setToIdentity(compositeTransformationMatrixArray)
+    visiblePolygon = NDC_SQUARE
+    for (transformationMatrix in transformationMatrixCache) {
       Matrix.multiplyMM(
-          /* result= */ tempResultMatrix,
-          /* resultOffset= */ 0,
-          /* lhs= */ transformationMatrix,
-          /* lhsOffset= */ 0,
-          /* rhs= */ compositeTransformationMatrixArray,
-          /* rhsOffset= */ 0);
+          tempResultMatrix,
+          0,
+          transformationMatrix,
+          0,
+          compositeTransformationMatrixArray,
+          0)
       System.arraycopy(
-          /* src= */ tempResultMatrix,
-          /* srcPos= */ 0,
-          /* dest= */ compositeTransformationMatrixArray,
-          /* destPost= */ 0,
-          /* length= */ tempResultMatrix.length);
+          tempResultMatrix,
+          0,
+          compositeTransformationMatrixArray,
+          0,
+          tempResultMatrix.size)
       visiblePolygon =
           MatrixUtils.clipConvexPolygonToNdcRange(
-              MatrixUtils.transformPoints(transformationMatrix, visiblePolygon));
-      if (visiblePolygon.size() < 3) {
-        // Can ignore remaining matrices as there are not enough vertices left to form a polygon.
-        return;
+              MatrixUtils.transformPoints(transformationMatrix, visiblePolygon))
+      if (visiblePolygon.size < 3) {
+        return
       }
     }
-    // Calculate the input frame vertices corresponding to the output frame's visible polygon.
     Matrix.invertM(
         tempResultMatrix,
-        /* mInvOffset= */ 0,
+        0,
         compositeTransformationMatrixArray,
-        /* mOffset= */ 0);
-    visiblePolygon = MatrixUtils.transformPoints(tempResultMatrix, visiblePolygon);
+        0)
+    visiblePolygon = MatrixUtils.transformPoints(tempResultMatrix, visiblePolygon)
   }
 
-  /** Updates {@link #compositeRgbMatrixArray} based on the given frame timestamp. */
-  private void updateCompositeRgbaMatrixArray(long presentationTimeUs) {
-    float[][] matricesCurrTimestamp = new float[rgbMatrices.size()][16];
-    for (int i = 0; i < rgbMatrices.size(); i++) {
-      matricesCurrTimestamp[i] = rgbMatrices.get(i).getMatrix(presentationTimeUs, useHdr);
+  private fun updateCompositeRgbaMatrixArray(presentationTimeUs: Long) {
+    val matricesCurrTimestamp = Array(rgbMatrices.size) { FloatArray(16) }
+    for (i in 0 until rgbMatrices.size) {
+      matricesCurrTimestamp[i] = rgbMatrices[i].getMatrix(presentationTimeUs, useHdr)!!
     }
 
     if (!updateMatrixCache(rgbMatrixCache, matricesCurrTimestamp)) {
-      return;
+      return
     }
 
-    for (int i = 0; i < rgbMatrices.size(); i++) {
+    for (i in 0 until rgbMatrices.size) {
       Matrix.multiplyMM(
-          /* result= */ tempResultMatrix,
-          /* resultOffset= */ 0,
-          /* lhs= */ rgbMatrices.get(i).getMatrix(presentationTimeUs, useHdr),
-          /* lhsOffset= */ 0,
-          /* rhs= */ compositeRgbMatrixArray,
-          /* rhsOffset= */ 0);
+          tempResultMatrix,
+          0,
+          rgbMatrices[i].getMatrix(presentationTimeUs, useHdr),
+          0,
+          compositeRgbMatrixArray,
+          0)
       System.arraycopy(
-          /* src= */ tempResultMatrix,
-          /* srcPos= */ 0,
-          /* dest= */ compositeRgbMatrixArray,
-          /* destPost= */ 0,
-          /* length= */ tempResultMatrix.length);
+          tempResultMatrix,
+          0,
+          compositeRgbMatrixArray,
+          0,
+          tempResultMatrix.size)
     }
   }
 
-  /**
-   * Updates the {@code cachedMatrices} with the {@code newMatrices}. Returns whether a matrix has
-   * changed inside the cache.
-   *
-   * @param cachedMatrices The existing cached matrices. Gets updated if it is out of date.
-   * @param newMatrices The new matrices to compare the cached matrices against.
-   */
-  private static boolean updateMatrixCache(float[][] cachedMatrices, float[][] newMatrices) {
-    boolean matrixChanged = false;
-    for (int i = 0; i < cachedMatrices.length; i++) {
-      float[] cachedMatrix = cachedMatrices[i];
-      float[] newMatrix = newMatrices[i];
-      if (!Arrays.equals(cachedMatrix, newMatrix)) {
-        checkState(newMatrix.length == 16, "A 4x4 transformation matrix must have 16 elements");
-        System.arraycopy(
-            /* src= */ newMatrix,
-            /* srcPos= */ 0,
-            /* dest= */ cachedMatrix,
-            /* destPost= */ 0,
-            /* length= */ newMatrix.length);
-        matrixChanged = true;
-      }
+  companion object {
+
+    private const val VERTEX_SHADER_TRANSFORMATION_PATH =
+        "shaders/vertex_shader_transformation_es2.glsl"
+    private const val VERTEX_SHADER_TRANSFORMATION_ES3_PATH =
+        "shaders/vertex_shader_transformation_es3.glsl"
+    private const val FRAGMENT_SHADER_TRANSFORMATION_PATH =
+        "shaders/fragment_shader_transformation_es2.glsl"
+    private const val FRAGMENT_SHADER_OETF_ES3_PATH =
+        "shaders/fragment_shader_oetf_es3.glsl"
+    private const val FRAGMENT_SHADER_TRANSFORMATION_SDR_OETF_ES2_PATH =
+        "shaders/fragment_shader_transformation_sdr_oetf_es2.glsl"
+    private const val FRAGMENT_SHADER_TRANSFORMATION_EXTERNAL_YUV_ES3_PATH =
+        "shaders/fragment_shader_transformation_external_yuv_es3.glsl"
+    private const val FRAGMENT_SHADER_TRANSFORMATION_SDR_EXTERNAL_PATH =
+        "shaders/fragment_shader_transformation_sdr_external_es2.glsl"
+
+    private val NDC_SQUARE =
+        ImmutableList.of(
+            floatArrayOf(-1f, -1f, 0f, 1f),
+            floatArrayOf(-1f, 1f, 0f, 1f),
+            floatArrayOf(1f, 1f, 0f, 1f),
+            floatArrayOf(1f, -1f, 0f, 1f)
+        )
+
+    private val BT2020_FULL_RANGE_YUV_TO_RGB_COLOR_TRANSFORM_MATRIX = floatArrayOf(
+        1.0000f, 1.0000f, 1.0000f,
+        0.0000f, -0.1646f, 1.8814f,
+        1.4746f, -0.5714f, 0.0000f
+    )
+
+    private val BT2020_LIMITED_RANGE_YUV_TO_RGB_COLOR_TRANSFORM_MATRIX = floatArrayOf(
+        1.1689f, 1.1689f, 1.1689f,
+        0.0000f, -0.1881f, 2.1502f,
+        1.6853f, -0.6530f, 0.0000f
+    )
+
+    @JvmStatic
+    @Throws(FrameProcessingException::class)
+    fun create(
+        context: Context,
+        matrixTransformations: List<GlMatrixTransformation>,
+        rgbMatrices: List<RgbMatrix>,
+        useHdr: Boolean
+    ): MatrixTextureProcessor {
+      val glProgram =
+          createGlProgram(
+              context, VERTEX_SHADER_TRANSFORMATION_PATH, FRAGMENT_SHADER_TRANSFORMATION_PATH)
+
+      return MatrixTextureProcessor(
+          glProgram,
+          ImmutableList.copyOf(matrixTransformations),
+          ImmutableList.copyOf(rgbMatrices),
+          useHdr)
     }
-    return matrixChanged;
+
+    @JvmStatic
+    @Throws(FrameProcessingException::class)
+    fun createWithExternalSamplerApplyingEotf(
+        context: Context,
+        matrixTransformations: List<GlMatrixTransformation>,
+        rgbMatrices: List<RgbMatrix>,
+        electricalColorInfo: ColorInfo
+    ): MatrixTextureProcessor {
+      val useHdr = ColorInfo.isTransferHdr(electricalColorInfo)
+      val vertexShaderFilePath =
+          if (useHdr) VERTEX_SHADER_TRANSFORMATION_ES3_PATH else VERTEX_SHADER_TRANSFORMATION_PATH
+      val fragmentShaderFilePath =
+          if (useHdr)
+            FRAGMENT_SHADER_TRANSFORMATION_EXTERNAL_YUV_ES3_PATH
+          else FRAGMENT_SHADER_TRANSFORMATION_SDR_EXTERNAL_PATH
+      val glProgram = createGlProgram(context, vertexShaderFilePath, fragmentShaderFilePath)
+
+      if (useHdr) {
+        if (!GlUtil.isYuvTargetExtensionSupported) {
+          throw FrameProcessingException(
+              "The EXT_YUV_target extension is required for HDR editing input.")
+        }
+        glProgram.setFloatsUniform(
+            "uYuvToRgbColorTransform",
+            if (electricalColorInfo.colorRange == C.COLOR_RANGE_FULL)
+              BT2020_FULL_RANGE_YUV_TO_RGB_COLOR_TRANSFORM_MATRIX
+            else BT2020_LIMITED_RANGE_YUV_TO_RGB_COLOR_TRANSFORM_MATRIX)
+
+        val colorTransfer = electricalColorInfo.colorTransfer
+        checkArgument(
+            colorTransfer == C.COLOR_TRANSFER_HLG || colorTransfer == C.COLOR_TRANSFER_ST2084)
+        glProgram.setIntUniform("uEotfColorTransfer", colorTransfer)
+      } else {
+        glProgram.setIntUniform("uApplyOetf", 0)
+      }
+
+      return MatrixTextureProcessor(
+          glProgram,
+          ImmutableList.copyOf(matrixTransformations),
+          ImmutableList.copyOf(rgbMatrices),
+          useHdr)
+    }
+
+    @JvmStatic
+    @Throws(FrameProcessingException::class)
+    fun createApplyingOetf(
+        context: Context,
+        matrixTransformations: List<GlMatrixTransformation>,
+        rgbMatrices: List<RgbMatrix>,
+        electricalColorInfo: ColorInfo
+    ): MatrixTextureProcessor {
+      val useHdr = ColorInfo.isTransferHdr(electricalColorInfo)
+      val vertexShaderFilePath =
+          if (useHdr) VERTEX_SHADER_TRANSFORMATION_ES3_PATH else VERTEX_SHADER_TRANSFORMATION_PATH
+      val fragmentShaderFilePath =
+          if (useHdr) FRAGMENT_SHADER_OETF_ES3_PATH else FRAGMENT_SHADER_TRANSFORMATION_SDR_OETF_ES2_PATH
+      val glProgram = createGlProgram(context, vertexShaderFilePath, fragmentShaderFilePath)
+
+      if (useHdr) {
+        val colorTransfer = electricalColorInfo.colorTransfer
+        checkArgument(
+            colorTransfer == C.COLOR_TRANSFER_HLG || colorTransfer == C.COLOR_TRANSFER_ST2084)
+        glProgram.setIntUniform("uOetfColorTransfer", colorTransfer)
+      }
+
+      return MatrixTextureProcessor(
+          glProgram,
+          ImmutableList.copyOf(matrixTransformations),
+          ImmutableList.copyOf(rgbMatrices),
+          useHdr)
+    }
+
+    @JvmStatic
+    @Throws(FrameProcessingException::class)
+    fun createWithExternalSamplerApplyingEotfThenOetf(
+        context: Context,
+        matrixTransformations: List<GlMatrixTransformation>,
+        rgbMatrices: List<RgbMatrix>,
+        electricalColorInfo: ColorInfo
+    ): MatrixTextureProcessor {
+      val useHdr = ColorInfo.isTransferHdr(electricalColorInfo)
+      val vertexShaderFilePath =
+          if (useHdr) VERTEX_SHADER_TRANSFORMATION_ES3_PATH else VERTEX_SHADER_TRANSFORMATION_PATH
+      val fragmentShaderFilePath =
+          if (useHdr)
+            FRAGMENT_SHADER_TRANSFORMATION_EXTERNAL_YUV_ES3_PATH
+          else FRAGMENT_SHADER_TRANSFORMATION_SDR_EXTERNAL_PATH
+      val glProgram = createGlProgram(context, vertexShaderFilePath, fragmentShaderFilePath)
+
+      if (useHdr) {
+        if (!GlUtil.isYuvTargetExtensionSupported) {
+          throw FrameProcessingException(
+              "The EXT_YUV_target extension is required for HDR editing input.")
+        }
+        glProgram.setFloatsUniform(
+            "uYuvToRgbColorTransform",
+            if (electricalColorInfo.colorRange == C.COLOR_RANGE_FULL)
+              BT2020_FULL_RANGE_YUV_TO_RGB_COLOR_TRANSFORM_MATRIX
+            else BT2020_LIMITED_RANGE_YUV_TO_RGB_COLOR_TRANSFORM_MATRIX)
+
+        glProgram.setIntUniform("uEotfColorTransfer", Format.NO_VALUE)
+      } else {
+        glProgram.setIntUniform("uApplyOetf", 1)
+      }
+
+      return MatrixTextureProcessor(
+          glProgram,
+          ImmutableList.copyOf(matrixTransformations),
+          ImmutableList.copyOf(rgbMatrices),
+          useHdr)
+    }
+
+    @Throws(FrameProcessingException::class)
+    private fun createGlProgram(
+        context: Context,
+        vertexShaderFilePath: String,
+        fragmentShaderFilePath: String
+    ): GlProgram {
+      val glProgram: GlProgram
+      try {
+        glProgram = GlProgram(context, vertexShaderFilePath, fragmentShaderFilePath)
+      } catch (e: Exception) {
+        throw FrameProcessingException(e)
+      }
+
+      val identityMatrix = GlUtil.create4x4IdentityMatrix()
+      glProgram.setFloatsUniform("uTexTransformationMatrix", identityMatrix)
+      return glProgram
+    }
+
+    private fun updateMatrixCache(cachedMatrices: Array<FloatArray>, newMatrices: Array<FloatArray>): Boolean {
+      var matrixChanged = false
+      for (i in 0 until cachedMatrices.size) {
+        val cachedMatrix = cachedMatrices[i]
+        val newMatrix = newMatrices[i]
+        if (!Arrays.equals(cachedMatrix, newMatrix)) {
+          checkState(newMatrix.size == 16, "A 4x4 transformation matrix must have 16 elements")
+          System.arraycopy(
+              newMatrix,
+              0,
+              cachedMatrix,
+              0,
+              newMatrix.size)
+          matrixChanged = true
+        }
+      }
+      return matrixChanged
+    }
   }
 }

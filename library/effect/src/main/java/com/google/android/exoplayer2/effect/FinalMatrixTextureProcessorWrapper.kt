@@ -13,474 +13,389 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.effect;
+package com.google.android.exoplayer2.effect
 
-import static com.google.android.exoplayer2.util.Assertions.checkState;
-import static com.google.android.exoplayer2.util.Assertions.checkStateNotNull;
-
-import android.content.Context;
-import android.opengl.EGL14;
-import android.opengl.EGLContext;
-import android.opengl.EGLDisplay;
-import android.opengl.EGLExt;
-import android.opengl.EGLSurface;
-import android.opengl.GLES20;
-import android.util.Pair;
-import android.view.Surface;
-import android.view.SurfaceHolder;
-import android.view.SurfaceView;
-import androidx.annotation.GuardedBy;
-import androidx.annotation.Nullable;
-import androidx.annotation.WorkerThread;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.util.DebugViewProvider;
-import com.google.android.exoplayer2.util.FrameProcessingException;
-import com.google.android.exoplayer2.util.FrameProcessor;
-import com.google.android.exoplayer2.util.GlUtil;
-import com.google.android.exoplayer2.util.Log;
-import com.google.android.exoplayer2.util.SurfaceInfo;
-import com.google.android.exoplayer2.util.Util;
-import com.google.android.exoplayer2.video.ColorInfo;
-import com.google.common.collect.ImmutableList;
-import java.util.Queue;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import org.checkerframework.checker.nullness.qual.EnsuresNonNullIf;
-import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+import android.content.Context
+import android.opengl.EGL14
+import android.opengl.EGLContext
+import android.opengl.EGLDisplay
+import android.opengl.EGLExt
+import android.opengl.EGLSurface
+import android.opengl.GLES20
+import android.util.Pair
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import androidx.annotation.GuardedBy
+import androidx.annotation.WorkerThread
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.util.Assertions.checkState
+import com.google.android.exoplayer2.util.Assertions.checkStateNotNull
+import com.google.android.exoplayer2.util.DebugViewProvider
+import com.google.android.exoplayer2.util.FrameProcessingException
+import com.google.android.exoplayer2.util.FrameProcessor
+import com.google.android.exoplayer2.util.GlUtil
+import com.google.android.exoplayer2.util.Log
+import com.google.android.exoplayer2.util.SurfaceInfo
+import com.google.android.exoplayer2.util.Util
+import com.google.android.exoplayer2.video.ColorInfo
+import com.google.common.collect.ImmutableList
+import java.util.Queue
+import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
- * Wrapper around a {@link GlTextureProcessor} that writes to the provided output surface and
- * optional debug surface view.
- *
- * <p>The wrapped {@link GlTextureProcessor} applies the {@link GlMatrixTransformation} and {@link
- * RgbMatrix} instances passed to the constructor, followed by any transformations needed to convert
- * the frames to the dimensions specified by the provided {@link SurfaceInfo}.
- *
- * <p>This wrapper is used for the final {@link GlTextureProcessor} instance in the chain of {@link
- * GlTextureProcessor} instances used by {@link FrameProcessor}.
+ * Wrapper around a [GlTextureProcessor] that writes to the provided output surface and optional debug surface view.
  */
-/* package */ final class FinalMatrixTextureProcessorWrapper implements ExternalTextureProcessor {
+internal class FinalMatrixTextureProcessorWrapper(
+    private val context: Context,
+    private val eglDisplay: EGLDisplay,
+    private val eglContext: EGLContext,
+    private val matrixTransformations: ImmutableList<GlMatrixTransformation>,
+    private val rgbMatrices: ImmutableList<RgbMatrix>,
+    private val frameProcessorListener: FrameProcessor.Listener,
+    private val debugViewProvider: DebugViewProvider,
+    private val sampleFromExternalTexture: Boolean,
+    private val colorInfo: ColorInfo,
+    private val releaseFramesAutomatically: Boolean
+) : ExternalTextureProcessor {
 
-  private static final String TAG = "FinalProcessorWrapper";
+  private val textureTransformMatrix: FloatArray = GlUtil.create4x4IdentityMatrix()
+  private val streamOffsetUsQueue: Queue<Long> = ConcurrentLinkedQueue()
+  private val availableFrames: Queue<Pair<TextureInfo, Long>> = ConcurrentLinkedQueue()
 
-  private final Context context;
-  private final ImmutableList<GlMatrixTransformation> matrixTransformations;
-  private final ImmutableList<RgbMatrix> rgbMatrices;
-  private final EGLDisplay eglDisplay;
-  private final EGLContext eglContext;
-  private final DebugViewProvider debugViewProvider;
-  private final FrameProcessor.Listener frameProcessorListener;
-  private final boolean sampleFromExternalTexture;
-  private final ColorInfo colorInfo;
-  private final boolean releaseFramesAutomatically;
-  private final float[] textureTransformMatrix;
-  private final Queue<Long> streamOffsetUsQueue;
-  private final Queue<Pair<TextureInfo, Long>> availableFrames;
+  private var inputWidth = 0
+  private var inputHeight = 0
+  private var matrixTextureProcessor: MatrixTextureProcessor? = null
+  private var debugSurfaceViewWrapper: SurfaceViewWrapper? = null
+  private var inputListener: GlTextureProcessor.InputListener = object : GlTextureProcessor.InputListener {}
+  private var outputSizeBeforeSurfaceTransformation: Pair<Int, Int>? = null
+  private var debugSurfaceView: SurfaceView? = null
 
-  private int inputWidth;
-  private int inputHeight;
-  @Nullable private MatrixTextureProcessor matrixTextureProcessor;
-  @Nullable private SurfaceViewWrapper debugSurfaceViewWrapper;
-  private InputListener inputListener;
-  private @MonotonicNonNull Pair<Integer, Integer> outputSizeBeforeSurfaceTransformation;
-  @Nullable private SurfaceView debugSurfaceView;
-
-  private volatile boolean outputSizeOrRotationChanged;
-
-  @GuardedBy("this")
-  @Nullable
-  private SurfaceInfo outputSurfaceInfo;
+  @Volatile
+  private var outputSizeOrRotationChanged = false
 
   @GuardedBy("this")
-  @Nullable
-  private EGLSurface outputEglSurface;
+  private var outputSurfaceInfo: SurfaceInfo? = null
 
-  public FinalMatrixTextureProcessorWrapper(
-      Context context,
-      EGLDisplay eglDisplay,
-      EGLContext eglContext,
-      ImmutableList<GlMatrixTransformation> matrixTransformations,
-      ImmutableList<RgbMatrix> rgbMatrices,
-      FrameProcessor.Listener frameProcessorListener,
-      DebugViewProvider debugViewProvider,
-      boolean sampleFromExternalTexture,
-      ColorInfo colorInfo,
-      boolean releaseFramesAutomatically) {
-    this.context = context;
-    this.matrixTransformations = matrixTransformations;
-    this.rgbMatrices = rgbMatrices;
-    this.eglDisplay = eglDisplay;
-    this.eglContext = eglContext;
-    this.debugViewProvider = debugViewProvider;
-    this.frameProcessorListener = frameProcessorListener;
-    this.sampleFromExternalTexture = sampleFromExternalTexture;
-    this.colorInfo = colorInfo;
-    this.releaseFramesAutomatically = releaseFramesAutomatically;
+  @GuardedBy("this")
+  private var outputEglSurface: EGLSurface? = null
 
-    textureTransformMatrix = GlUtil.create4x4IdentityMatrix();
-    streamOffsetUsQueue = new ConcurrentLinkedQueue<>();
-    inputListener = new InputListener() {};
-    availableFrames = new ConcurrentLinkedQueue<>();
+  override fun setInputListener(inputListener: GlTextureProcessor.InputListener?) {
+    this.inputListener = inputListener ?: object : GlTextureProcessor.InputListener {}
+    this.inputListener.onReadyToAcceptInputFrame()
   }
 
-  @Override
-  public void setInputListener(InputListener inputListener) {
-    this.inputListener = inputListener;
-    inputListener.onReadyToAcceptInputFrame();
+  override fun setOutputListener(outputListener: GlTextureProcessor.OutputListener?) {
+    throw UnsupportedOperationException()
   }
 
-  @Override
-  public void setOutputListener(OutputListener outputListener) {
-    // The FrameProcessor.Listener passed to the constructor is used for output-related events.
-    throw new UnsupportedOperationException();
+  override fun setErrorListener(errorListener: GlTextureProcessor.ErrorListener?) {
+    throw UnsupportedOperationException()
   }
 
-  @Override
-  public void setErrorListener(ErrorListener errorListener) {
-    // The FrameProcessor.Listener passed to the constructor is used for errors.
-    throw new UnsupportedOperationException();
-  }
-
-  @Override
-  public void queueInputFrame(TextureInfo inputTexture, long presentationTimeUs) {
-    long streamOffsetUs =
-        checkStateNotNull(streamOffsetUsQueue.peek(), "No input stream specified.");
-    long offsetPresentationTimeUs = presentationTimeUs + streamOffsetUs;
-    frameProcessorListener.onOutputFrameAvailable(offsetPresentationTimeUs);
+  override fun queueInputFrame(inputTexture: TextureInfo?, presentationTimeUs: Long) {
+    val inputTex = checkNotNull(inputTexture)
+    val streamOffsetUs = checkStateNotNull(streamOffsetUsQueue.peek(), "No input stream specified.")!!
+    val offsetPresentationTimeUs = presentationTimeUs + streamOffsetUs
+    frameProcessorListener.onOutputFrameAvailable(offsetPresentationTimeUs)
     if (releaseFramesAutomatically) {
       renderFrameToSurfaces(
-          inputTexture, presentationTimeUs, /* releaseTimeNs= */ offsetPresentationTimeUs * 1000);
+          inputTex, presentationTimeUs, /* releaseTimeNs= */ offsetPresentationTimeUs * 1000)
     } else {
-      availableFrames.add(Pair.create(inputTexture, presentationTimeUs));
+      availableFrames.add(Pair.create(inputTex, presentationTimeUs))
     }
-    inputListener.onReadyToAcceptInputFrame();
+    inputListener.onReadyToAcceptInputFrame()
   }
 
-  @Override
-  public void releaseOutputFrame(TextureInfo outputTexture) {
-    // The final texture processor writes to a surface so there is no texture to release.
-    throw new UnsupportedOperationException();
+  override fun releaseOutputFrame(outputTexture: TextureInfo?) {
+    throw UnsupportedOperationException()
   }
 
   @WorkerThread
-  public void releaseOutputFrame(long releaseTimeNs) {
-    checkState(!releaseFramesAutomatically);
-    Pair<TextureInfo, Long> oldestAvailableFrame = availableFrames.remove();
+  fun releaseOutputFrame(releaseTimeNs: Long) {
+    checkState(!releaseFramesAutomatically)
+    val oldestAvailableFrame = availableFrames.remove()
     renderFrameToSurfaces(
         /* inputTexture= */ oldestAvailableFrame.first,
         /* presentationTimeUs= */ oldestAvailableFrame.second,
-        releaseTimeNs);
+        releaseTimeNs)
   }
 
-  @Override
-  public void signalEndOfCurrentInputStream() {
-    checkState(!streamOffsetUsQueue.isEmpty(), "No input stream to end.");
+  override fun signalEndOfCurrentInputStream() {
+    checkState(!streamOffsetUsQueue.isEmpty(), "No input stream to end.")
 
-    streamOffsetUsQueue.remove();
+    streamOffsetUsQueue.remove()
     if (streamOffsetUsQueue.isEmpty()) {
-      frameProcessorListener.onFrameProcessingEnded();
+      frameProcessorListener.onFrameProcessingEnded()
     }
   }
 
-  @Override
   @WorkerThread
-  public void release() throws FrameProcessingException {
-    if (matrixTextureProcessor != null) {
-      matrixTextureProcessor.release();
-    }
+  @Throws(FrameProcessingException::class)
+  override fun release() {
+    matrixTextureProcessor?.release()
   }
 
-  @Override
-  public void setTextureTransformMatrix(float[] textureTransformMatrix) {
+  override fun setTextureTransformMatrix(textureTransformMatrix: FloatArray?) {
+    val mat = checkNotNull(textureTransformMatrix)
     System.arraycopy(
-        /* src= */ textureTransformMatrix,
-        /* srcPos= */ 0,
-        /* dest= */ this.textureTransformMatrix,
-        /* destPost= */ 0,
-        /* length= */ textureTransformMatrix.length);
+        mat,
+        0,
+        this.textureTransformMatrix,
+        0,
+        mat.size)
 
-    if (matrixTextureProcessor != null) {
-      matrixTextureProcessor.setTextureTransformMatrix(textureTransformMatrix);
-    }
+    matrixTextureProcessor?.setTextureTransformMatrix(mat)
   }
 
-  /**
-   * Signals that there will be another input stream after all previously appended input streams
-   * have {@linkplain #signalEndOfCurrentInputStream() ended}.
-   *
-   * <p>This method does not need to be called on the GL thread, but the caller must ensure that
-   * stream offsets are appended in the correct order.
-   *
-   * @param streamOffsetUs The presentation timestamp offset, in microseconds.
-   */
-  public void appendStream(long streamOffsetUs) {
-    streamOffsetUsQueue.add(streamOffsetUs);
+  fun appendStream(streamOffsetUs: Long) {
+    streamOffsetUsQueue.add(streamOffsetUs)
   }
 
-  /**
-   * Sets the output {@link SurfaceInfo}.
-   *
-   * @see FrameProcessor#setOutputSurfaceInfo(SurfaceInfo)
-   */
-  public synchronized void setOutputSurfaceInfo(@Nullable SurfaceInfo outputSurfaceInfo) {
+  @Synchronized
+  fun setOutputSurfaceInfo(outputSurfaceInfo: SurfaceInfo?) {
     if (!Util.areEqual(this.outputSurfaceInfo, outputSurfaceInfo)) {
-      if (outputSurfaceInfo != null
-          && this.outputSurfaceInfo != null
-          && !this.outputSurfaceInfo.surface.equals(outputSurfaceInfo.surface)) {
-        this.outputEglSurface = null;
+      val currentInfo = this.outputSurfaceInfo
+      if (outputSurfaceInfo != null && currentInfo != null && currentInfo.surface != outputSurfaceInfo.surface) {
+        this.outputEglSurface = null
       }
       outputSizeOrRotationChanged =
-          this.outputSurfaceInfo == null
-              || outputSurfaceInfo == null
-              || this.outputSurfaceInfo.width != outputSurfaceInfo.width
-              || this.outputSurfaceInfo.height != outputSurfaceInfo.height
-              || this.outputSurfaceInfo.orientationDegrees != outputSurfaceInfo.orientationDegrees;
-      this.outputSurfaceInfo = outputSurfaceInfo;
+          currentInfo == null ||
+              outputSurfaceInfo == null ||
+              currentInfo.width != outputSurfaceInfo.width ||
+              currentInfo.height != outputSurfaceInfo.height ||
+              currentInfo.orientationDegrees != outputSurfaceInfo.orientationDegrees
+      this.outputSurfaceInfo = outputSurfaceInfo
     }
   }
 
-  private void renderFrameToSurfaces(
-      TextureInfo inputTexture, long presentationTimeUs, long releaseTimeNs) {
+  private fun renderFrameToSurfaces(
+      inputTexture: TextureInfo, presentationTimeUs: Long, releaseTimeNs: Long
+  ) {
     try {
-      maybeRenderFrameToOutputSurface(inputTexture, presentationTimeUs, releaseTimeNs);
-    } catch (FrameProcessingException | GlUtil.GlException e) {
-      frameProcessorListener.onFrameProcessingError(
-          FrameProcessingException.from(e, presentationTimeUs));
+      maybeRenderFrameToOutputSurface(inputTexture, presentationTimeUs, releaseTimeNs)
+    } catch (e: Exception) {
+      if (e is FrameProcessingException || e is GlUtil.GlException) {
+        frameProcessorListener.onFrameProcessingError(
+            FrameProcessingException.from(e, presentationTimeUs))
+      } else {
+        throw e
+      }
     }
-    maybeRenderFrameToDebugSurface(inputTexture, presentationTimeUs);
-    inputListener.onInputFrameProcessed(inputTexture);
+    maybeRenderFrameToDebugSurface(inputTexture, presentationTimeUs)
+    inputListener.onInputFrameProcessed(inputTexture)
   }
 
-  private synchronized void maybeRenderFrameToOutputSurface(
-      TextureInfo inputTexture, long presentationTimeUs, long releaseTimeNs)
-      throws FrameProcessingException, GlUtil.GlException {
-    if (releaseTimeNs == FrameProcessor.DROP_OUTPUT_FRAME
-        || !ensureConfigured(inputTexture.width, inputTexture.height)) {
-      return; // Drop frames when requested, or there is no output surface.
+  @Synchronized
+  @Throws(FrameProcessingException::class, GlUtil.GlException::class)
+  private fun maybeRenderFrameToOutputSurface(
+      inputTexture: TextureInfo, presentationTimeUs: Long, releaseTimeNs: Long
+  ) {
+    if (releaseTimeNs == FrameProcessor.DROP_OUTPUT_FRAME ||
+        !ensureConfigured(inputTexture.width, inputHeight = inputTexture.height)) {
+      return
     }
 
-    EGLSurface outputEglSurface = this.outputEglSurface;
-    SurfaceInfo outputSurfaceInfo = this.outputSurfaceInfo;
-    MatrixTextureProcessor matrixTextureProcessor = this.matrixTextureProcessor;
+    val outEglSurface = outputEglSurface!!
+    val outSurfaceInfo = outputSurfaceInfo!!
+    val processor = matrixTextureProcessor!!
 
     GlUtil.focusEglSurface(
         eglDisplay,
         eglContext,
-        outputEglSurface,
-        outputSurfaceInfo.width,
-        outputSurfaceInfo.height);
-    GlUtil.clearOutputFrame();
-    matrixTextureProcessor.drawFrame(inputTexture.texId, presentationTimeUs);
+        outEglSurface,
+        outSurfaceInfo.width,
+        outSurfaceInfo.height)
+    GlUtil.clearOutputFrame()
+    processor.drawFrame(inputTexture.texId, presentationTimeUs)
 
     EGLExt.eglPresentationTimeANDROID(
         eglDisplay,
-        outputEglSurface,
-        releaseTimeNs == FrameProcessor.RELEASE_OUTPUT_FRAME_IMMEDIATELY
-            ? System.nanoTime()
-            : releaseTimeNs);
-    EGL14.eglSwapBuffers(eglDisplay, outputEglSurface);
+        outEglSurface,
+        if (releaseTimeNs == FrameProcessor.RELEASE_OUTPUT_FRAME_IMMEDIATELY)
+          System.nanoTime()
+        else releaseTimeNs)
+    EGL14.eglSwapBuffers(eglDisplay, outEglSurface)
   }
 
-  @EnsuresNonNullIf(
-      expression = {"outputSurfaceInfo", "outputEglSurface", "matrixTextureProcessor"},
-      result = true)
-  private synchronized boolean ensureConfigured(int inputWidth, int inputHeight)
-      throws FrameProcessingException, GlUtil.GlException {
-
-    if (this.inputWidth != inputWidth
-        || this.inputHeight != inputHeight
-        || this.outputSizeBeforeSurfaceTransformation == null) {
-      this.inputWidth = inputWidth;
-      this.inputHeight = inputHeight;
-      Pair<Integer, Integer> outputSizeBeforeSurfaceTransformation =
-          MatrixUtils.configureAndGetOutputSize(inputWidth, inputHeight, matrixTransformations);
-      if (!Util.areEqual(
-          this.outputSizeBeforeSurfaceTransformation, outputSizeBeforeSurfaceTransformation)) {
-        this.outputSizeBeforeSurfaceTransformation = outputSizeBeforeSurfaceTransformation;
+  @Synchronized
+  @Throws(FrameProcessingException::class, GlUtil.GlException::class)
+  private fun ensureConfigured(inputWidth: Int, inputHeight: Int): Boolean {
+    if (this.inputWidth != inputWidth ||
+        this.inputHeight != inputHeight ||
+        this.outputSizeBeforeSurfaceTransformation == null) {
+      this.inputWidth = inputWidth
+      this.inputHeight = inputHeight
+      val outputSize = MatrixUtils.configureAndGetOutputSize(inputWidth, inputHeight, matrixTransformations)
+      if (!Util.areEqual(this.outputSizeBeforeSurfaceTransformation, outputSize)) {
+        this.outputSizeBeforeSurfaceTransformation = outputSize
         frameProcessorListener.onOutputSizeChanged(
-            outputSizeBeforeSurfaceTransformation.first,
-            outputSizeBeforeSurfaceTransformation.second);
+            outputSize.first,
+            outputSize.second)
       }
     }
 
-    if (outputSurfaceInfo == null) {
-      if (matrixTextureProcessor != null) {
-        matrixTextureProcessor.release();
-        matrixTextureProcessor = null;
-      }
-      outputEglSurface = null;
-      return false;
+    val currentSurfaceInfo = outputSurfaceInfo
+    if (currentSurfaceInfo == null) {
+      matrixTextureProcessor?.release()
+      matrixTextureProcessor = null
+      outputEglSurface = null
+      return false
     }
 
-    SurfaceInfo outputSurfaceInfo = this.outputSurfaceInfo;
-    @Nullable EGLSurface outputEglSurface = this.outputEglSurface;
-    if (outputEglSurface == null) {
-      boolean colorInfoIsHdr = ColorInfo.isTransferHdr(colorInfo);
+    var outEglSurface = this.outputEglSurface
+    if (outEglSurface == null) {
+      val colorInfoIsHdr = ColorInfo.isTransferHdr(colorInfo)
 
-      outputEglSurface =
-          GlUtil.getEglSurface(
-              eglDisplay,
-              outputSurfaceInfo.surface,
-              colorInfoIsHdr
-                  ? GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_1010102
-                  : GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_8888);
+      outEglSurface = GlUtil.getEglSurface(
+          eglDisplay,
+          currentSurfaceInfo.surface,
+          if (colorInfoIsHdr)
+            GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_1010102
+          else GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_8888)
 
-      @Nullable
-      SurfaceView debugSurfaceView =
-          debugViewProvider.getDebugPreviewSurfaceView(
-              outputSurfaceInfo.width, outputSurfaceInfo.height);
-      if (debugSurfaceView != null && !Util.areEqual(this.debugSurfaceView, debugSurfaceView)) {
+      val debugView = debugViewProvider.getDebugPreviewSurfaceView(
+          currentSurfaceInfo.width, currentSurfaceInfo.height)
+      if (debugView != null && !Util.areEqual(this.debugSurfaceView, debugView)) {
         debugSurfaceViewWrapper =
-            new SurfaceViewWrapper(eglDisplay, eglContext, colorInfoIsHdr, debugSurfaceView);
+            SurfaceViewWrapper(eglDisplay, eglContext, colorInfoIsHdr, debugView)
       }
-      this.debugSurfaceView = debugSurfaceView;
+      this.debugSurfaceView = debugView
     }
 
     if (matrixTextureProcessor != null && outputSizeOrRotationChanged) {
-      matrixTextureProcessor.release();
-      matrixTextureProcessor = null;
-      outputSizeOrRotationChanged = false;
+      matrixTextureProcessor!!.release()
+      matrixTextureProcessor = null
+      outputSizeOrRotationChanged = false
     }
     if (matrixTextureProcessor == null) {
-      matrixTextureProcessor = createMatrixTextureProcessorForOutputSurface(outputSurfaceInfo);
+      matrixTextureProcessor = createMatrixTextureProcessorForOutputSurface(currentSurfaceInfo)
     }
 
-    this.outputSurfaceInfo = outputSurfaceInfo;
-    this.outputEglSurface = outputEglSurface;
-    return true;
+    this.outputSurfaceInfo = currentSurfaceInfo
+    this.outputEglSurface = outEglSurface
+    return true
   }
 
-  private MatrixTextureProcessor createMatrixTextureProcessorForOutputSurface(
-      SurfaceInfo outputSurfaceInfo) throws FrameProcessingException {
-    ImmutableList.Builder<GlMatrixTransformation> matrixTransformationListBuilder =
-        new ImmutableList.Builder<GlMatrixTransformation>().addAll(matrixTransformations);
+  @Throws(FrameProcessingException::class)
+  private fun createMatrixTextureProcessorForOutputSurface(
+      outputSurfaceInfo: SurfaceInfo
+  ): MatrixTextureProcessor {
+    val matrixTransformationListBuilder =
+        ImmutableList.Builder<GlMatrixTransformation>().addAll(matrixTransformations)
     if (outputSurfaceInfo.orientationDegrees != 0) {
       matrixTransformationListBuilder.add(
-          new ScaleToFitTransformation.Builder()
-              .setRotationDegrees(outputSurfaceInfo.orientationDegrees)
-              .build());
+          ScaleToFitTransformation.Builder()
+              .setRotationDegrees(outputSurfaceInfo.orientationDegrees.toFloat())
+              .build())
     }
     matrixTransformationListBuilder.add(
         Presentation.createForWidthAndHeight(
-            outputSurfaceInfo.width, outputSurfaceInfo.height, Presentation.LAYOUT_SCALE_TO_FIT));
+            outputSurfaceInfo.width, outputSurfaceInfo.height, Presentation.LAYOUT_SCALE_TO_FIT))
 
-    MatrixTextureProcessor matrixTextureProcessor;
-    ImmutableList<GlMatrixTransformation> expandedMatrixTransformations =
-        matrixTransformationListBuilder.build();
-    if (sampleFromExternalTexture) {
-      matrixTextureProcessor =
-          MatrixTextureProcessor.createWithExternalSamplerApplyingEotfThenOetf(
-              context, expandedMatrixTransformations, rgbMatrices, colorInfo);
+    val expandedMatrixTransformations = matrixTransformationListBuilder.build()
+    val processor = if (sampleFromExternalTexture) {
+      MatrixTextureProcessor.createWithExternalSamplerApplyingEotfThenOetf(
+          context, expandedMatrixTransformations, rgbMatrices, colorInfo)
     } else {
-      matrixTextureProcessor =
-          MatrixTextureProcessor.createApplyingOetf(
-              context, expandedMatrixTransformations, rgbMatrices, colorInfo);
+      MatrixTextureProcessor.createApplyingOetf(
+          context, expandedMatrixTransformations, rgbMatrices, colorInfo)
     }
 
-    matrixTextureProcessor.setTextureTransformMatrix(textureTransformMatrix);
-    Pair<Integer, Integer> outputSize = matrixTextureProcessor.configure(inputWidth, inputHeight);
-    checkState(outputSize.first == outputSurfaceInfo.width);
-    checkState(outputSize.second == outputSurfaceInfo.height);
-    return matrixTextureProcessor;
+    processor.setTextureTransformMatrix(textureTransformMatrix)
+    val outputSize = processor.configure(inputWidth, inputHeight)
+    checkState(outputSize.first == outputSurfaceInfo.width)
+    checkState(outputSize.second == outputSurfaceInfo.height)
+    return processor
   }
 
-  private void maybeRenderFrameToDebugSurface(TextureInfo inputTexture, long presentationTimeUs) {
-    if (debugSurfaceViewWrapper == null || this.matrixTextureProcessor == null) {
-      return;
+  private fun maybeRenderFrameToDebugSurface(inputTexture: TextureInfo, presentationTimeUs: Long) {
+    val wrapper = debugSurfaceViewWrapper
+    val processor = matrixTextureProcessor
+    if (wrapper == null || processor == null) {
+      return
     }
 
-    MatrixTextureProcessor matrixTextureProcessor = this.matrixTextureProcessor;
     try {
-      debugSurfaceViewWrapper.maybeRenderToSurfaceView(
-          () -> {
-            GlUtil.clearOutputFrame();
-            matrixTextureProcessor.drawFrame(inputTexture.texId, presentationTimeUs);
-          });
-    } catch (FrameProcessingException | GlUtil.GlException e) {
-      Log.d(TAG, "Error rendering to debug preview", e);
+      wrapper.maybeRenderToSurfaceView {
+        GlUtil.clearOutputFrame()
+        processor.drawFrame(inputTexture.texId, presentationTimeUs)
+      }
+    } catch (e: Exception) {
+      if (e is FrameProcessingException || e is GlUtil.GlException) {
+        Log.d(TAG, "Error rendering to debug preview", e)
+      } else {
+        throw e
+      }
     }
   }
 
-  /**
-   * Wrapper around a {@link SurfaceView} that keeps track of whether the output surface is valid,
-   * and makes rendering a no-op if not.
-   */
-  private static final class SurfaceViewWrapper implements SurfaceHolder.Callback {
-    private final EGLDisplay eglDisplay;
-    private final EGLContext eglContext;
-    private final boolean useHdr;
+  private class SurfaceViewWrapper(
+      private val eglDisplay: EGLDisplay,
+      private val eglContext: EGLContext,
+      private val useHdr: Boolean,
+      surfaceView: SurfaceView
+  ) : SurfaceHolder.Callback {
 
     @GuardedBy("this")
-    @Nullable
-    private Surface surface;
+    private var surface: Surface? = null
 
     @GuardedBy("this")
-    @Nullable
-    private EGLSurface eglSurface;
+    private var eglSurface: EGLSurface? = null
 
-    private int width;
-    private int height;
+    private var width: Int = 0
+    private var height: Int = 0
 
-    public SurfaceViewWrapper(
-        EGLDisplay eglDisplay, EGLContext eglContext, boolean useHdr, SurfaceView surfaceView) {
-      this.eglDisplay = eglDisplay;
-      this.eglContext = eglContext;
-      this.useHdr = useHdr;
-      surfaceView.getHolder().addCallback(this);
-      surface = surfaceView.getHolder().getSurface();
-      width = surfaceView.getWidth();
-      height = surfaceView.getHeight();
+    init {
+      surfaceView.holder.addCallback(this)
+      surface = surfaceView.holder.surface
+      width = surfaceView.width
+      height = surfaceView.height
     }
 
-    /**
-     * Focuses the wrapped surface view's surface as an {@link EGLSurface}, renders using {@code
-     * renderingTask} and swaps buffers, if the view's holder has a valid surface. Does nothing
-     * otherwise.
-     */
-    @WorkerThread
-    public synchronized void maybeRenderToSurfaceView(FrameProcessingTask renderingTask)
-        throws GlUtil.GlException, FrameProcessingException {
-      if (surface == null) {
-        return;
-      }
+    @Synchronized
+    @Throws(GlUtil.GlException::class, FrameProcessingException::class)
+    fun maybeRenderToSurfaceView(renderingTask: FrameProcessingTask) {
+      val surf = surface ?: return
 
       if (eglSurface == null) {
-        eglSurface =
-            GlUtil.getEglSurface(
-                eglDisplay,
-                surface,
-                useHdr
-                    ? GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_1010102
-                    : GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_8888);
+        eglSurface = GlUtil.getEglSurface(
+            eglDisplay,
+            surf,
+            if (useHdr)
+              GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_1010102
+            else GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_8888)
       }
-      EGLSurface eglSurface = this.eglSurface;
-      GlUtil.focusEglSurface(eglDisplay, eglContext, eglSurface, width, height);
-      renderingTask.run();
-      EGL14.eglSwapBuffers(eglDisplay, eglSurface);
-      // Prevents white flashing on the debug SurfaceView when frames are rendered too fast.
-      GLES20.glFinish();
+      val eglSurf = eglSurface!!
+      GlUtil.focusEglSurface(eglDisplay, eglContext, eglSurf, width, height)
+      renderingTask.run()
+      EGL14.eglSwapBuffers(eglDisplay, eglSurf)
+      GLES20.glFinish()
     }
 
-    @Override
-    public void surfaceCreated(SurfaceHolder holder) {}
+    override fun surfaceCreated(holder: SurfaceHolder) {}
 
-    @Override
-    public synchronized void surfaceChanged(
-        SurfaceHolder holder, int format, int width, int height) {
-      this.width = width;
-      this.height = height;
-      Surface newSurface = holder.getSurface();
-      if (surface == null || !surface.equals(newSurface)) {
-        surface = newSurface;
-        eglSurface = null;
+    @Synchronized
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+      this.width = width
+      this.height = height
+      val newSurface = holder.surface
+      if (surface == null || surface != newSurface) {
+        surface = newSurface
+        eglSurface = null
       }
     }
 
-    @Override
-    public synchronized void surfaceDestroyed(SurfaceHolder holder) {
-      surface = null;
-      eglSurface = null;
-      width = C.LENGTH_UNSET;
-      height = C.LENGTH_UNSET;
+    @Synchronized
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+      surface = null
+      eglSurface = null
+      width = C.LENGTH_UNSET
+      height = C.LENGTH_UNSET
     }
+  }
+
+  companion object {
+    private const val TAG = "FinalProcessorWrapper"
   }
 }

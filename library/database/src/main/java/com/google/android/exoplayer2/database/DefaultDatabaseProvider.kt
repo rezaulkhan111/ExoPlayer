@@ -13,30 +13,21 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.database;
+package com.google.android.exoplayer2.database
 
-import android.database.sqlite.SQLiteDatabase;
-import android.database.sqlite.SQLiteOpenHelper;
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
 
-/** A {@link DatabaseProvider} that provides instances obtained from a {@link SQLiteOpenHelper}. */
-public final class DefaultDatabaseProvider implements DatabaseProvider {
+/** A [DatabaseProvider] that provides instances obtained from a [SQLiteOpenHelper]. */
+class DefaultDatabaseProvider(
+    private val sqliteOpenHelper: SQLiteOpenHelper
+) : DatabaseProvider {
 
-  private final SQLiteOpenHelper sqliteOpenHelper;
-
-  /**
-   * @param sqliteOpenHelper An {@link SQLiteOpenHelper} from which to obtain database instances.
-   */
-  public DefaultDatabaseProvider(SQLiteOpenHelper sqliteOpenHelper) {
-    this.sqliteOpenHelper = sqliteOpenHelper;
+  override fun getWritableDatabase(): SQLiteDatabase? {
+    return sqliteOpenHelper.writableDatabase
   }
 
-  @Override
-  public SQLiteDatabase getWritableDatabase() {
-    return sqliteOpenHelper.getWritableDatabase();
-  }
-
-  @Override
-  public SQLiteDatabase getReadableDatabase() {
-    return sqliteOpenHelper.getReadableDatabase();
+  override fun getReadableDatabase(): SQLiteDatabase? {
+    return sqliteOpenHelper.readableDatabase
   }
 }

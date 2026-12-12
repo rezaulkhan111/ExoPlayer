@@ -13,105 +13,83 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.effect;
+package com.google.android.exoplayer2.effect
 
-import android.util.Pair;
-import androidx.annotation.GuardedBy;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.effect.GlTextureProcessor.InputListener;
-import com.google.android.exoplayer2.effect.GlTextureProcessor.OutputListener;
-import java.util.ArrayDeque;
-import java.util.Queue;
+import android.util.Pair
+import androidx.annotation.GuardedBy
+import com.google.android.exoplayer2.C
+import java.util.ArrayDeque
+import java.util.Queue
 
 /**
- * Connects a producing and a consuming {@link GlTextureProcessor} instance.
+ * Connects a producing and a consuming [GlTextureProcessor] instance.
  *
- * <p>This listener should be set as {@link InputListener} on the consuming {@link
- * GlTextureProcessor} and as {@link OutputListener} on the producing {@link GlTextureProcessor}.
+ * <p>This listener should be set as [GlTextureProcessor.InputListener] on the consuming [GlTextureProcessor] and as [GlTextureProcessor.OutputListener] on the producing [GlTextureProcessor].
  */
-/* package */ final class ChainingGlTextureProcessorListener
-    implements GlTextureProcessor.InputListener, GlTextureProcessor.OutputListener {
-
-  private final GlTextureProcessor producingGlTextureProcessor;
-  private final GlTextureProcessor consumingGlTextureProcessor;
-  private final FrameProcessingTaskExecutor frameProcessingTaskExecutor;
-
-  @GuardedBy("this")
-  private final Queue<Pair<TextureInfo, Long>> availableFrames;
+internal class ChainingGlTextureProcessorListener(
+    private val producingGlTextureProcessor: GlTextureProcessor,
+    private val consumingGlTextureProcessor: GlTextureProcessor,
+    private val frameProcessingTaskExecutor: FrameProcessingTaskExecutor
+) : GlTextureProcessor.InputListener, GlTextureProcessor.OutputListener {
 
   @GuardedBy("this")
-  private int consumingGlTextureProcessorInputCapacity;
+  private val availableFrames: Queue<Pair<TextureInfo, Long>> = ArrayDeque()
 
-  /**
-   * Creates a new instance.
-   *
-   * @param producingGlTextureProcessor The {@link GlTextureProcessor} for which this listener will
-   *     be set as {@link OutputListener}.
-   * @param consumingGlTextureProcessor The {@link GlTextureProcessor} for which this listener will
-   *     be set as {@link InputListener}.
-   * @param frameProcessingTaskExecutor The {@link FrameProcessingTaskExecutor} that is used for
-   *     OpenGL calls. All calls to the producing/consuming {@link GlTextureProcessor} will be
-   *     executed by the {@link FrameProcessingTaskExecutor}. The caller is responsible for
-   *     releasing the {@link FrameProcessingTaskExecutor}.
-   */
-  public ChainingGlTextureProcessorListener(
-      GlTextureProcessor producingGlTextureProcessor,
-      GlTextureProcessor consumingGlTextureProcessor,
-      FrameProcessingTaskExecutor frameProcessingTaskExecutor) {
-    this.producingGlTextureProcessor = producingGlTextureProcessor;
-    this.consumingGlTextureProcessor = consumingGlTextureProcessor;
-    this.frameProcessingTaskExecutor = frameProcessingTaskExecutor;
-    availableFrames = new ArrayDeque<>();
-  }
+  @GuardedBy("this")
+  private var consumingGlTextureProcessorInputCapacity = 0
 
-  @Override
-  public synchronized void onReadyToAcceptInputFrame() {
-    @Nullable Pair<TextureInfo, Long> pendingFrame = availableFrames.poll();
+  @Synchronized
+  override fun onReadyToAcceptInputFrame() {
+    val pendingFrame = availableFrames.poll()
     if (pendingFrame == null) {
-      consumingGlTextureProcessorInputCapacity++;
-      return;
+      consumingGlTextureProcessorInputCapacity++
+      return
     }
 
-    long presentationTimeUs = pendingFrame.second;
+    val presentationTimeUs = pendingFrame.second
     if (presentationTimeUs == C.TIME_END_OF_SOURCE) {
-      frameProcessingTaskExecutor.submit(
-          consumingGlTextureProcessor::signalEndOfCurrentInputStream);
+      frameProcessingTaskExecutor.submit {
+        consumingGlTextureProcessor.signalEndOfCurrentInputStream()
+      }
     } else {
-      frameProcessingTaskExecutor.submit(
-          () ->
-              consumingGlTextureProcessor.queueInputFrame(
-                  /* inputTexture= */ pendingFrame.first, presentationTimeUs));
+      val textureInfo = pendingFrame.first
+      frameProcessingTaskExecutor.submit {
+        consumingGlTextureProcessor.queueInputFrame(
+            /* inputTexture= */ textureInfo, presentationTimeUs)
+      }
     }
   }
 
-  @Override
-  public void onInputFrameProcessed(TextureInfo inputTexture) {
-    frameProcessingTaskExecutor.submit(
-        () -> producingGlTextureProcessor.releaseOutputFrame(inputTexture));
+  override fun onInputFrameProcessed(inputTexture: TextureInfo?) {
+    frameProcessingTaskExecutor.submit {
+      producingGlTextureProcessor.releaseOutputFrame(inputTexture)
+    }
   }
 
-  @Override
-  public synchronized void onOutputFrameAvailable(
-      TextureInfo outputTexture, long presentationTimeUs) {
+  @Synchronized
+  override fun onOutputFrameAvailable(
+      outputTexture: TextureInfo?,
+      presentationTimeUs: Long
+  ) {
     if (consumingGlTextureProcessorInputCapacity > 0) {
-      frameProcessingTaskExecutor.submit(
-          () ->
-              consumingGlTextureProcessor.queueInputFrame(
-                  /* inputTexture= */ outputTexture, presentationTimeUs));
-      consumingGlTextureProcessorInputCapacity--;
+      frameProcessingTaskExecutor.submit {
+        consumingGlTextureProcessor.queueInputFrame(
+            /* inputTexture= */ outputTexture, presentationTimeUs)
+      }
+      consumingGlTextureProcessorInputCapacity--
     } else {
-      availableFrames.add(new Pair<>(outputTexture, presentationTimeUs));
+      availableFrames.add(Pair(outputTexture, presentationTimeUs))
     }
   }
 
-  @Override
-  public synchronized void onCurrentOutputStreamEnded() {
+  @Synchronized
+  override fun onCurrentOutputStreamEnded() {
     if (!availableFrames.isEmpty()) {
-      availableFrames.add(new Pair<>(TextureInfo.UNSET, C.TIME_END_OF_SOURCE));
+      availableFrames.add(Pair(TextureInfo.UNSET, C.TIME_END_OF_SOURCE))
     } else {
-      frameProcessingTaskExecutor.submit(
-          consumingGlTextureProcessor::signalEndOfCurrentInputStream);
+      frameProcessingTaskExecutor.submit {
+        consumingGlTextureProcessor.signalEndOfCurrentInputStream()
+      }
     }
   }
 }

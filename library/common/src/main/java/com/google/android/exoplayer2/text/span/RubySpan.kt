@@ -14,10 +14,7 @@
  * limitations under the License.
  *
  */
-package com.google.android.exoplayer2.text.spanimportimport
-
-com.google.android.exoplayer2.text.span.LanguageFeatureSpanimport com.google.android.exoplayer2.text.span.TextAnnotation androidx.annotation .IntDef
-import com.google.android.exoplayer2.ui.AdOverlayInfo
+package com.google.android.exoplayer2.text.span
 import android.view.ViewGroup
 import com.google.common.collect.ImmutableList
 import com.google.android.exoplayer2.drm.DrmInitData.SchemeData

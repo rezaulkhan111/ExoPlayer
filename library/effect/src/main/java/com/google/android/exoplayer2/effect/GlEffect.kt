@@ -35,5 +35,5 @@ interface GlEffect : Effect {
      * in linear RGB BT.2020. If `false`, colors will be in linear RGB BT.709.
      */
     @Throws(FrameProcessingException::class)
-    fun toGlTextureProcessor(context: Context?, useHdr: Boolean): GlTextureProcessor?
+    fun toGlTextureProcessor(context: Context, useHdr: Boolean): GlTextureProcessor
 }

@@ -13,67 +13,40 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.text.ttml;
+package com.google.android.exoplayer2.text.ttml
 
-import androidx.annotation.VisibleForTesting;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.text.Cue;
-import com.google.android.exoplayer2.text.Subtitle;
-import com.google.android.exoplayer2.util.Util;
-import java.util.Collections;
-import java.util.List;
-import java.util.Map;
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.text.Cue
+import com.google.android.exoplayer2.text.Subtitle
+import com.google.android.exoplayer2.util.Util
+import java.util.Collections
 
 /** A representation of a TTML subtitle. */
-/* package */ final class TtmlSubtitle implements Subtitle {
+internal class TtmlSubtitle(
+    val root: TtmlNode,
+    globalStyles: Map<String, TtmlStyle>?,
+    private val regionMap: Map<String, TtmlRegion>,
+    private val imageMap: Map<String, String>
+) : Subtitle {
 
-  private final TtmlNode root;
-  private final long[] eventTimesUs;
-  private final Map<String, TtmlStyle> globalStyles;
-  private final Map<String, TtmlRegion> regionMap;
-  private final Map<String, String> imageMap;
+  val globalStyles: Map<String, TtmlStyle> =
+      if (globalStyles != null) Collections.unmodifiableMap(globalStyles) else emptyMap()
+  private val eventTimesUs: LongArray = root.eventTimesUs
 
-  public TtmlSubtitle(
-      TtmlNode root,
-      Map<String, TtmlStyle> globalStyles,
-      Map<String, TtmlRegion> regionMap,
-      Map<String, String> imageMap) {
-    this.root = root;
-    this.regionMap = regionMap;
-    this.imageMap = imageMap;
-    this.globalStyles =
-        globalStyles != null ? Collections.unmodifiableMap(globalStyles) : Collections.emptyMap();
-    this.eventTimesUs = root.getEventTimesUs();
+  override fun getNextEventTimeIndex(timeUs: Long): Int {
+    val index = Util.binarySearchCeil(eventTimesUs, timeUs, false, false)
+    return if (index < eventTimesUs.size) index else C.INDEX_UNSET
   }
 
-  @Override
-  public int getNextEventTimeIndex(long timeUs) {
-    int index = Util.binarySearchCeil(eventTimesUs, timeUs, false, false);
-    return index < eventTimesUs.length ? index : C.INDEX_UNSET;
+  override fun getEventTimeCount(): Int {
+    return eventTimesUs.size
   }
 
-  @Override
-  public int getEventTimeCount() {
-    return eventTimesUs.length;
+  override fun getEventTime(index: Int): Long {
+    return eventTimesUs[index]
   }
 
-  @Override
-  public long getEventTime(int index) {
-    return eventTimesUs[index];
-  }
-
-  @VisibleForTesting
-  /* package */ TtmlNode getRoot() {
-    return root;
-  }
-
-  @Override
-  public List<Cue> getCues(long timeUs) {
-    return root.getCues(timeUs, globalStyles, regionMap, imageMap);
-  }
-
-  @VisibleForTesting
-  /* package */ Map<String, TtmlStyle> getGlobalStyles() {
-    return globalStyles;
+  override fun getCues(timeUs: Long): List<Cue> {
+    return root.getCues(timeUs, globalStyles, regionMap, imageMap)
   }
 }

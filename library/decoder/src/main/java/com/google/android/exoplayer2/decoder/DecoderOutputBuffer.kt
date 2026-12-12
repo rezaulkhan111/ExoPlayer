@@ -13,30 +13,29 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.decoder;
+package com.google.android.exoplayer2.decoder
 
-/** Output buffer decoded by a {@link Decoder}. */
-public abstract class DecoderOutputBuffer extends Buffer {
+/** Output buffer decoded by a [Decoder]. */
+abstract class DecoderOutputBuffer : Buffer() {
 
   /** Buffer owner. */
-  public interface Owner<S extends DecoderOutputBuffer> {
-
+  fun interface Owner<S : DecoderOutputBuffer> {
     /**
      * Releases the buffer.
      *
      * @param outputBuffer Output buffer.
      */
-    void releaseOutputBuffer(S outputBuffer);
+    fun releaseOutputBuffer(outputBuffer: S)
   }
 
   /** The presentation timestamp for the buffer, in microseconds. */
-  public long timeUs;
+  @JvmField var timeUs: Long = 0
 
   /**
-   * The number of buffers immediately prior to this one that were skipped in the {@link Decoder}.
+   * The number of buffers immediately prior to this one that were skipped in the [Decoder].
    */
-  public int skippedOutputBufferCount;
+  @JvmField var skippedOutputBufferCount: Int = 0
 
   /** Releases the output buffer for reuse. Must be called when the buffer is no longer needed. */
-  public abstract void release();
+  abstract fun release()
 }

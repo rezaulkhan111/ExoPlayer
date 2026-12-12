@@ -13,102 +13,77 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream;
+package com.google.android.exoplayer2.upstream
 
-import android.net.Uri;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.util.Assertions;
-import java.io.IOException;
-import java.util.Collections;
-import java.util.List;
-import java.util.Map;
+import android.net.Uri
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.util.Assertions.checkNotNull
+import java.io.IOException
 
 /**
- * {@link DataSource} wrapper which keeps track of bytes transferred, redirected uris, and response
+ * [DataSource] wrapper which keeps track of bytes transferred, redirected uris, and response
  * headers.
  */
-public final class StatsDataSource implements DataSource {
+class StatsDataSource(dataSource: DataSource) : DataSource {
 
-  private final DataSource dataSource;
-
-  private long bytesRead;
-  private Uri lastOpenedUri;
-  private Map<String, List<String>> lastResponseHeaders;
-
-  /**
-   * Creates the stats data source.
-   *
-   * @param dataSource The wrapped {@link DataSource}.
-   */
-  public StatsDataSource(DataSource dataSource) {
-    this.dataSource = Assertions.checkNotNull(dataSource);
-    lastOpenedUri = Uri.EMPTY;
-    lastResponseHeaders = Collections.emptyMap();
-  }
-
-  /** Resets the number of bytes read as returned from {@link #getBytesRead()} to zero. */
-  public void resetBytesRead() {
-    bytesRead = 0;
-  }
+  private val dataSource: DataSource = checkNotNull(dataSource)!!
 
   /** Returns the total number of bytes that have been read from the data source. */
-  public long getBytesRead() {
-    return bytesRead;
-  }
+  var bytesRead: Long = 0
+    private set
 
   /**
-   * Returns the {@link Uri} associated with the last {@link #open(DataSpec)} call. If redirection
+   * Returns the [Uri] associated with the last [open] call. If redirection
    * occurred, this is the redirected uri.
    */
-  public Uri getLastOpenedUri() {
-    return lastOpenedUri;
+  var lastOpenedUri: Uri = Uri.EMPTY
+    private set
+
+  /** Returns the response headers associated with the last [open] call. */
+  var lastResponseHeaders: Map<String, List<String>> = emptyMap()
+    private set
+
+  /** Resets the number of bytes read as returned from [bytesRead] to zero. */
+  fun resetBytesRead() {
+    bytesRead = 0
   }
 
-  /** Returns the response headers associated with the last {@link #open(DataSpec)} call. */
-  public Map<String, List<String>> getLastResponseHeaders() {
-    return lastResponseHeaders;
+  override fun addTransferListener(transferListener: TransferListener?) {
+    checkNotNull(transferListener)
+    dataSource.addTransferListener(transferListener)
   }
 
-  @Override
-  public void addTransferListener(TransferListener transferListener) {
-    Assertions.checkNotNull(transferListener);
-    dataSource.addTransferListener(transferListener);
-  }
-
-  @Override
-  public long open(DataSpec dataSpec) throws IOException {
+  @Throws(IOException::class)
+  override fun open(dataSpec: DataSpec?): Long {
+    val spec = dataSpec!!
     // Reassign defaults in case dataSource.open throws an exception.
-    lastOpenedUri = dataSpec.uri;
-    lastResponseHeaders = Collections.emptyMap();
-    long availableBytes = dataSource.open(dataSpec);
-    lastOpenedUri = Assertions.checkNotNull(getUri());
-    lastResponseHeaders = getResponseHeaders();
-    return availableBytes;
+    lastOpenedUri = spec.uri
+    lastResponseHeaders = emptyMap()
+    val availableBytes = dataSource.open(spec)
+    lastOpenedUri = checkNotNull(getUri())!!
+    lastResponseHeaders = getResponseHeaders()
+    return availableBytes
   }
 
-  @Override
-  public int read(byte[] buffer, int offset, int length) throws IOException {
-    int bytesRead = dataSource.read(buffer, offset, length);
-    if (bytesRead != C.RESULT_END_OF_INPUT) {
-      this.bytesRead += bytesRead;
+  @Throws(IOException::class)
+  override fun read(buffer: ByteArray?, offset: Int, length: Int): Int {
+    val readBytes = dataSource.read(buffer, offset, length)
+    if (readBytes != C.RESULT_END_OF_INPUT) {
+      this.bytesRead += readBytes.toLong()
     }
-    return bytesRead;
+    return readBytes
   }
 
-  @Override
-  @Nullable
-  public Uri getUri() {
-    return dataSource.getUri();
+  override fun getUri(): Uri? {
+    return dataSource.getUri()
   }
 
-  @Override
-  public Map<String, List<String>> getResponseHeaders() {
-    return dataSource.getResponseHeaders();
+  override fun getResponseHeaders(): Map<String, List<String>> {
+    return dataSource.getResponseHeaders()
   }
 
-  @Override
-  public void close() throws IOException {
-    dataSource.close();
+  @Throws(IOException::class)
+  override fun close() {
+    dataSource.close()
   }
 }

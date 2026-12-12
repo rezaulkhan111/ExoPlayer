@@ -13,22 +13,18 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.metadata.scte35;
+package com.google.android.exoplayer2.metadata.scte35
 
-import com.google.android.exoplayer2.metadata.Metadata;
+import com.google.android.exoplayer2.metadata.Metadata
 
 /** Superclass for SCTE35 splice commands. */
-public abstract class SpliceCommand implements Metadata.Entry {
+abstract class SpliceCommand : Metadata.Entry {
 
-  @Override
-  public String toString() {
-    return "SCTE-35 splice command: type=" + getClass().getSimpleName();
+  override fun toString(): String {
+    return "SCTE-35 splice command: type=" + javaClass.simpleName
   }
 
-  // Parcelable implementation.
-
-  @Override
-  public int describeContents() {
-    return 0;
+  override fun describeContents(): Int {
+    return 0
   }
 }

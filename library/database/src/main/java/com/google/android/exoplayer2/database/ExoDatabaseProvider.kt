@@ -13,17 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.database;
+package com.google.android.exoplayer2.database
 
-import android.content.Context;
+import android.content.Context
 
 /**
- * @deprecated Use {@link StandaloneDatabaseProvider}.
+ * @deprecated Use [StandaloneDatabaseProvider].
  */
-@Deprecated
-public final class ExoDatabaseProvider extends StandaloneDatabaseProvider {
-
-  public ExoDatabaseProvider(Context context) {
-    super(context);
-  }
-}
+@Deprecated("Use StandaloneDatabaseProvider.")
+class ExoDatabaseProvider(context: Context) : StandaloneDatabaseProvider(context)

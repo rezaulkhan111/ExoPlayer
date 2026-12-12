@@ -107,7 +107,7 @@ interface GlTextureProcessor {
      *
      * This listener can be called from any thread.
      */
-    interface ErrorListener {
+    fun interface ErrorListener {
         /**
          * Called when an exception occurs during asynchronous frame processing.
          *

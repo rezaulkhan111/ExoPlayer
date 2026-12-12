@@ -12,402 +12,277 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
- *
  */
-package com.google.android.exoplayer2.text.ssa;
+package com.google.android.exoplayer2.text.ssa
 
-import static com.google.android.exoplayer2.text.ssa.SsaDecoder.STYLE_LINE_PREFIX;
-import static com.google.android.exoplayer2.util.Assertions.checkArgument;
-import static java.lang.annotation.ElementType.TYPE_USE;
-import static java.lang.annotation.RetentionPolicy.SOURCE;
+import android.graphics.Color
+import android.graphics.PointF
+import android.text.TextUtils
+import androidx.annotation.ColorInt
+import androidx.annotation.IntDef
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.text.Cue
+import com.google.android.exoplayer2.util.Assertions.checkArgument
+import com.google.android.exoplayer2.util.Assertions.checkNotNull
+import com.google.android.exoplayer2.util.Log
+import com.google.android.exoplayer2.util.Util
+import com.google.common.base.Ascii
+import com.google.common.primitives.Ints
+import java.util.regex.Pattern
 
-import android.graphics.Color;
-import android.graphics.PointF;
-import android.text.TextUtils;
-import androidx.annotation.ColorInt;
-import androidx.annotation.IntDef;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.text.Cue;
-import com.google.android.exoplayer2.util.Assertions;
-import com.google.android.exoplayer2.util.Log;
-import com.google.android.exoplayer2.util.Util;
-import com.google.common.base.Ascii;
-import com.google.common.primitives.Ints;
-import java.lang.annotation.Documented;
-import java.lang.annotation.Retention;
-import java.lang.annotation.Target;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+/** Represents a line from an SSA/ASS [V4+ Styles] section. */
+internal class SsaStyle private constructor(
+    @JvmField val name: String,
+    @SsaAlignment @JvmField val alignment: Int,
+    @ColorInt @JvmField val primaryColor: Int?,
+    @ColorInt @JvmField val outlineColor: Int?,
+    @JvmField val fontSize: Float,
+    @JvmField val bold: Boolean,
+    @JvmField val italic: Boolean,
+    @JvmField val underline: Boolean,
+    @JvmField val strikeout: Boolean,
+    @SsaBorderStyle @JvmField val borderStyle: Int
+) {
 
-/** Represents a line from an SSA/ASS {@code [V4+ Styles]} section. */
-/* package */ final class SsaStyle {
+  @MustBeDocumented
+  @Retention(AnnotationRetention.SOURCE)
+  @Target(
+      AnnotationTarget.FIELD,
+      AnnotationTarget.FUNCTION,
+      AnnotationTarget.PROPERTY_GETTER,
+      AnnotationTarget.PROPERTY_SETTER,
+      AnnotationTarget.VALUE_PARAMETER,
+      AnnotationTarget.LOCAL_VARIABLE,
+      AnnotationTarget.TYPE
+  )
+  @IntDef(
+      SSA_ALIGNMENT_UNKNOWN,
+      SSA_ALIGNMENT_BOTTOM_LEFT,
+      SSA_ALIGNMENT_BOTTOM_CENTER,
+      SSA_ALIGNMENT_BOTTOM_RIGHT,
+      SSA_ALIGNMENT_MIDDLE_LEFT,
+      SSA_ALIGNMENT_MIDDLE_CENTER,
+      SSA_ALIGNMENT_MIDDLE_RIGHT,
+      SSA_ALIGNMENT_TOP_LEFT,
+      SSA_ALIGNMENT_TOP_CENTER,
+      SSA_ALIGNMENT_TOP_RIGHT
+  )
+  annotation class SsaAlignment
 
-  private static final String TAG = "SsaStyle";
+  @MustBeDocumented
+  @Retention(AnnotationRetention.SOURCE)
+  @Target(
+      AnnotationTarget.FIELD,
+      AnnotationTarget.FUNCTION,
+      AnnotationTarget.PROPERTY_GETTER,
+      AnnotationTarget.PROPERTY_SETTER,
+      AnnotationTarget.VALUE_PARAMETER,
+      AnnotationTarget.LOCAL_VARIABLE,
+      AnnotationTarget.TYPE
+  )
+  @IntDef(
+      SSA_BORDER_STYLE_UNKNOWN,
+      SSA_BORDER_STYLE_OUTLINE,
+      SSA_BORDER_STYLE_BOX
+  )
+  annotation class SsaBorderStyle
 
-  /**
-   * The SSA/ASS alignments.
-   *
-   * <p>Allowed values:
-   *
-   * <ul>
-   *   <li>{@link #SSA_ALIGNMENT_UNKNOWN}
-   *   <li>{@link #SSA_ALIGNMENT_BOTTOM_LEFT}
-   *   <li>{@link #SSA_ALIGNMENT_BOTTOM_CENTER}
-   *   <li>{@link #SSA_ALIGNMENT_BOTTOM_RIGHT}
-   *   <li>{@link #SSA_ALIGNMENT_MIDDLE_LEFT}
-   *   <li>{@link #SSA_ALIGNMENT_MIDDLE_CENTER}
-   *   <li>{@link #SSA_ALIGNMENT_MIDDLE_RIGHT}
-   *   <li>{@link #SSA_ALIGNMENT_TOP_LEFT}
-   *   <li>{@link #SSA_ALIGNMENT_TOP_CENTER}
-   *   <li>{@link #SSA_ALIGNMENT_TOP_RIGHT}
-   * </ul>
-   */
-  @Target(TYPE_USE)
-  @IntDef({
-    SSA_ALIGNMENT_UNKNOWN,
-    SSA_ALIGNMENT_BOTTOM_LEFT,
-    SSA_ALIGNMENT_BOTTOM_CENTER,
-    SSA_ALIGNMENT_BOTTOM_RIGHT,
-    SSA_ALIGNMENT_MIDDLE_LEFT,
-    SSA_ALIGNMENT_MIDDLE_CENTER,
-    SSA_ALIGNMENT_MIDDLE_RIGHT,
-    SSA_ALIGNMENT_TOP_LEFT,
-    SSA_ALIGNMENT_TOP_CENTER,
-    SSA_ALIGNMENT_TOP_RIGHT,
-  })
-  @Documented
-  @Retention(SOURCE)
-  public @interface SsaAlignment {}
+  companion object {
 
-  // The numbering follows the ASS (v4+) spec (i.e. the points on the number pad).
-  public static final int SSA_ALIGNMENT_UNKNOWN = -1;
-  public static final int SSA_ALIGNMENT_BOTTOM_LEFT = 1;
-  public static final int SSA_ALIGNMENT_BOTTOM_CENTER = 2;
-  public static final int SSA_ALIGNMENT_BOTTOM_RIGHT = 3;
-  public static final int SSA_ALIGNMENT_MIDDLE_LEFT = 4;
-  public static final int SSA_ALIGNMENT_MIDDLE_CENTER = 5;
-  public static final int SSA_ALIGNMENT_MIDDLE_RIGHT = 6;
-  public static final int SSA_ALIGNMENT_TOP_LEFT = 7;
-  public static final int SSA_ALIGNMENT_TOP_CENTER = 8;
-  public static final int SSA_ALIGNMENT_TOP_RIGHT = 9;
+    private const val TAG = "SsaStyle"
 
-  /**
-   * The SSA/ASS BorderStyle.
-   *
-   * <p>Allowed values:
-   *
-   * <ul>
-   *   <li>{@link #SSA_BORDER_STYLE_UNKNOWN}
-   *   <li>{@link #SSA_BORDER_STYLE_OUTLINE}
-   *   <li>{@link #SSA_BORDER_STYLE_BOX}
-   * </ul>
-   */
-  @Target(TYPE_USE)
-  @IntDef({
-    SSA_BORDER_STYLE_UNKNOWN,
-    SSA_BORDER_STYLE_OUTLINE,
-    SSA_BORDER_STYLE_BOX,
-  })
-  @Documented
-  @Retention(SOURCE)
-  public @interface SsaBorderStyle {}
+    const val SSA_ALIGNMENT_UNKNOWN = -1
+    const val SSA_ALIGNMENT_BOTTOM_LEFT = 1
+    const val SSA_ALIGNMENT_BOTTOM_CENTER = 2
+    const val SSA_ALIGNMENT_BOTTOM_RIGHT = 3
+    const val SSA_ALIGNMENT_MIDDLE_LEFT = 4
+    const val SSA_ALIGNMENT_MIDDLE_CENTER = 5
+    const val SSA_ALIGNMENT_MIDDLE_RIGHT = 6
+    const val SSA_ALIGNMENT_TOP_LEFT = 7
+    const val SSA_ALIGNMENT_TOP_CENTER = 8
+    const val SSA_ALIGNMENT_TOP_RIGHT = 9
 
-  // The numbering follows the ASS (v4+) spec.
-  public static final int SSA_BORDER_STYLE_UNKNOWN = -1;
-  public static final int SSA_BORDER_STYLE_OUTLINE = 1;
-  public static final int SSA_BORDER_STYLE_BOX = 3;
+    const val SSA_BORDER_STYLE_UNKNOWN = -1
+    const val SSA_BORDER_STYLE_OUTLINE = 1
+    const val SSA_BORDER_STYLE_BOX = 3
 
-  public final String name;
-  public final @SsaAlignment int alignment;
-  @Nullable @ColorInt public final Integer primaryColor;
-  @Nullable @ColorInt public final Integer outlineColor;
-  public final float fontSize;
-  public final boolean bold;
-  public final boolean italic;
-  public final boolean underline;
-  public final boolean strikeout;
-  public final @SsaBorderStyle int borderStyle;
-
-  private SsaStyle(
-      String name,
-      @SsaAlignment int alignment,
-      @Nullable @ColorInt Integer primaryColor,
-      @Nullable @ColorInt Integer outlineColor,
-      float fontSize,
-      boolean bold,
-      boolean italic,
-      boolean underline,
-      boolean strikeout,
-      @SsaBorderStyle int borderStyle) {
-    this.name = name;
-    this.alignment = alignment;
-    this.primaryColor = primaryColor;
-    this.outlineColor = outlineColor;
-    this.fontSize = fontSize;
-    this.bold = bold;
-    this.italic = italic;
-    this.underline = underline;
-    this.strikeout = strikeout;
-    this.borderStyle = borderStyle;
-  }
-
-  @Nullable
-  public static SsaStyle fromStyleLine(String styleLine, Format format) {
-    checkArgument(styleLine.startsWith(STYLE_LINE_PREFIX));
-    String[] styleValues = TextUtils.split(styleLine.substring(STYLE_LINE_PREFIX.length()), ",");
-    if (styleValues.length != format.length) {
-      Log.w(
-          TAG,
-          Util.formatInvariant(
-              "Skipping malformed 'Style:' line (expected %s values, found %s): '%s'",
-              format.length, styleValues.length, styleLine));
-      return null;
-    }
-    try {
-      return new SsaStyle(
-          styleValues[format.nameIndex].trim(),
-          format.alignmentIndex != C.INDEX_UNSET
-              ? parseAlignment(styleValues[format.alignmentIndex].trim())
-              : SSA_ALIGNMENT_UNKNOWN,
-          format.primaryColorIndex != C.INDEX_UNSET
-              ? parseColor(styleValues[format.primaryColorIndex].trim())
-              : null,
-          format.outlineColorIndex != C.INDEX_UNSET
-              ? parseColor(styleValues[format.outlineColorIndex].trim())
-              : null,
-          format.fontSizeIndex != C.INDEX_UNSET
-              ? parseFontSize(styleValues[format.fontSizeIndex].trim())
-              : Cue.DIMEN_UNSET,
-          format.boldIndex != C.INDEX_UNSET
-              && parseBooleanValue(styleValues[format.boldIndex].trim()),
-          format.italicIndex != C.INDEX_UNSET
-              && parseBooleanValue(styleValues[format.italicIndex].trim()),
-          format.underlineIndex != C.INDEX_UNSET
-              && parseBooleanValue(styleValues[format.underlineIndex].trim()),
-          format.strikeoutIndex != C.INDEX_UNSET
-              && parseBooleanValue(styleValues[format.strikeoutIndex].trim()),
-          format.borderStyleIndex != C.INDEX_UNSET
-              ? parseBorderStyle(styleValues[format.borderStyleIndex].trim())
-              : SSA_BORDER_STYLE_UNKNOWN);
-    } catch (RuntimeException e) {
-      Log.w(TAG, "Skipping malformed 'Style:' line: '" + styleLine + "'", e);
-      return null;
-    }
-  }
-
-  private static @SsaAlignment int parseAlignment(String alignmentStr) {
-    try {
-      @SsaAlignment int alignment = Integer.parseInt(alignmentStr.trim());
-      if (isValidAlignment(alignment)) {
-        return alignment;
+    @JvmStatic
+    fun fromStyleLine(styleLine: String, format: Format): SsaStyle? {
+      checkArgument(styleLine.startsWith(SsaDecoder.STYLE_LINE_PREFIX))
+      val styleValues = TextUtils.split(styleLine.substring(SsaDecoder.STYLE_LINE_PREFIX.length), ",")
+      if (styleValues.size != format.length) {
+        Log.w(
+            TAG,
+            Util.formatInvariant(
+                "Skipping malformed 'Style:' line (expected %s values, found %s): '%s'",
+                format.length, styleValues.size, styleLine))
+        return null
       }
-    } catch (NumberFormatException e) {
-      // Swallow the exception and return UNKNOWN below.
-    }
-    Log.w(TAG, "Ignoring unknown alignment: " + alignmentStr);
-    return SSA_ALIGNMENT_UNKNOWN;
-  }
-
-  private static boolean isValidAlignment(@SsaAlignment int alignment) {
-    switch (alignment) {
-      case SSA_ALIGNMENT_BOTTOM_CENTER:
-      case SSA_ALIGNMENT_BOTTOM_LEFT:
-      case SSA_ALIGNMENT_BOTTOM_RIGHT:
-      case SSA_ALIGNMENT_MIDDLE_CENTER:
-      case SSA_ALIGNMENT_MIDDLE_LEFT:
-      case SSA_ALIGNMENT_MIDDLE_RIGHT:
-      case SSA_ALIGNMENT_TOP_CENTER:
-      case SSA_ALIGNMENT_TOP_LEFT:
-      case SSA_ALIGNMENT_TOP_RIGHT:
-        return true;
-      case SSA_ALIGNMENT_UNKNOWN:
-      default:
-        return false;
-    }
-  }
-
-  private static @SsaBorderStyle int parseBorderStyle(String borderStyleStr) {
-    try {
-      @SsaBorderStyle int borderStyle = Integer.parseInt(borderStyleStr.trim());
-      if (isValidBorderStyle(borderStyle)) {
-        return borderStyle;
+      return try {
+        SsaStyle(
+            styleValues[format.nameIndex].trim(),
+            if (format.alignmentIndex != C.INDEX_UNSET)
+              parseAlignment(styleValues[format.alignmentIndex].trim())
+            else SSA_ALIGNMENT_UNKNOWN,
+            if (format.primaryColorIndex != C.INDEX_UNSET)
+              parseColor(styleValues[format.primaryColorIndex].trim())
+            else null,
+            if (format.outlineColorIndex != C.INDEX_UNSET)
+              parseColor(styleValues[format.outlineColorIndex].trim())
+            else null,
+            if (format.fontSizeIndex != C.INDEX_UNSET)
+              parseFontSize(styleValues[format.fontSizeIndex].trim())
+            else Cue.DIMEN_UNSET,
+            format.boldIndex != C.INDEX_UNSET &&
+                parseBooleanValue(styleValues[format.boldIndex].trim()),
+            format.italicIndex != C.INDEX_UNSET &&
+                parseBooleanValue(styleValues[format.italicIndex].trim()),
+            format.underlineIndex != C.INDEX_UNSET &&
+                parseBooleanValue(styleValues[format.underlineIndex].trim()),
+            format.strikeoutIndex != C.INDEX_UNSET &&
+                parseBooleanValue(styleValues[format.strikeoutIndex].trim()),
+            if (format.borderStyleIndex != C.INDEX_UNSET)
+              parseBorderStyle(styleValues[format.borderStyleIndex].trim())
+            else SSA_BORDER_STYLE_UNKNOWN)
+      } catch (e: RuntimeException) {
+        Log.w(TAG, "Skipping malformed 'Style:' line: '$styleLine'", e)
+        null
       }
-    } catch (NumberFormatException e) {
-      // Swallow the exception and return UNKNOWN below.
-    }
-    Log.w(TAG, "Ignoring unknown BorderStyle: " + borderStyleStr);
-    return SSA_BORDER_STYLE_UNKNOWN;
-  }
-
-  private static boolean isValidBorderStyle(@SsaBorderStyle int alignment) {
-    switch (alignment) {
-      case SSA_BORDER_STYLE_OUTLINE:
-      case SSA_BORDER_STYLE_BOX:
-        return true;
-      case SSA_BORDER_STYLE_UNKNOWN:
-      default:
-        return false;
-    }
-  }
-
-  /**
-   * Parses a SSA V4+ color expression.
-   *
-   * <p>A SSA V4+ color can be represented in hex {@code ("&HAABBGGRR")} or in 64-bit decimal format
-   * (byte order AABBGGRR). In both cases the alpha channel's value needs to be inverted because in
-   * SSA the 0xFF alpha value means transparent and 0x00 means opaque which is the opposite from the
-   * Android {@link ColorInt} representation.
-   *
-   * @param ssaColorExpression A SSA V4+ color expression.
-   * @return The parsed color value, or null if parsing failed.
-   */
-  @Nullable
-  @ColorInt
-  public static Integer parseColor(String ssaColorExpression) {
-    // We use a long because the value is an unsigned 32-bit number, so can be larger than
-    // Integer.MAX_VALUE.
-    long abgr;
-    try {
-      abgr =
-          ssaColorExpression.startsWith("&H")
-              // Parse color from hex format (&HAABBGGRR).
-              ? Long.parseLong(ssaColorExpression.substring(2), /* radix= */ 16)
-              // Parse color from decimal format (bytes order AABBGGRR).
-              : Long.parseLong(ssaColorExpression);
-      // Ensure only the bottom 4 bytes of abgr are set.
-      checkArgument(abgr <= 0xFFFFFFFFL);
-    } catch (IllegalArgumentException e) {
-      Log.w(TAG, "Failed to parse color expression: '" + ssaColorExpression + "'", e);
-      return null;
-    }
-    // Convert ABGR to ARGB.
-    int a = Ints.checkedCast(((abgr >> 24) & 0xFF) ^ 0xFF); // Flip alpha.
-    int b = Ints.checkedCast((abgr >> 16) & 0xFF);
-    int g = Ints.checkedCast((abgr >> 8) & 0xFF);
-    int r = Ints.checkedCast(abgr & 0xFF);
-    return Color.argb(a, r, g, b);
-  }
-
-  private static float parseFontSize(String fontSize) {
-    try {
-      return Float.parseFloat(fontSize);
-    } catch (NumberFormatException e) {
-      Log.w(TAG, "Failed to parse font size: '" + fontSize + "'", e);
-      return Cue.DIMEN_UNSET;
-    }
-  }
-
-  private static boolean parseBooleanValue(String booleanValue) {
-    try {
-      int value = Integer.parseInt(booleanValue);
-      return value == 1 || value == -1;
-    } catch (NumberFormatException e) {
-      Log.w(TAG, "Failed to parse boolean value: '" + booleanValue + "'", e);
-      return false;
-    }
-  }
-
-  /**
-   * Represents a {@code Format:} line from the {@code [V4+ Styles]} section
-   *
-   * <p>The indices are used to determine the location of particular properties in each {@code
-   * Style:} line.
-   */
-  /* package */ static final class Format {
-
-    public final int nameIndex;
-    public final int alignmentIndex;
-    public final int primaryColorIndex;
-    public final int outlineColorIndex;
-    public final int fontSizeIndex;
-    public final int boldIndex;
-    public final int italicIndex;
-    public final int underlineIndex;
-    public final int strikeoutIndex;
-    public final int borderStyleIndex;
-    public final int length;
-
-    private Format(
-        int nameIndex,
-        int alignmentIndex,
-        int primaryColorIndex,
-        int outlineColorIndex,
-        int fontSizeIndex,
-        int boldIndex,
-        int italicIndex,
-        int underlineIndex,
-        int strikeoutIndex,
-        int borderStyleIndex,
-        int length) {
-      this.nameIndex = nameIndex;
-      this.alignmentIndex = alignmentIndex;
-      this.primaryColorIndex = primaryColorIndex;
-      this.outlineColorIndex = outlineColorIndex;
-      this.fontSizeIndex = fontSizeIndex;
-      this.boldIndex = boldIndex;
-      this.italicIndex = italicIndex;
-      this.underlineIndex = underlineIndex;
-      this.strikeoutIndex = strikeoutIndex;
-      this.borderStyleIndex = borderStyleIndex;
-      this.length = length;
     }
 
-    /**
-     * Parses the format info from a 'Format:' line in the [V4+ Styles] section.
-     *
-     * @return the parsed info, or null if {@code styleFormatLine} doesn't contain 'name'.
-     */
-    @Nullable
-    public static Format fromFormatLine(String styleFormatLine) {
-      int nameIndex = C.INDEX_UNSET;
-      int alignmentIndex = C.INDEX_UNSET;
-      int primaryColorIndex = C.INDEX_UNSET;
-      int outlineColorIndex = C.INDEX_UNSET;
-      int fontSizeIndex = C.INDEX_UNSET;
-      int boldIndex = C.INDEX_UNSET;
-      int italicIndex = C.INDEX_UNSET;
-      int underlineIndex = C.INDEX_UNSET;
-      int strikeoutIndex = C.INDEX_UNSET;
-      int borderStyleIndex = C.INDEX_UNSET;
-      String[] keys =
-          TextUtils.split(styleFormatLine.substring(SsaDecoder.FORMAT_LINE_PREFIX.length()), ",");
-      for (int i = 0; i < keys.length; i++) {
-        switch (Ascii.toLowerCase(keys[i].trim())) {
-          case "name":
-            nameIndex = i;
-            break;
-          case "alignment":
-            alignmentIndex = i;
-            break;
-          case "primarycolour":
-            primaryColorIndex = i;
-            break;
-          case "outlinecolour":
-            outlineColorIndex = i;
-            break;
-          case "fontsize":
-            fontSizeIndex = i;
-            break;
-          case "bold":
-            boldIndex = i;
-            break;
-          case "italic":
-            italicIndex = i;
-            break;
-          case "underline":
-            underlineIndex = i;
-            break;
-          case "strikeout":
-            strikeoutIndex = i;
-            break;
-          case "borderstyle":
-            borderStyleIndex = i;
-            break;
+    private fun parseAlignment(alignmentStr: String): Int {
+      try {
+        val alignment = alignmentStr.trim().toInt()
+        if (isValidAlignment(alignment)) {
+          return alignment
         }
+      } catch (e: NumberFormatException) {
+        // Ignore
       }
-      return nameIndex != C.INDEX_UNSET
-          ? new Format(
+      Log.w(TAG, "Ignoring unknown alignment: $alignmentStr")
+      return SSA_ALIGNMENT_UNKNOWN
+    }
+
+    private fun isValidAlignment(alignment: Int): Boolean {
+      return when (alignment) {
+        SSA_ALIGNMENT_BOTTOM_CENTER,
+        SSA_ALIGNMENT_BOTTOM_LEFT,
+        SSA_ALIGNMENT_BOTTOM_RIGHT,
+        SSA_ALIGNMENT_MIDDLE_CENTER,
+        SSA_ALIGNMENT_MIDDLE_LEFT,
+        SSA_ALIGNMENT_MIDDLE_RIGHT,
+        SSA_ALIGNMENT_TOP_CENTER,
+        SSA_ALIGNMENT_TOP_LEFT,
+        SSA_ALIGNMENT_TOP_RIGHT -> true
+        else -> false
+      }
+    }
+
+    private fun parseBorderStyle(borderStyleStr: String): Int {
+      try {
+        val borderStyle = borderStyleStr.trim().toInt()
+        if (isValidBorderStyle(borderStyle)) {
+          return borderStyle
+        }
+      } catch (e: NumberFormatException) {
+        // Ignore
+      }
+      Log.w(TAG, "Ignoring unknown BorderStyle: $borderStyleStr")
+      return SSA_BORDER_STYLE_UNKNOWN
+    }
+
+    private fun isValidBorderStyle(alignment: Int): Boolean {
+      return when (alignment) {
+        SSA_BORDER_STYLE_OUTLINE, SSA_BORDER_STYLE_BOX -> true
+        else -> false
+      }
+    }
+
+    @JvmStatic
+    @ColorInt
+    fun parseColor(ssaColorExpression: String): Int? {
+      val abgr: Long = try {
+        val parsed = if (ssaColorExpression.startsWith("&H"))
+          ssaColorExpression.substring(2).toLong(16)
+        else
+          ssaColorExpression.toLong()
+        checkArgument(parsed <= 0xFFFFFFFFL)
+        parsed
+      } catch (e: IllegalArgumentException) {
+        Log.w(TAG, "Failed to parse color expression: '$ssaColorExpression'", e)
+        return null
+      }
+      val a = Ints.checkedCast(((abgr shr 24) and 0xFF) xor 0xFF)
+      val b = Ints.checkedCast((abgr shr 16) and 0xFF)
+      val g = Ints.checkedCast((abgr shr 8) and 0xFF)
+      val r = Ints.checkedCast(abgr and 0xFF)
+      return Color.argb(a, r, g, b)
+    }
+
+    private fun parseFontSize(fontSize: String): Float {
+      return try {
+        fontSize.toFloat()
+      } catch (e: NumberFormatException) {
+        Log.w(TAG, "Failed to parse font size: '$fontSize'", e)
+        Cue.DIMEN_UNSET
+      }
+    }
+
+    private fun parseBooleanValue(booleanValue: String): Boolean {
+      return try {
+        val value = booleanValue.toInt()
+        value == 1 || value == -1
+      } catch (e: NumberFormatException) {
+        Log.w(TAG, "Failed to parse boolean value: '$booleanValue'", e)
+        false
+      }
+    }
+  }
+
+  internal class Format private constructor(
+      @JvmField val nameIndex: Int,
+      @JvmField val alignmentIndex: Int,
+      @JvmField val primaryColorIndex: Int,
+      @JvmField val outlineColorIndex: Int,
+      @JvmField val fontSizeIndex: Int,
+      @JvmField val boldIndex: Int,
+      @JvmField val italicIndex: Int,
+      @JvmField val underlineIndex: Int,
+      @JvmField val strikeoutIndex: Int,
+      @JvmField val borderStyleIndex: Int,
+      @JvmField val length: Int
+  ) {
+    companion object {
+
+      @JvmStatic
+      fun fromFormatLine(styleFormatLine: String): Format? {
+        var nameIndex = C.INDEX_UNSET
+        var alignmentIndex = C.INDEX_UNSET
+        var primaryColorIndex = C.INDEX_UNSET
+        var outlineColorIndex = C.INDEX_UNSET
+        var fontSizeIndex = C.INDEX_UNSET
+        var boldIndex = C.INDEX_UNSET
+        var italicIndex = C.INDEX_UNSET
+        var underlineIndex = C.INDEX_UNSET
+        var strikeoutIndex = C.INDEX_UNSET
+        var borderStyleIndex = C.INDEX_UNSET
+        val keys = TextUtils.split(styleFormatLine.substring(SsaDecoder.STYLE_LINE_PREFIX.length), ",")
+        for (i in keys.indices) {
+          when (Ascii.toLowerCase(keys[i].trim())) {
+            "name" -> nameIndex = i
+            "alignment" -> alignmentIndex = i
+            "primarycolour" -> primaryColorIndex = i
+            "outlinecolour" -> outlineColorIndex = i
+            "fontsize" -> fontSizeIndex = i
+            "bold" -> boldIndex = i
+            "italic" -> italicIndex = i
+            "underline" -> underlineIndex = i
+            "strikeout" -> strikeoutIndex = i
+            "borderstyle" -> borderStyleIndex = i
+          }
+        }
+        return if (nameIndex != C.INDEX_UNSET) {
+          Format(
               nameIndex,
               alignmentIndex,
               primaryColorIndex,
@@ -418,121 +293,102 @@ import java.util.regex.Pattern;
               underlineIndex,
               strikeoutIndex,
               borderStyleIndex,
-              keys.length)
-          : null;
+              keys.size)
+        } else {
+          null
+        }
+      }
     }
   }
 
-  /**
-   * Represents the style override information parsed from an SSA/ASS dialogue line.
-   *
-   * <p>Overrides are contained in braces embedded in the dialogue text of the cue.
-   */
-  /* package */ static final class Overrides {
+  internal class Overrides private constructor(
+      @JvmField val alignment: Int,
+      @JvmField val position: PointF?
+  ) {
 
-    private static final String TAG = "SsaStyle.Overrides";
+    companion object {
 
-    /** Matches "{foo}" and returns "foo" in group 1 */
-    // Warning that \\} can be replaced with } is bogus [internal: b/144480183].
-    private static final Pattern BRACES_PATTERN = Pattern.compile("\\{([^}]*)\\}");
+      private const val TAG = "SsaStyle.Overrides"
 
-    private static final String PADDED_DECIMAL_PATTERN = "\\s*\\d+(?:\\.\\d+)?\\s*";
+      private val BRACES_PATTERN = Pattern.compile("\\{([^}]*)\\}")
+      private const val PADDED_DECIMAL_PATTERN = "\\s*\\d+(?:\\.\\d+)?\\s*"
 
-    /** Matches "\pos(x,y)" and returns "x" in group 1 and "y" in group 2 */
-    private static final Pattern POSITION_PATTERN =
-        Pattern.compile(Util.formatInvariant("\\\\pos\\((%1$s),(%1$s)\\)", PADDED_DECIMAL_PATTERN));
-    /** Matches "\move(x1,y1,x2,y2[,t1,t2])" and returns "x2" in group 1 and "y2" in group 2 */
-    private static final Pattern MOVE_PATTERN =
-        Pattern.compile(
-            Util.formatInvariant(
-                "\\\\move\\(%1$s,%1$s,(%1$s),(%1$s)(?:,%1$s,%1$s)?\\)", PADDED_DECIMAL_PATTERN));
+      private val POSITION_PATTERN =
+          Pattern.compile(Util.formatInvariant("\\\\pos\\((%1\$s),(%1\$s)\\)", PADDED_DECIMAL_PATTERN))
+      private val MOVE_PATTERN =
+          Pattern.compile(
+              Util.formatInvariant(
+                  "\\\\move\\(%1\$s,%1\$s,(%1\$s),(%1\$s)(?:,%1\$s,%1\$s)?\\)", PADDED_DECIMAL_PATTERN))
 
-    /** Matches "\anx" and returns x in group 1 */
-    private static final Pattern ALIGNMENT_OVERRIDE_PATTERN = Pattern.compile("\\\\an(\\d+)");
+      private val ALIGNMENT_OVERRIDE_PATTERN = Pattern.compile("\\\\an(\\d+)")
 
-    public final @SsaAlignment int alignment;
-    @Nullable public final PointF position;
-
-    private Overrides(@SsaAlignment int alignment, @Nullable PointF position) {
-      this.alignment = alignment;
-      this.position = position;
-    }
-
-    public static Overrides parseFromDialogue(String text) {
-      @SsaAlignment int alignment = SSA_ALIGNMENT_UNKNOWN;
-      PointF position = null;
-      Matcher matcher = BRACES_PATTERN.matcher(text);
-      while (matcher.find()) {
-        String braceContents = Assertions.checkNotNull(matcher.group(1));
-        try {
-          PointF parsedPosition = parsePosition(braceContents);
-          if (parsedPosition != null) {
-            position = parsedPosition;
+      @JvmStatic
+      fun parseFromDialogue(text: String): Overrides {
+        var alignment = SSA_ALIGNMENT_UNKNOWN
+        var position: PointF? = null
+        val matcher = BRACES_PATTERN.matcher(text)
+        while (matcher.find()) {
+          val braceContents = checkNotNull(matcher.group(1))!!
+          try {
+            val parsedPosition = parsePosition(braceContents)
+            if (parsedPosition != null) {
+              position = parsedPosition
+            }
+          } catch (e: RuntimeException) {
+            // Ignore
           }
-        } catch (RuntimeException e) {
-          // Ignore invalid \pos() or \move() function.
+          try {
+            val parsedAlignment = parseAlignmentOverride(braceContents)
+            if (parsedAlignment != SSA_ALIGNMENT_UNKNOWN) {
+              alignment = parsedAlignment
+            }
+          } catch (e: RuntimeException) {
+            // Ignore
+          }
         }
-        try {
-          @SsaAlignment int parsedAlignment = parseAlignmentOverride(braceContents);
-          if (parsedAlignment != SSA_ALIGNMENT_UNKNOWN) {
-            alignment = parsedAlignment;
+        return Overrides(alignment, position)
+      }
+
+      @JvmStatic
+      fun stripStyleOverrides(dialogueLine: String): String {
+        return BRACES_PATTERN.matcher(dialogueLine).replaceAll("")
+      }
+
+      private fun parsePosition(styleOverride: String): PointF? {
+        val positionMatcher = POSITION_PATTERN.matcher(styleOverride)
+        val moveMatcher = MOVE_PATTERN.matcher(styleOverride)
+        val hasPosition = positionMatcher.find()
+        val hasMove = moveMatcher.find()
+
+        val x: String?
+        val y: String?
+        if (hasPosition) {
+          if (hasMove) {
+            Log.i(
+                TAG,
+                "Override has both \\pos(x,y) and \\move(x1,y1,x2,y2); using \\pos values. override='$styleOverride'")
           }
-        } catch (RuntimeException e) {
-          // Ignore invalid \an alignment override.
+          x = positionMatcher.group(1)
+          y = positionMatcher.group(2)
+        } else if (hasMove) {
+          x = moveMatcher.group(1)
+          y = moveMatcher.group(2)
+        } else {
+          return null
+        }
+        return PointF(
+            checkNotNull(x)!!.trim().toFloat(),
+            checkNotNull(y)!!.trim().toFloat())
+      }
+
+      private fun parseAlignmentOverride(braceContents: String): Int {
+        val matcher = ALIGNMENT_OVERRIDE_PATTERN.matcher(braceContents)
+        return if (matcher.find()) {
+          parseAlignment(checkNotNull(matcher.group(1))!!)
+        } else {
+          SSA_ALIGNMENT_UNKNOWN
         }
       }
-      return new Overrides(alignment, position);
-    }
-
-    public static String stripStyleOverrides(String dialogueLine) {
-      return BRACES_PATTERN.matcher(dialogueLine).replaceAll("");
-    }
-
-    /**
-     * Parses the position from a style override, returns null if no position is found.
-     *
-     * <p>The attribute is expected to be in the form {@code \pos(x,y)} or {@code
-     * \move(x1,y1,x2,y2,startTime,endTime)} (startTime and endTime are optional). In the case of
-     * {@code \move()}, this returns {@code (x2, y2)} (i.e. the end position of the move).
-     *
-     * @param styleOverride The string to parse.
-     * @return The parsed position, or null if no position is found.
-     */
-    @Nullable
-    private static PointF parsePosition(String styleOverride) {
-      Matcher positionMatcher = POSITION_PATTERN.matcher(styleOverride);
-      Matcher moveMatcher = MOVE_PATTERN.matcher(styleOverride);
-      boolean hasPosition = positionMatcher.find();
-      boolean hasMove = moveMatcher.find();
-
-      String x;
-      String y;
-      if (hasPosition) {
-        if (hasMove) {
-          Log.i(
-              TAG,
-              "Override has both \\pos(x,y) and \\move(x1,y1,x2,y2); using \\pos values. override='"
-                  + styleOverride
-                  + "'");
-        }
-        x = positionMatcher.group(1);
-        y = positionMatcher.group(2);
-      } else if (hasMove) {
-        x = moveMatcher.group(1);
-        y = moveMatcher.group(2);
-      } else {
-        return null;
-      }
-      return new PointF(
-          Float.parseFloat(Assertions.checkNotNull(x).trim()),
-          Float.parseFloat(Assertions.checkNotNull(y).trim()));
-    }
-
-    private static @SsaAlignment int parseAlignmentOverride(String braceContents) {
-      Matcher matcher = ALIGNMENT_OVERRIDE_PATTERN.matcher(braceContents);
-      return matcher.find()
-          ? parseAlignment(Assertions.checkNotNull(matcher.group(1)))
-          : SSA_ALIGNMENT_UNKNOWN;
     }
   }
 }

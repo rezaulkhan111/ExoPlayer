@@ -14,88 +14,77 @@
  * limitations under the License.
  */
 
-package com.google.android.exoplayer2.effect;
+package com.google.android.exoplayer2.effect
 
-import static com.google.android.exoplayer2.util.Assertions.checkArgument;
+import android.content.Context
+import android.opengl.GLES20
+import android.util.Pair
+import com.google.android.exoplayer2.util.Assertions.checkArgument
+import com.google.android.exoplayer2.util.FrameProcessingException
+import com.google.android.exoplayer2.util.GlProgram
+import com.google.android.exoplayer2.util.GlUtil
 
-import android.content.Context;
-import android.opengl.GLES20;
-import android.util.Pair;
-import com.google.android.exoplayer2.util.FrameProcessingException;
-import com.google.android.exoplayer2.util.GlProgram;
-import com.google.android.exoplayer2.util.GlUtil;
-import java.io.IOException;
+/** Applies a [ColorLut] to each frame in the fragment shader. */
+internal class ColorLutProcessor @Throws(FrameProcessingException::class) constructor(
+    context: Context,
+    private val colorLut: ColorLut,
+    useHdr: Boolean
+) : SingleFrameGlTextureProcessor(useHdr) {
 
-/** Applies a {@link ColorLut} to each frame in the fragment shader. */
-/* package */ final class ColorLutProcessor extends SingleFrameGlTextureProcessor {
-  private static final String VERTEX_SHADER_PATH = "shaders/vertex_shader_transformation_es2.glsl";
-  private static final String FRAGMENT_SHADER_PATH = "shaders/fragment_shader_lut_es2.glsl";
+  private val glProgram: GlProgram
 
-  private final GlProgram glProgram;
-  private final ColorLut colorLut;
-
-  /**
-   * Creates a new instance.
-   *
-   * @param context The {@link Context}.
-   * @param colorLut The {@link ColorLut} to apply to each frame in order.
-   * @param useHdr Whether input textures come from an HDR source. If {@code true}, colors will be
-   *     in linear RGB BT.2020. If {@code false}, colors will be in linear RGB BT.709.
-   * @throws FrameProcessingException If a problem occurs while reading shader files.
-   */
-  public ColorLutProcessor(Context context, ColorLut colorLut, boolean useHdr)
-      throws FrameProcessingException {
-    super(useHdr);
-    // TODO(b/246315245): Add HDR support.
-    checkArgument(!useHdr, "LutProcessor does not support HDR colors.");
-    this.colorLut = colorLut;
+  init {
+    checkArgument(!useHdr, "LutProcessor does not support HDR colors.")
 
     try {
-      glProgram = new GlProgram(context, VERTEX_SHADER_PATH, FRAGMENT_SHADER_PATH);
-    } catch (IOException | GlUtil.GlException e) {
-      throw new FrameProcessingException(e);
+      glProgram = GlProgram(context, VERTEX_SHADER_PATH, FRAGMENT_SHADER_PATH)
+    } catch (e: Exception) {
+      throw FrameProcessingException(e)
     }
 
-    // Draw the frame on the entire normalized device coordinate space, from -1 to 1, for x and y.
     glProgram.setBufferAttribute(
         "aFramePosition",
-        GlUtil.getNormalizedCoordinateBounds(),
-        GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE);
+        GlUtil.normalizedCoordinateBounds,
+        GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
 
-    float[] identityMatrix = GlUtil.create4x4IdentityMatrix();
-    glProgram.setFloatsUniform("uTransformationMatrix", identityMatrix);
-    glProgram.setFloatsUniform("uTexTransformationMatrix", identityMatrix);
+    val identityMatrix = GlUtil.create4x4IdentityMatrix()
+    glProgram.setFloatsUniform("uTransformationMatrix", identityMatrix)
+    glProgram.setFloatsUniform("uTexTransformationMatrix", identityMatrix)
   }
 
-  @Override
-  public Pair<Integer, Integer> configure(int inputWidth, int inputHeight) {
-    return Pair.create(inputWidth, inputHeight);
+  override fun configure(inputWidth: Int, inputHeight: Int): Pair<Int, Int> {
+    return Pair.create(inputWidth, inputHeight)
   }
 
-  @Override
-  public void drawFrame(int inputTexId, long presentationTimeUs) throws FrameProcessingException {
+  @Throws(FrameProcessingException::class)
+  override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
     try {
-      glProgram.use();
-      glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, /* texUnitIndex= */ 0);
+      glProgram.use()
+      glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, /* texUnitIndex= */ 0)
       glProgram.setSamplerTexIdUniform(
-          "uColorLut", colorLut.getLutTextureId(presentationTimeUs), /* texUnitIndex= */ 1);
-      glProgram.setFloatUniform("uColorLutLength", colorLut.getLength(presentationTimeUs));
-      glProgram.bindAttributesAndUniforms();
+          "uColorLut", colorLut.getLutTextureId(presentationTimeUs), /* texUnitIndex= */ 1)
+      glProgram.setFloatUniform("uColorLutLength", colorLut.getLength(presentationTimeUs).toFloat())
+      glProgram.bindAttributesAndUniforms()
 
-      GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, /* first= */ 0, /* count= */ 4);
-    } catch (GlUtil.GlException e) {
-      throw new FrameProcessingException(e);
+      GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, /* first= */ 0, /* count= */ 4)
+    } catch (e: GlUtil.GlException) {
+      throw FrameProcessingException(e)
     }
   }
 
-  @Override
-  public void release() throws FrameProcessingException {
-    super.release();
+  @Throws(FrameProcessingException::class)
+  override fun release() {
+    super.release()
     try {
-      colorLut.release();
-      glProgram.delete();
-    } catch (GlUtil.GlException e) {
-      throw new FrameProcessingException(e);
+      colorLut.release()
+      glProgram.delete()
+    } catch (e: GlUtil.GlException) {
+      throw FrameProcessingException(e)
     }
+  }
+
+  companion object {
+    private const val VERTEX_SHADER_PATH = "shaders/vertex_shader_transformation_es2.glsl"
+    private const val FRAGMENT_SHADER_PATH = "shaders/fragment_shader_lut_es2.glsl"
   }
 }

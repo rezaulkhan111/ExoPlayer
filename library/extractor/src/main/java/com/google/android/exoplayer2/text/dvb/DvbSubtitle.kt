@@ -13,39 +13,28 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.text.dvb;
+package com.google.android.exoplayer2.text.dvb
 
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.text.Cue;
-import com.google.android.exoplayer2.text.Subtitle;
-import java.util.List;
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.text.Cue
+import com.google.android.exoplayer2.text.Subtitle
 
 /** A representation of a DVB subtitle. */
-/* package */ final class DvbSubtitle implements Subtitle {
+internal class DvbSubtitle(private val cues: List<Cue>) : Subtitle {
 
-  private final List<Cue> cues;
-
-  public DvbSubtitle(List<Cue> cues) {
-    this.cues = cues;
+  override fun getNextEventTimeIndex(timeUs: Long): Int {
+    return C.INDEX_UNSET
   }
 
-  @Override
-  public int getNextEventTimeIndex(long timeUs) {
-    return C.INDEX_UNSET;
+  override fun getEventTimeCount(): Int {
+    return 1
   }
 
-  @Override
-  public int getEventTimeCount() {
-    return 1;
+  override fun getEventTime(index: Int): Long {
+    return 0
   }
 
-  @Override
-  public long getEventTime(int index) {
-    return 0;
-  }
-
-  @Override
-  public List<Cue> getCues(long timeUs) {
-    return cues;
+  override fun getCues(timeUs: Long): List<Cue> {
+    return cues
   }
 }

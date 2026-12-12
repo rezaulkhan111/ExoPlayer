@@ -13,38 +13,25 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.metadata;
+package com.google.android.exoplayer2.metadata
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.util.Assertions;
-import java.nio.ByteBuffer;
+import com.google.android.exoplayer2.util.Assertions.checkArgument
+import com.google.android.exoplayer2.util.Assertions.checkNotNull
+import java.nio.ByteBuffer
 
 /**
- * A {@link MetadataDecoder} base class that validates input buffers and discards any for which
- * {@link MetadataInputBuffer#isDecodeOnly()} is {@code true}.
+ * A [MetadataDecoder] base class that validates input buffers and discards any for which [MetadataInputBuffer.isDecodeOnly] is `true`.
  */
-public abstract class SimpleMetadataDecoder implements MetadataDecoder {
+abstract class SimpleMetadataDecoder : MetadataDecoder {
 
-  @Override
-  @Nullable
-  public final Metadata decode(MetadataInputBuffer inputBuffer) {
-    ByteBuffer buffer = Assertions.checkNotNull(inputBuffer.data);
-    Assertions.checkArgument(
-        buffer.position() == 0 && buffer.hasArray() && buffer.arrayOffset() == 0);
-    return inputBuffer.isDecodeOnly() ? null : decode(inputBuffer, buffer);
+  override fun decode(inputBuffer: MetadataInputBuffer): Metadata? {
+    val buffer = checkNotNull(inputBuffer.data)!!
+    checkArgument(buffer.position() == 0 && buffer.hasArray() && buffer.arrayOffset() == 0)
+    return if (inputBuffer.isDecodeOnly()) null else decode(inputBuffer, buffer)
   }
 
   /**
-   * Called by {@link #decode(MetadataInputBuffer)} after input buffer validation has been
-   * performed, except in the case that {@link MetadataInputBuffer#isDecodeOnly()} is {@code true}.
-   *
-   * @param inputBuffer The input buffer to decode.
-   * @param buffer The input buffer's {@link MetadataInputBuffer#data data buffer}, for convenience.
-   *     Validation by {@link #decode} guarantees that {@link ByteBuffer#hasArray()}, {@link
-   *     ByteBuffer#position()} and {@link ByteBuffer#arrayOffset()} are {@code true}, {@code 0} and
-   *     {@code 0} respectively.
-   * @return The decoded metadata object, or {@code null} if the metadata could not be decoded.
+   * Called by [decode] after input buffer validation has been performed.
    */
-  @Nullable
-  protected abstract Metadata decode(MetadataInputBuffer inputBuffer, ByteBuffer buffer);
+  protected abstract fun decode(inputBuffer: MetadataInputBuffer, buffer: ByteBuffer): Metadata?
 }

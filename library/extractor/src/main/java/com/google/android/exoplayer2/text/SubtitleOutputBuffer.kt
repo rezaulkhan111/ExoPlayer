@@ -13,59 +13,47 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.text;
+package com.google.android.exoplayer2.text
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.decoder.DecoderOutputBuffer;
-import com.google.android.exoplayer2.util.Assertions;
-import java.util.List;
+import com.google.android.exoplayer2.Format
+import com.google.android.exoplayer2.decoder.DecoderOutputBuffer
+import com.google.android.exoplayer2.util.Assertions.checkNotNull
 
-/** Base class for {@link SubtitleDecoder} output buffers. */
-public abstract class SubtitleOutputBuffer extends DecoderOutputBuffer implements Subtitle {
+/** Base class for [SubtitleDecoder] output buffers. */
+abstract class SubtitleOutputBuffer : DecoderOutputBuffer(), Subtitle {
 
-  @Nullable private Subtitle subtitle;
-  private long subsampleOffsetUs;
+  private var subtitle: Subtitle? = null
+  private var subsampleOffsetUs: Long = 0
 
   /**
-   * Sets the content of the output buffer, consisting of a {@link Subtitle} and associated
-   * metadata.
-   *
-   * @param timeUs The time of the start of the subtitle in microseconds.
-   * @param subtitle The subtitle.
-   * @param subsampleOffsetUs An offset that must be added to the subtitle's event times, or {@link
-   *     Format#OFFSET_SAMPLE_RELATIVE} if {@code timeUs} should be added.
+   * Sets the content of the output buffer, consisting of a [Subtitle] and associated metadata.
    */
-  public void setContent(long timeUs, Subtitle subtitle, long subsampleOffsetUs) {
-    this.timeUs = timeUs;
-    this.subtitle = subtitle;
+  fun setContent(timeUs: Long, subtitle: Subtitle, subsampleOffsetUs: Long) {
+    this.timeUs = timeUs
+    this.subtitle = subtitle
     this.subsampleOffsetUs =
-        subsampleOffsetUs == Format.OFFSET_SAMPLE_RELATIVE ? this.timeUs : subsampleOffsetUs;
+        if (subsampleOffsetUs == Format.OFFSET_SAMPLE_RELATIVE) this.timeUs else subsampleOffsetUs
   }
 
-  @Override
-  public int getEventTimeCount() {
-    return Assertions.checkNotNull(subtitle).getEventTimeCount();
+  override fun getEventTimeCount(): Int {
+    return checkNotNull(subtitle)!!.getEventTimeCount()
   }
 
-  @Override
-  public long getEventTime(int index) {
-    return Assertions.checkNotNull(subtitle).getEventTime(index) + subsampleOffsetUs;
+  override fun getEventTime(index: Int): Long {
+    return checkNotNull(subtitle)!!.getEventTime(index) + subsampleOffsetUs
   }
 
-  @Override
-  public int getNextEventTimeIndex(long timeUs) {
-    return Assertions.checkNotNull(subtitle).getNextEventTimeIndex(timeUs - subsampleOffsetUs);
+  override fun getNextEventTimeIndex(timeUs: Long): Int {
+    return checkNotNull(subtitle)!!.getNextEventTimeIndex(timeUs - subsampleOffsetUs)
   }
 
-  @Override
-  public List<Cue> getCues(long timeUs) {
-    return Assertions.checkNotNull(subtitle).getCues(timeUs - subsampleOffsetUs);
+  @Suppress("UNCHECKED_CAST")
+  override fun getCues(timeUs: Long): List<Cue> {
+    return checkNotNull(subtitle)!!.getCues(timeUs - subsampleOffsetUs) as List<Cue>
   }
 
-  @Override
-  public void clear() {
-    super.clear();
-    subtitle = null;
+  override fun clear() {
+    super.clear()
+    subtitle = null
   }
 }

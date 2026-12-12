@@ -13,11 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.text.spanimport
+package com.google.android.exoplayer2.text.span
 
-import com.google.android.exoplayer2.text.span.TextAnnotation
-
-java.lang.annotation .Retentionimport java.lang.annotation .RetentionPolicy androidx.annotation .IntDef
+import androidx.annotation.IntDef
 import com.google.android.exoplayer2.ui.AdOverlayInfo
 import android.view.ViewGroup
 import com.google.common.collect.ImmutableList
@@ -237,9 +235,17 @@ object TextAnnotation {
      *  * [.POSITION_AFTER]
      *
      */
-    @Documented
-    @Retention(RetentionPolicy.SOURCE)
-    @Target(TYPE_USE)
-    @IntDef([TextAnnotation.POSITION_UNKNOWN, TextAnnotation.POSITION_BEFORE, TextAnnotation.POSITION_AFTER])
+    @MustBeDocumented
+    @Retention(AnnotationRetention.SOURCE)
+    @Target(
+        AnnotationTarget.FIELD,
+        AnnotationTarget.FUNCTION,
+        AnnotationTarget.PROPERTY_GETTER,
+        AnnotationTarget.PROPERTY_SETTER,
+        AnnotationTarget.VALUE_PARAMETER,
+        AnnotationTarget.LOCAL_VARIABLE,
+        AnnotationTarget.TYPE
+    )
+    @IntDef(POSITION_UNKNOWN, POSITION_BEFORE, POSITION_AFTER)
     annotation class Position
 }

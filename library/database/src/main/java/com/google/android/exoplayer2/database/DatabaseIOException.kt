@@ -13,19 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.database;
+package com.google.android.exoplayer2.database
 
-import android.database.SQLException;
-import java.io.IOException;
+import android.database.SQLException
+import java.io.IOException
 
-/** An {@link IOException} whose cause is an {@link SQLException}. */
-public final class DatabaseIOException extends IOException {
+/** An [IOException] whose cause is an [SQLException].  */
+class DatabaseIOException : IOException {
+    constructor(cause: SQLException) : super(cause)
 
-  public DatabaseIOException(SQLException cause) {
-    super(cause);
-  }
-
-  public DatabaseIOException(SQLException cause, String message) {
-    super(message, cause);
-  }
+    constructor(cause: SQLException, message: String) : super(message, cause)
 }

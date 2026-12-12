@@ -13,210 +13,144 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.text.ttml;
+package com.google.android.exoplayer2.text.ttml
 
-import static java.lang.annotation.ElementType.TYPE_USE;
-import static java.lang.annotation.RetentionPolicy.SOURCE;
-
-import android.text.TextUtils;
-import androidx.annotation.IntDef;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.text.Cue;
-import com.google.android.exoplayer2.text.span.TextAnnotation;
-import com.google.android.exoplayer2.text.span.TextEmphasisSpan;
-import com.google.common.base.Ascii;
-import com.google.common.collect.ImmutableSet;
-import com.google.common.collect.Iterables;
-import com.google.common.collect.Sets;
-import java.lang.annotation.Documented;
-import java.lang.annotation.Retention;
-import java.lang.annotation.Target;
-import java.util.Set;
-import java.util.regex.Pattern;
+import android.text.TextUtils
+import androidx.annotation.IntDef
+import com.google.android.exoplayer2.text.span.TextAnnotation
+import com.google.android.exoplayer2.text.span.TextEmphasisSpan
+import com.google.common.base.Ascii
+import com.google.common.collect.ImmutableSet
+import com.google.common.collect.Iterables
+import com.google.common.collect.Sets
+import java.util.regex.Pattern
 
 /**
- * Represents a <a
- * href="https://www.w3.org/TR/2018/REC-ttml2-20181108/#style-attribute-textEmphasis">
- * tts:textEmphasis</a> attribute.
+ * Represents a tts:textEmphasis attribute.
  */
-/* package */ final class TextEmphasis {
+internal class TextEmphasis private constructor(
+    @MarkShape @JvmField val markShape: Int,
+    @TextEmphasisSpan.MarkFill @JvmField val markFill: Int,
+    @Position @JvmField val position: Int
+) {
 
-  @Documented
-  @Retention(SOURCE)
-  @Target(TYPE_USE)
-  @IntDef({
-    TextEmphasisSpan.MARK_SHAPE_NONE,
-    TextEmphasisSpan.MARK_SHAPE_CIRCLE,
-    TextEmphasisSpan.MARK_SHAPE_DOT,
-    TextEmphasisSpan.MARK_SHAPE_SESAME,
-    MARK_SHAPE_AUTO
-  })
-  @interface MarkShape {}
+  @MustBeDocumented
+  @Retention(AnnotationRetention.SOURCE)
+  @Target(
+      AnnotationTarget.FIELD,
+      AnnotationTarget.FUNCTION,
+      AnnotationTarget.PROPERTY_GETTER,
+      AnnotationTarget.PROPERTY_SETTER,
+      AnnotationTarget.VALUE_PARAMETER,
+      AnnotationTarget.LOCAL_VARIABLE,
+      AnnotationTarget.TYPE
+  )
+  @IntDef(
+      TextEmphasisSpan.MARK_SHAPE_NONE,
+      TextEmphasisSpan.MARK_SHAPE_CIRCLE,
+      TextEmphasisSpan.MARK_SHAPE_DOT,
+      TextEmphasisSpan.MARK_SHAPE_SESAME,
+      MARK_SHAPE_AUTO
+  )
+  annotation class MarkShape
 
-  /**
-   * The "auto" mark shape is only defined in TTML and is resolved to a concrete shape when building
-   * the {@link Cue}. Hence, it is not defined in {@link TextEmphasisSpan.MarkShape}.
-   */
-  public static final int MARK_SHAPE_AUTO = -1;
+  @MustBeDocumented
+  @Retention(AnnotationRetention.SOURCE)
+  @Target(
+      AnnotationTarget.FIELD,
+      AnnotationTarget.FUNCTION,
+      AnnotationTarget.PROPERTY_GETTER,
+      AnnotationTarget.PROPERTY_SETTER,
+      AnnotationTarget.VALUE_PARAMETER,
+      AnnotationTarget.LOCAL_VARIABLE,
+      AnnotationTarget.TYPE
+  )
+  @IntDef(
+      TextAnnotation.POSITION_UNKNOWN,
+      TextAnnotation.POSITION_BEFORE,
+      TextAnnotation.POSITION_AFTER,
+      POSITION_OUTSIDE
+  )
+  annotation class Position
 
-  @Documented
-  @Retention(SOURCE)
-  @Target(TYPE_USE)
-  @IntDef({
-    TextAnnotation.POSITION_UNKNOWN,
-    TextAnnotation.POSITION_BEFORE,
-    TextAnnotation.POSITION_AFTER,
-    POSITION_OUTSIDE
-  })
-  public @interface Position {}
+  companion object {
 
-  /**
-   * The "outside" position is only defined in TTML and is resolved before outputting a {@link Cue}
-   * object. Hence, it is not defined in {@link TextAnnotation.Position}.
-   */
-  public static final int POSITION_OUTSIDE = -2;
+    const val MARK_SHAPE_AUTO = -1
 
-  private static final Pattern WHITESPACE_PATTERN = Pattern.compile("\\s+");
+    const val POSITION_OUTSIDE = -2
 
-  private static final ImmutableSet<String> SINGLE_STYLE_VALUES =
-      ImmutableSet.of(TtmlNode.TEXT_EMPHASIS_AUTO, TtmlNode.TEXT_EMPHASIS_NONE);
+    private val WHITESPACE_PATTERN = Pattern.compile("\\s+")
 
-  private static final ImmutableSet<String> MARK_SHAPE_VALUES =
-      ImmutableSet.of(
-          TtmlNode.TEXT_EMPHASIS_MARK_DOT,
-          TtmlNode.TEXT_EMPHASIS_MARK_SESAME,
-          TtmlNode.TEXT_EMPHASIS_MARK_CIRCLE);
+    private val SINGLE_STYLE_VALUES =
+        ImmutableSet.of(TtmlNode.TEXT_EMPHASIS_AUTO, TtmlNode.TEXT_EMPHASIS_NONE)
 
-  private static final ImmutableSet<String> MARK_FILL_VALUES =
-      ImmutableSet.of(TtmlNode.TEXT_EMPHASIS_MARK_FILLED, TtmlNode.TEXT_EMPHASIS_MARK_OPEN);
+    private val MARK_SHAPE_VALUES =
+        ImmutableSet.of(
+            TtmlNode.TEXT_EMPHASIS_MARK_DOT,
+            TtmlNode.TEXT_EMPHASIS_MARK_SESAME,
+            TtmlNode.TEXT_EMPHASIS_MARK_CIRCLE)
 
-  private static final ImmutableSet<String> POSITION_VALUES =
-      ImmutableSet.of(
-          TtmlNode.ANNOTATION_POSITION_AFTER,
-          TtmlNode.ANNOTATION_POSITION_BEFORE,
-          TtmlNode.ANNOTATION_POSITION_OUTSIDE);
+    private val MARK_FILL_VALUES =
+        ImmutableSet.of(TtmlNode.TEXT_EMPHASIS_MARK_FILLED, TtmlNode.TEXT_EMPHASIS_MARK_OPEN)
 
-  /** The text emphasis mark shape. */
-  public final @MarkShape int markShape;
+    private val POSITION_VALUES =
+        ImmutableSet.of(
+            TtmlNode.ANNOTATION_POSITION_AFTER,
+            TtmlNode.ANNOTATION_POSITION_BEFORE,
+            TtmlNode.ANNOTATION_POSITION_OUTSIDE)
 
-  /** The fill style of the text emphasis mark. */
-  public final @TextEmphasisSpan.MarkFill int markFill;
-
-  /** The position of the text emphasis relative to the base text. */
-  public final @Position int position;
-
-  private TextEmphasis(
-      @MarkShape int markShape,
-      @TextEmphasisSpan.MarkFill int markFill,
-      @TextAnnotation.Position int position) {
-    this.markShape = markShape;
-    this.markFill = markFill;
-    this.position = position;
-  }
-
-  /**
-   * Parses a TTML <a
-   * href="https://www.w3.org/TR/2018/REC-ttml2-20181108/#style-attribute-textEmphasis">
-   * tts:textEmphasis</a> attribute. Returns null if parsing fails.
-   *
-   * <p>The parser searches for {@code emphasis-style} and {@code emphasis-position} independently.
-   * If a valid style is not found, the default style is used. If a valid position is not found, the
-   * default position is used.
-   *
-   * <p>Not implemented:
-   *
-   * <ul>
-   *   <li>{@code emphasis-color}
-   *   <li>Quoted string {@code emphasis-style}
-   * </ul>
-   */
-  @Nullable
-  public static TextEmphasis parse(@Nullable String value) {
-    if (value == null) {
-      return null;
-    }
-
-    String parsingValue = Ascii.toLowerCase(value.trim());
-    if (parsingValue.isEmpty()) {
-      return null;
-    }
-
-    return parseWords(ImmutableSet.copyOf(TextUtils.split(parsingValue, WHITESPACE_PATTERN)));
-  }
-
-  private static TextEmphasis parseWords(ImmutableSet<String> nodes) {
-    Set<String> matchingPositions = Sets.intersection(POSITION_VALUES, nodes);
-    // If no emphasis position is specified, then the emphasis position must be interpreted as if
-    // a position of outside were specified:
-    // https://www.w3.org/TR/2018/REC-ttml2-20181108/#style-attribute-textEmphasis
-    @Position int position;
-    switch (Iterables.getFirst(matchingPositions, TtmlNode.ANNOTATION_POSITION_OUTSIDE)) {
-      case TtmlNode.ANNOTATION_POSITION_AFTER:
-        position = TextAnnotation.POSITION_AFTER;
-        break;
-      case TtmlNode.ANNOTATION_POSITION_OUTSIDE:
-        position = POSITION_OUTSIDE;
-        break;
-      case TtmlNode.ANNOTATION_POSITION_BEFORE:
-      default:
-        // If an implementation does not recognize or otherwise distinguish an annotation position
-        // value, then it must be interpreted as if a position of 'before' were specified:
-        // https://www.w3.org/TR/2018/REC-ttml2-20181108/#style-attribute-textEmphasis
-        position = TextAnnotation.POSITION_BEFORE;
-    }
-
-    Set<String> matchingSingleStyles = Sets.intersection(SINGLE_STYLE_VALUES, nodes);
-    if (!matchingSingleStyles.isEmpty()) {
-      // If "none" or "auto" are found in the description, ignore the other style (fill, shape)
-      // attributes.
-      @MarkShape int markShape;
-      switch (matchingSingleStyles.iterator().next()) {
-        case TtmlNode.TEXT_EMPHASIS_NONE:
-          markShape = TextEmphasisSpan.MARK_SHAPE_NONE;
-          break;
-        case TtmlNode.TEXT_EMPHASIS_AUTO:
-        default:
-          markShape = MARK_SHAPE_AUTO;
+    /**
+     * Parses a TTML tts:textEmphasis attribute. Returns null if parsing fails.
+     */
+    @JvmStatic
+    fun parse(value: String?): TextEmphasis? {
+      if (value == null) {
+        return null
       }
-      // markFill is ignored when markShape is NONE or AUTO
-      return new TextEmphasis(markShape, TextEmphasisSpan.MARK_FILL_UNKNOWN, position);
+
+      val parsingValue = Ascii.toLowerCase(value.trim())
+      if (parsingValue.isEmpty()) {
+        return null
+      }
+
+      return parseWords(ImmutableSet.copyOf(TextUtils.split(parsingValue, WHITESPACE_PATTERN)))
     }
 
-    Set<String> matchingFills = Sets.intersection(MARK_FILL_VALUES, nodes);
-    Set<String> matchingShapes = Sets.intersection(MARK_SHAPE_VALUES, nodes);
-    if (matchingFills.isEmpty() && matchingShapes.isEmpty()) {
-      // If an implementation does not recognize or otherwise distinguish an emphasis style value,
-      // then it must be interpreted as if a style of auto were specified; as such, an
-      // implementation that supports text emphasis marks must minimally support the auto value.
-      // https://www.w3.org/TR/ttml2/#style-value-emphasis-style.
-      //
-      // markFill is ignored when markShape is NONE or AUTO.
-      return new TextEmphasis(MARK_SHAPE_AUTO, TextEmphasisSpan.MARK_FILL_UNKNOWN, position);
-    }
+    private fun parseWords(nodes: ImmutableSet<String>): TextEmphasis {
+      val matchingPositions = Sets.intersection(POSITION_VALUES, nodes)
+      val position = when (Iterables.getFirst(matchingPositions, TtmlNode.ANNOTATION_POSITION_OUTSIDE)) {
+        TtmlNode.ANNOTATION_POSITION_AFTER -> TextAnnotation.POSITION_AFTER
+        TtmlNode.ANNOTATION_POSITION_OUTSIDE -> POSITION_OUTSIDE
+        else -> TextAnnotation.POSITION_BEFORE
+      }
 
-    @TextEmphasisSpan.MarkFill int markFill;
-    switch (Iterables.getFirst(matchingFills, TtmlNode.TEXT_EMPHASIS_MARK_FILLED)) {
-      case TtmlNode.TEXT_EMPHASIS_MARK_OPEN:
-        markFill = TextEmphasisSpan.MARK_FILL_OPEN;
-        break;
-      case TtmlNode.TEXT_EMPHASIS_MARK_FILLED:
-      default:
-        markFill = TextEmphasisSpan.MARK_FILL_FILLED;
-    }
+      val matchingSingleStyles = Sets.intersection(SINGLE_STYLE_VALUES, nodes)
+      if (!matchingSingleStyles.isEmpty()) {
+        val markShape = when (matchingSingleStyles.iterator().next()) {
+          TtmlNode.TEXT_EMPHASIS_NONE -> TextEmphasisSpan.MARK_SHAPE_NONE
+          else -> MARK_SHAPE_AUTO
+        }
+        return TextEmphasis(markShape, TextEmphasisSpan.MARK_FILL_UNKNOWN, position)
+      }
 
-    @MarkShape int markShape;
-    switch (Iterables.getFirst(matchingShapes, TtmlNode.TEXT_EMPHASIS_MARK_CIRCLE)) {
-      case TtmlNode.TEXT_EMPHASIS_MARK_DOT:
-        markShape = TextEmphasisSpan.MARK_SHAPE_DOT;
-        break;
-      case TtmlNode.TEXT_EMPHASIS_MARK_SESAME:
-        markShape = TextEmphasisSpan.MARK_SHAPE_SESAME;
-        break;
-      case TtmlNode.TEXT_EMPHASIS_MARK_CIRCLE:
-      default:
-        markShape = TextEmphasisSpan.MARK_SHAPE_CIRCLE;
-    }
+      val matchingFills = Sets.intersection(MARK_FILL_VALUES, nodes)
+      val matchingShapes = Sets.intersection(MARK_SHAPE_VALUES, nodes)
+      if (matchingFills.isEmpty() && matchingShapes.isEmpty()) {
+        return TextEmphasis(MARK_SHAPE_AUTO, TextEmphasisSpan.MARK_FILL_UNKNOWN, position)
+      }
 
-    return new TextEmphasis(markShape, markFill, position);
+      val markFill = when (Iterables.getFirst(matchingFills, TtmlNode.TEXT_EMPHASIS_MARK_FILLED)) {
+        TtmlNode.TEXT_EMPHASIS_MARK_OPEN -> TextEmphasisSpan.MARK_FILL_OPEN
+        else -> TextEmphasisSpan.MARK_FILL_FILLED
+      }
+
+      val markShape = when (Iterables.getFirst(matchingShapes, TtmlNode.TEXT_EMPHASIS_MARK_CIRCLE)) {
+        TtmlNode.TEXT_EMPHASIS_MARK_DOT -> TextEmphasisSpan.MARK_SHAPE_DOT
+        TtmlNode.TEXT_EMPHASIS_MARK_SESAME -> TextEmphasisSpan.MARK_SHAPE_SESAME
+        else -> TextEmphasisSpan.MARK_SHAPE_CIRCLE
+      }
+
+      return TextEmphasis(markShape, markFill, position)
+    }
   }
 }

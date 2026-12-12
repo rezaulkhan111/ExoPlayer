@@ -13,308 +13,238 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.decoder;
+package com.google.android.exoplayer2.decoder
 
-import androidx.annotation.CallSuper;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.util.Assertions;
-import java.util.ArrayDeque;
+import androidx.annotation.CallSuper
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.util.Assertions.checkArgument
+import com.google.android.exoplayer2.util.Assertions.checkState
+import java.util.ArrayDeque
 
 /**
- * Base class for {@link Decoder}s that use their own decode thread and decode each input buffer
+ * Base class for [Decoder]s that use their own decode thread and decode each input buffer
  * immediately into a corresponding output buffer.
  */
-@SuppressWarnings("UngroupedOverloads")
-public abstract class SimpleDecoder<
-        I extends DecoderInputBuffer, O extends DecoderOutputBuffer, E extends DecoderException>
-    implements Decoder<I, O, E> {
+abstract class SimpleDecoder<I : DecoderInputBuffer, O : DecoderOutputBuffer, E : DecoderException> protected constructor(
+    private val availableInputBuffers: Array<I>,
+    private val availableOutputBuffers: Array<O>
+) : Decoder<I, O, E> {
 
-  private final Thread decodeThread;
+  private val decodeThread: Thread
 
-  private final Object lock;
-  private final ArrayDeque<I> queuedInputBuffers;
-  private final ArrayDeque<O> queuedOutputBuffers;
-  private final I[] availableInputBuffers;
-  private final O[] availableOutputBuffers;
+  private val lock = Any()
+  private val queuedInputBuffers: ArrayDeque<I> = ArrayDeque()
+  private val queuedOutputBuffers: ArrayDeque<O> = ArrayDeque()
 
-  private int availableInputBufferCount;
-  private int availableOutputBufferCount;
-  @Nullable private I dequeuedInputBuffer;
+  private var availableInputBufferCount: Int = availableInputBuffers.size
+  private var availableOutputBufferCount: Int = availableOutputBuffers.size
+  private var dequeuedInputBuffer: I? = null
 
-  @Nullable private E exception;
-  private boolean flushed;
-  private boolean released;
-  private int skippedOutputBufferCount;
+  private var exception: E? = null
+  private var flushed = false
+  private var released = false
+  private var skippedOutputBufferCount = 0
 
-  /**
-   * @param inputBuffers An array of nulls that will be used to store references to input buffers.
-   * @param outputBuffers An array of nulls that will be used to store references to output buffers.
-   */
-  @SuppressWarnings("nullness:method.invocation")
-  protected SimpleDecoder(I[] inputBuffers, O[] outputBuffers) {
-    lock = new Object();
-    queuedInputBuffers = new ArrayDeque<>();
-    queuedOutputBuffers = new ArrayDeque<>();
-    availableInputBuffers = inputBuffers;
-    availableInputBufferCount = inputBuffers.length;
-    for (int i = 0; i < availableInputBufferCount; i++) {
-      availableInputBuffers[i] = createInputBuffer();
+  init {
+    for (i in 0 until availableInputBufferCount) {
+      availableInputBuffers[i] = createInputBuffer()
     }
-    availableOutputBuffers = outputBuffers;
-    availableOutputBufferCount = outputBuffers.length;
-    for (int i = 0; i < availableOutputBufferCount; i++) {
-      availableOutputBuffers[i] = createOutputBuffer();
+    for (i in 0 until availableOutputBufferCount) {
+      availableOutputBuffers[i] = createOutputBuffer()
     }
-    decodeThread =
-        new Thread("ExoPlayer:SimpleDecoder") {
-          @Override
-          public void run() {
-            SimpleDecoder.this.run();
-          }
-        };
-    decodeThread.start();
-  }
-
-  /**
-   * Sets the initial size of each input buffer.
-   *
-   * <p>This method should only be called before the decoder is used (i.e. before the first call to
-   * {@link #dequeueInputBuffer()}.
-   *
-   * @param size The required input buffer size.
-   */
-  protected final void setInitialInputBufferSize(int size) {
-    Assertions.checkState(availableInputBufferCount == availableInputBuffers.length);
-    for (I inputBuffer : availableInputBuffers) {
-      inputBuffer.ensureSpaceForWrite(size);
-    }
-  }
-
-  @Override
-  @Nullable
-  public final I dequeueInputBuffer() throws E {
-    synchronized (lock) {
-      maybeThrowException();
-      Assertions.checkState(dequeuedInputBuffer == null);
-      dequeuedInputBuffer =
-          availableInputBufferCount == 0
-              ? null
-              : availableInputBuffers[--availableInputBufferCount];
-      return dequeuedInputBuffer;
-    }
-  }
-
-  @Override
-  public final void queueInputBuffer(I inputBuffer) throws E {
-    synchronized (lock) {
-      maybeThrowException();
-      Assertions.checkArgument(inputBuffer == dequeuedInputBuffer);
-      queuedInputBuffers.addLast(inputBuffer);
-      maybeNotifyDecodeLoop();
-      dequeuedInputBuffer = null;
-    }
-  }
-
-  @Override
-  @Nullable
-  public final O dequeueOutputBuffer() throws E {
-    synchronized (lock) {
-      maybeThrowException();
-      if (queuedOutputBuffers.isEmpty()) {
-        return null;
+    decodeThread = object : Thread("ExoPlayer:SimpleDecoder") {
+      override fun run() {
+        this@SimpleDecoder.decodeLoop()
       }
-      return queuedOutputBuffers.removeFirst();
+    }
+    decodeThread.start()
+  }
+
+  /** Sets the initial size of each input buffer. */
+  protected fun setInitialInputBufferSize(size: Int) {
+    checkState(availableInputBufferCount == availableInputBuffers.size)
+    for (inputBuffer in availableInputBuffers) {
+      inputBuffer.ensureSpaceForWrite(size)
     }
   }
 
-  /**
-   * Releases an output buffer back to the decoder.
-   *
-   * @param outputBuffer The output buffer being released.
-   */
+  @Throws(DecoderException::class)
+  override fun dequeueInputBuffer(): I? {
+    synchronized(lock) {
+      maybeThrowException()
+      checkState(dequeuedInputBuffer == null)
+      dequeuedInputBuffer =
+          if (availableInputBufferCount == 0) null else availableInputBuffers[--availableInputBufferCount]
+      return dequeuedInputBuffer
+    }
+  }
+
+  @Throws(DecoderException::class)
+  override fun queueInputBuffer(inputBuffer: I) {
+    synchronized(lock) {
+      maybeThrowException()
+      checkArgument(inputBuffer === dequeuedInputBuffer)
+      queuedInputBuffers.addLast(inputBuffer)
+      maybeNotifyDecodeLoop()
+      dequeuedInputBuffer = null
+    }
+  }
+
+  @Throws(DecoderException::class)
+  override fun dequeueOutputBuffer(): O? {
+    synchronized(lock) {
+      maybeThrowException()
+      if (queuedOutputBuffers.isEmpty()) {
+        return null
+      }
+      return queuedOutputBuffers.removeFirst()
+    }
+  }
+
+  /** Releases an output buffer back to the decoder. */
   @CallSuper
-  protected void releaseOutputBuffer(O outputBuffer) {
-    synchronized (lock) {
-      releaseOutputBufferInternal(outputBuffer);
-      maybeNotifyDecodeLoop();
+  protected open fun releaseOutputBuffer(outputBuffer: O) {
+    synchronized(lock) {
+      releaseOutputBufferInternal(outputBuffer)
+      maybeNotifyDecodeLoop()
     }
   }
 
-  @Override
-  public final void flush() {
-    synchronized (lock) {
-      flushed = true;
-      skippedOutputBufferCount = 0;
-      if (dequeuedInputBuffer != null) {
-        releaseInputBufferInternal(dequeuedInputBuffer);
-        dequeuedInputBuffer = null;
+  override fun flush() {
+    synchronized(lock) {
+      flushed = true
+      skippedOutputBufferCount = 0
+      val dequeued = dequeuedInputBuffer
+      if (dequeued != null) {
+        releaseInputBufferInternal(dequeued)
+        dequeuedInputBuffer = null
       }
       while (!queuedInputBuffers.isEmpty()) {
-        releaseInputBufferInternal(queuedInputBuffers.removeFirst());
+        releaseInputBufferInternal(queuedInputBuffers.removeFirst())
       }
       while (!queuedOutputBuffers.isEmpty()) {
-        queuedOutputBuffers.removeFirst().release();
+        queuedOutputBuffers.removeFirst().release()
       }
     }
   }
 
   @CallSuper
-  @Override
-  public void release() {
-    synchronized (lock) {
-      released = true;
-      lock.notify();
+  override fun release() {
+    synchronized(lock) {
+      released = true
+      (lock as java.lang.Object).notify()
     }
     try {
-      decodeThread.join();
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
+      decodeThread.join()
+    } catch (e: InterruptedException) {
+      Thread.currentThread().interrupt()
     }
   }
 
-  /**
-   * Throws a decode exception, if there is one.
-   *
-   * @throws E The decode exception.
-   */
-  private void maybeThrowException() throws E {
-    @Nullable E exception = this.exception;
-    if (exception != null) {
-      throw exception;
+  @Throws(DecoderException::class)
+  private fun maybeThrowException() {
+    val exc = exception
+    if (exc != null) {
+      throw exc
     }
   }
 
-  /**
-   * Notifies the decode loop if there exists a queued input buffer and an available output buffer
-   * to decode into.
-   *
-   * <p>Should only be called whilst synchronized on the lock object.
-   */
-  private void maybeNotifyDecodeLoop() {
+  private fun maybeNotifyDecodeLoop() {
     if (canDecodeBuffer()) {
-      lock.notify();
+      (lock as java.lang.Object).notify()
     }
   }
 
-  private void run() {
+  private fun decodeLoop() {
     try {
       while (decode()) {
         // Do nothing.
       }
-    } catch (InterruptedException e) {
-      // Not expected.
-      throw new IllegalStateException(e);
+    } catch (e: InterruptedException) {
+      throw IllegalStateException(e)
     }
   }
 
-  private boolean decode() throws InterruptedException {
-    I inputBuffer;
-    O outputBuffer;
-    boolean resetDecoder;
+  @Throws(InterruptedException::class)
+  private fun decode(): Boolean {
+    val inputBuffer: I
+    val outputBuffer: O
+    val resetDecoder: Boolean
 
-    // Wait until we have an input buffer to decode, and an output buffer to decode into.
-    synchronized (lock) {
+    synchronized(lock) {
       while (!released && !canDecodeBuffer()) {
-        lock.wait();
+        (lock as java.lang.Object).wait()
       }
       if (released) {
-        return false;
+        return false
       }
-      inputBuffer = queuedInputBuffers.removeFirst();
-      outputBuffer = availableOutputBuffers[--availableOutputBufferCount];
-      resetDecoder = flushed;
-      flushed = false;
+      inputBuffer = queuedInputBuffers.removeFirst()
+      outputBuffer = availableOutputBuffers[--availableOutputBufferCount]
+      resetDecoder = flushed
+      flushed = false
     }
 
     if (inputBuffer.isEndOfStream()) {
-      outputBuffer.addFlag(C.BUFFER_FLAG_END_OF_STREAM);
+      outputBuffer.addFlag(C.BUFFER_FLAG_END_OF_STREAM)
     } else {
       if (inputBuffer.isDecodeOnly()) {
-        outputBuffer.addFlag(C.BUFFER_FLAG_DECODE_ONLY);
+        outputBuffer.addFlag(C.BUFFER_FLAG_DECODE_ONLY)
       }
       if (inputBuffer.isFirstSample()) {
-        outputBuffer.addFlag(C.BUFFER_FLAG_FIRST_SAMPLE);
+        outputBuffer.addFlag(C.BUFFER_FLAG_FIRST_SAMPLE)
       }
-      @Nullable E exception;
+      var exc: E? = null
       try {
-        exception = decode(inputBuffer, outputBuffer, resetDecoder);
-      } catch (RuntimeException e) {
-        // This can occur if a sample is malformed in a way that the decoder is not robust against.
-        // We don't want the process to die in this case, but we do want to propagate the error.
-        exception = createUnexpectedDecodeException(e);
-      } catch (OutOfMemoryError e) {
-        // This can occur if a sample is malformed in a way that causes the decoder to think it
-        // needs to allocate a large amount of memory. We don't want the process to die in this
-        // case, but we do want to propagate the error.
-        exception = createUnexpectedDecodeException(e);
+        exc = decode(inputBuffer, outputBuffer, resetDecoder)
+      } catch (e: RuntimeException) {
+        exc = createUnexpectedDecodeException(e)
+      } catch (e: OutOfMemoryError) {
+        exc = createUnexpectedDecodeException(e)
       }
-      if (exception != null) {
-        synchronized (lock) {
-          this.exception = exception;
+      if (exc != null) {
+        synchronized(lock) {
+          exception = exc
         }
-        return false;
+        return false
       }
     }
 
-    synchronized (lock) {
+    synchronized(lock) {
       if (flushed) {
-        outputBuffer.release();
+        outputBuffer.release()
       } else if (outputBuffer.isDecodeOnly()) {
-        skippedOutputBufferCount++;
-        outputBuffer.release();
+        skippedOutputBufferCount++
+        outputBuffer.release()
       } else {
-        outputBuffer.skippedOutputBufferCount = skippedOutputBufferCount;
-        skippedOutputBufferCount = 0;
-        queuedOutputBuffers.addLast(outputBuffer);
+        outputBuffer.skippedOutputBufferCount = skippedOutputBufferCount
+        skippedOutputBufferCount = 0
+        queuedOutputBuffers.addLast(outputBuffer)
       }
-      // Make the input buffer available again.
-      releaseInputBufferInternal(inputBuffer);
+      releaseInputBufferInternal(inputBuffer)
     }
 
-    return true;
+    return true
   }
 
-  private boolean canDecodeBuffer() {
-    return !queuedInputBuffers.isEmpty() && availableOutputBufferCount > 0;
+  private fun canDecodeBuffer(): Boolean {
+    return !queuedInputBuffers.isEmpty() && availableOutputBufferCount > 0
   }
 
-  private void releaseInputBufferInternal(I inputBuffer) {
-    inputBuffer.clear();
-    availableInputBuffers[availableInputBufferCount++] = inputBuffer;
+  private fun releaseInputBufferInternal(inputBuffer: I) {
+    inputBuffer.clear()
+    availableInputBuffers[availableInputBufferCount++] = inputBuffer
   }
 
-  private void releaseOutputBufferInternal(O outputBuffer) {
-    outputBuffer.clear();
-    availableOutputBuffers[availableOutputBufferCount++] = outputBuffer;
+  private fun releaseOutputBufferInternal(outputBuffer: O) {
+    outputBuffer.clear()
+    availableOutputBuffers[availableOutputBufferCount++] = outputBuffer
   }
 
-  /** Creates a new input buffer. */
-  protected abstract I createInputBuffer();
+  protected abstract fun createInputBuffer(): I
 
-  /** Creates a new output buffer. */
-  protected abstract O createOutputBuffer();
+  protected abstract fun createOutputBuffer(): O
 
-  /**
-   * Creates an exception to propagate for an unexpected decode error.
-   *
-   * @param error The unexpected decode error.
-   * @return The exception to propagate.
-   */
-  protected abstract E createUnexpectedDecodeException(Throwable error);
+  protected abstract fun createUnexpectedDecodeException(error: Throwable): E
 
-  /**
-   * Decodes the {@code inputBuffer} and stores any decoded output in {@code outputBuffer}.
-   *
-   * @param inputBuffer The buffer to decode.
-   * @param outputBuffer The output buffer to store decoded data. The flag {@link
-   *     C#BUFFER_FLAG_DECODE_ONLY} will be set if the same flag is set on {@code inputBuffer}, but
-   *     may be set/unset as required. If the flag is set when the call returns then the output
-   *     buffer will not be made available to dequeue. The output buffer may not have been populated
-   *     in this case.
-   * @param reset Whether the decoder must be reset before decoding.
-   * @return A decoder exception if an error occurred, or null if decoding was successful.
-   */
-  @Nullable
-  protected abstract E decode(I inputBuffer, O outputBuffer, boolean reset);
+  protected abstract fun decode(inputBuffer: I, outputBuffer: O, reset: Boolean): E?
 }

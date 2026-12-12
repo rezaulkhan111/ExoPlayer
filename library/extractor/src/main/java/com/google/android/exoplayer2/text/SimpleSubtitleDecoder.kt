@@ -13,87 +13,78 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.text;
+package com.google.android.exoplayer2.text
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.decoder.SimpleDecoder;
-import com.google.android.exoplayer2.util.Assertions;
-import java.nio.ByteBuffer;
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.decoder.SimpleDecoder
+import com.google.android.exoplayer2.util.Assertions.checkNotNull
+import java.nio.ByteBuffer
 
 /** Base class for subtitle parsers that use their own decode thread. */
-public abstract class SimpleSubtitleDecoder
-    extends SimpleDecoder<SubtitleInputBuffer, SubtitleOutputBuffer, SubtitleDecoderException>
-    implements SubtitleDecoder {
+abstract class SimpleSubtitleDecoder protected constructor(
+    private val name: String
+) : SimpleDecoder<SubtitleInputBuffer, SubtitleOutputBuffer, SubtitleDecoderException>(
+    Array(2) { SubtitleInputBuffer() },
+    Array(2) { SubtitleOutputBufferPlaceholder() }
+), SubtitleDecoder {
 
-  private final String name;
-
-  /**
-   * @param name The name of the decoder.
-   */
-  @SuppressWarnings("nullness:method.invocation")
-  protected SimpleSubtitleDecoder(String name) {
-    super(new SubtitleInputBuffer[2], new SubtitleOutputBuffer[2]);
-    this.name = name;
-    setInitialInputBufferSize(1024);
+  init {
+    setInitialInputBufferSize(1024)
   }
 
-  @Override
-  public final String getName() {
-    return name;
+  override fun getName(): String {
+    return name
   }
 
-  @Override
-  public void setPositionUs(long positionUs) {
+  override fun setPositionUs(positionUs: Long) {
     // Do nothing
   }
 
-  @Override
-  protected final SubtitleInputBuffer createInputBuffer() {
-    return new SubtitleInputBuffer();
+  override fun createInputBuffer(): SubtitleInputBuffer {
+    return SubtitleInputBuffer()
   }
 
-  @Override
-  protected final SubtitleOutputBuffer createOutputBuffer() {
-    return new SubtitleOutputBuffer() {
-      @Override
-      public void release() {
-        SimpleSubtitleDecoder.this.releaseOutputBuffer(this);
+  override fun createOutputBuffer(): SubtitleOutputBuffer {
+    return object : SubtitleOutputBuffer() {
+      override fun release() {
+        this@SimpleSubtitleDecoder.releaseOutputBuffer(this)
       }
-    };
+    }
   }
 
-  @Override
-  protected final SubtitleDecoderException createUnexpectedDecodeException(Throwable error) {
-    return new SubtitleDecoderException("Unexpected decode error", error);
+  override fun createUnexpectedDecodeException(error: Throwable): SubtitleDecoderException {
+    return SubtitleDecoderException("Unexpected decode error", error)
   }
 
-  @SuppressWarnings("ByteBufferBackingArray")
-  @Override
-  @Nullable
-  protected final SubtitleDecoderException decode(
-      SubtitleInputBuffer inputBuffer, SubtitleOutputBuffer outputBuffer, boolean reset) {
-    try {
-      ByteBuffer inputData = Assertions.checkNotNull(inputBuffer.data);
-      Subtitle subtitle = decode(inputData.array(), inputData.limit(), reset);
-      outputBuffer.setContent(inputBuffer.timeUs, subtitle, inputBuffer.subsampleOffsetUs);
-      // Clear BUFFER_FLAG_DECODE_ONLY (see [Internal: b/27893809]).
-      outputBuffer.clearFlag(C.BUFFER_FLAG_DECODE_ONLY);
-      return null;
-    } catch (SubtitleDecoderException e) {
-      return e;
+  override fun decode(
+      inputBuffer: SubtitleInputBuffer,
+      outputBuffer: SubtitleOutputBuffer,
+      reset: Boolean
+  ): SubtitleDecoderException? {
+    return try {
+      val inputData: ByteBuffer = checkNotNull(inputBuffer.data)!!
+      val subtitle = decode(inputData.array(), inputData.limit(), reset)
+      outputBuffer.setContent(inputBuffer.timeUs, subtitle, inputBuffer.subsampleOffsetUs)
+      outputBuffer.clearFlag(C.BUFFER_FLAG_DECODE_ONLY)
+      null
+    } catch (e: SubtitleDecoderException) {
+      e
     }
   }
 
   /**
-   * Decodes data into a {@link Subtitle}.
+   * Decodes data into a [Subtitle].
    *
    * @param data An array holding the data to be decoded, starting at position 0.
-   * @param length The number of bytes from {@code data} to be decoded.
+   * @param length The number of bytes from `data` to be decoded.
    * @param reset Whether the decoder must be reset before decoding.
-   * @return The decoded {@link Subtitle}.
+   * @return The decoded [Subtitle].
    * @throws SubtitleDecoderException If a decoding error occurs.
    */
-  protected abstract Subtitle decode(byte[] data, int length, boolean reset)
-      throws SubtitleDecoderException;
+  @Throws(SubtitleDecoderException::class)
+  protected abstract fun decode(data: ByteArray, length: Int, reset: Boolean): Subtitle
+
+  private class SubtitleOutputBufferPlaceholder : SubtitleOutputBuffer() {
+    override fun release() {}
+  }
 }

@@ -13,97 +13,77 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.audio;
+package com.google.android.exoplayer2.audio
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.drm.DrmInitData;
-import com.google.android.exoplayer2.util.MimeTypes;
-import com.google.android.exoplayer2.util.ParsableBitArray;
-import java.nio.ByteBuffer;
-import java.util.Arrays;
+import com.google.android.exoplayer2.Format
+import com.google.android.exoplayer2.drm.DrmInitData
+import com.google.android.exoplayer2.util.MimeTypes
+import com.google.android.exoplayer2.util.ParsableBitArray
+import java.nio.ByteBuffer
+import java.util.Arrays
 
 /** Utility methods for parsing DTS frames. */
-public final class DtsUtil {
+object DtsUtil {
 
-  /**
-   * Maximum rate for a DTS audio stream, in bytes per second.
-   *
-   * <p>DTS allows an 'open' bitrate, but we assume the maximum listed value: 1536 kbit/s.
-   */
-  public static final int DTS_MAX_RATE_BYTES_PER_SECOND = 1536 * 1000 / 8;
+  /** Maximum rate for a DTS audio stream, in bytes per second. */
+  const val DTS_MAX_RATE_BYTES_PER_SECOND = 1536 * 1000 / 8
   /** Maximum rate for a DTS-HD audio stream, in bytes per second. */
-  public static final int DTS_HD_MAX_RATE_BYTES_PER_SECOND = 18000 * 1000 / 8;
+  const val DTS_HD_MAX_RATE_BYTES_PER_SECOND = 18000 * 1000 / 8
 
-  private static final int SYNC_VALUE_BE = 0x7FFE8001;
-  private static final int SYNC_VALUE_14B_BE = 0x1FFFE800;
-  private static final int SYNC_VALUE_LE = 0xFE7F0180;
-  private static final int SYNC_VALUE_14B_LE = 0xFF1F00E8;
-  private static final byte FIRST_BYTE_BE = (byte) (SYNC_VALUE_BE >>> 24);
-  private static final byte FIRST_BYTE_14B_BE = (byte) (SYNC_VALUE_14B_BE >>> 24);
-  private static final byte FIRST_BYTE_LE = (byte) (SYNC_VALUE_LE >>> 24);
-  private static final byte FIRST_BYTE_14B_LE = (byte) (SYNC_VALUE_14B_LE >>> 24);
+  private const val SYNC_VALUE_BE = 0x7FFE8001
+  private const val SYNC_VALUE_14B_BE = 0x1FFFE800
+  private const val SYNC_VALUE_LE = -0x180FDF8
+  private const val SYNC_VALUE_14B_LE = -0xE0FF18
 
-  /** Maps AMODE to the number of channels. See ETSI TS 102 114 table 5.4. */
-  private static final int[] CHANNELS_BY_AMODE =
-      new int[] {1, 2, 2, 2, 2, 3, 3, 4, 4, 5, 6, 6, 6, 7, 8, 8};
+  private val FIRST_BYTE_BE = (SYNC_VALUE_BE ushr 24).toByte()
+  private val FIRST_BYTE_14B_BE = (SYNC_VALUE_14B_BE ushr 24).toByte()
+  private val FIRST_BYTE_LE = (SYNC_VALUE_LE ushr 24).toByte()
+  private val FIRST_BYTE_14B_LE = (SYNC_VALUE_14B_LE ushr 24).toByte()
 
-  /** Maps SFREQ to the sampling frequency in Hz. See ETSI TS 102 144 table 5.5. */
-  private static final int[] SAMPLE_RATE_BY_SFREQ =
-      new int[] {
-        -1, 8000, 16000, 32000, -1, -1, 11025, 22050, 44100, -1, -1, 12000, 24000, 48000, -1, -1
-      };
-
-  /** Maps RATE to 2 * bitrate in kbit/s. See ETSI TS 102 144 table 5.7. */
-  private static final int[] TWICE_BITRATE_KBPS_BY_RATE =
-      new int[] {
-        64, 112, 128, 192, 224, 256, 384, 448, 512, 640, 768, 896, 1024, 1152, 1280, 1536, 1920,
-        2048, 2304, 2560, 2688, 2816, 2823, 2944, 3072, 3840, 4096, 6144, 7680
-      };
+  private val CHANNELS_BY_AMODE = intArrayOf(1, 2, 2, 2, 2, 3, 3, 4, 4, 5, 6, 6, 6, 7, 8, 8)
+  private val SAMPLE_RATE_BY_SFREQ = intArrayOf(
+      -1, 8000, 16000, 32000, -1, -1, 11025, 22050, 44100, -1, -1, 12000, 24000, 48000, -1, -1
+  )
+  private val TWICE_BITRATE_KBPS_BY_RATE = intArrayOf(
+      64, 112, 128, 192, 224, 256, 384, 448, 512, 640, 768, 896, 1024, 1152, 1280, 1536, 1920,
+      2048, 2304, 2560, 2688, 2816, 2823, 2944, 3072, 3840, 4096, 6144, 7680
+  )
 
   /**
-   * Returns whether a given integer matches a DTS sync word. Synchronization and storage modes are
-   * defined in ETSI TS 102 114 V1.1.1 (2002-08), Section 5.3.
-   *
-   * @param word An integer.
-   * @return Whether a given integer matches a DTS sync word.
+   * Returns whether a given integer matches a DTS sync word.
    */
-  public static boolean isSyncWord(int word) {
-    return word == SYNC_VALUE_BE
-        || word == SYNC_VALUE_LE
-        || word == SYNC_VALUE_14B_BE
-        || word == SYNC_VALUE_14B_LE;
+  @JvmStatic
+  fun isSyncWord(word: Int): Boolean {
+    return word == SYNC_VALUE_BE ||
+        word == SYNC_VALUE_LE ||
+        word == SYNC_VALUE_14B_BE ||
+        word == SYNC_VALUE_14B_LE
   }
 
   /**
-   * Returns the DTS format given {@code data} containing the DTS frame according to ETSI TS 102 114
-   * subsections 5.3/5.4.
-   *
-   * @param frame The DTS frame to parse.
-   * @param trackId The track identifier to set on the format.
-   * @param language The language to set on the format.
-   * @param drmInitData {@link DrmInitData} to be included in the format.
-   * @return The DTS format parsed from data in the header.
+   * Returns the DTS format given `frame` containing the DTS frame.
    */
-  public static Format parseDtsFormat(
-      byte[] frame,
-      @Nullable String trackId,
-      @Nullable String language,
-      @Nullable DrmInitData drmInitData) {
-    ParsableBitArray frameBits = getNormalizedFrameHeader(frame);
-    frameBits.skipBits(32 + 1 + 5 + 1 + 7 + 14); // SYNC, FTYPE, SHORT, CPF, NBLKS, FSIZE
-    int amode = frameBits.readBits(6);
-    int channelCount = CHANNELS_BY_AMODE[amode];
-    int sfreq = frameBits.readBits(4);
-    int sampleRate = SAMPLE_RATE_BY_SFREQ[sfreq];
-    int rate = frameBits.readBits(5);
-    int bitrate =
-        rate >= TWICE_BITRATE_KBPS_BY_RATE.length
-            ? Format.NO_VALUE
-            : TWICE_BITRATE_KBPS_BY_RATE[rate] * 1000 / 2;
-    frameBits.skipBits(10); // MIX, DYNF, TIMEF, AUXF, HDCD, EXT_AUDIO_ID, EXT_AUDIO, ASPF
-    channelCount += frameBits.readBits(2) > 0 ? 1 : 0; // LFF
-    return new Format.Builder()
+  @JvmStatic
+  fun parseDtsFormat(
+      frame: ByteArray,
+      trackId: String?,
+      language: String?,
+      drmInitData: DrmInitData?
+  ): Format {
+    val frameBits = getNormalizedFrameHeader(frame)
+    frameBits.skipBits(32 + 1 + 5 + 1 + 7 + 14)
+    val amode = frameBits.readBits(6)
+    var channelCount = CHANNELS_BY_AMODE[amode]
+    val sfreq = frameBits.readBits(4)
+    val sampleRate = SAMPLE_RATE_BY_SFREQ[sfreq]
+    val rate = frameBits.readBits(5)
+    val bitrate =
+        if (rate >= TWICE_BITRATE_KBPS_BY_RATE.size)
+          Format.NO_VALUE
+        else TWICE_BITRATE_KBPS_BY_RATE[rate] * 1000 / 2
+    frameBits.skipBits(10)
+    channelCount += if (frameBits.readBits(2) > 0) 1 else 0
+    return Format.Builder()
         .setId(trackId)
         .setSampleMimeType(MimeTypes.AUDIO_DTS)
         .setAverageBitrate(bitrate)
@@ -111,123 +91,90 @@ public final class DtsUtil {
         .setSampleRate(sampleRate)
         .setDrmInitData(drmInitData)
         .setLanguage(language)
-        .build();
+        .build()
   }
 
   /**
    * Returns the number of audio samples represented by the given DTS frame.
-   *
-   * @param data The frame to parse.
-   * @return The number of audio samples represented by the frame.
    */
-  public static int parseDtsAudioSampleCount(byte[] data) {
-    int nblks;
-    switch (data[0]) {
-      case FIRST_BYTE_LE:
-        nblks = ((data[5] & 0x01) << 6) | ((data[4] & 0xFC) >> 2);
-        break;
-      case FIRST_BYTE_14B_LE:
-        nblks = ((data[4] & 0x07) << 4) | ((data[7] & 0x3C) >> 2);
-        break;
-      case FIRST_BYTE_14B_BE:
-        nblks = ((data[5] & 0x07) << 4) | ((data[6] & 0x3C) >> 2);
-        break;
-      default:
-        // We blindly assume FIRST_BYTE_BE if none of the others match.
-        nblks = ((data[4] & 0x01) << 6) | ((data[5] & 0xFC) >> 2);
+  @JvmStatic
+  fun parseDtsAudioSampleCount(data: ByteArray): Int {
+    val nblks = when (data[0]) {
+      FIRST_BYTE_LE -> ((data[5].toInt() and 0x01) shl 6) or ((data[4].toInt() and 0xFC) shr 2)
+      FIRST_BYTE_14B_LE -> ((data[4].toInt() and 0x07) shl 4) or ((data[7].toInt() and 0x3C) shr 2)
+      FIRST_BYTE_14B_BE -> ((data[5].toInt() and 0x07) shl 4) or ((data[6].toInt() and 0x3C) shr 2)
+      else -> ((data[4].toInt() and 0x01) shl 6) or ((data[5].toInt() and 0xFC) shr 2)
     }
-    return (nblks + 1) * 32;
+    return (nblks + 1) * 32
   }
 
   /**
-   * Like {@link #parseDtsAudioSampleCount(byte[])} but reads from a {@link ByteBuffer}. The
-   * buffer's position is not modified.
-   *
-   * @param buffer The {@link ByteBuffer} from which to read.
-   * @return The number of audio samples represented by the syncframe.
+   * Reads the number of audio samples represented by the given DTS frame in a [ByteBuffer].
    */
-  public static int parseDtsAudioSampleCount(ByteBuffer buffer) {
-    // See ETSI TS 102 114 subsection 5.4.1.
-    int position = buffer.position();
-    int nblks;
-    switch (buffer.get(position)) {
-      case FIRST_BYTE_LE:
-        nblks = ((buffer.get(position + 5) & 0x01) << 6) | ((buffer.get(position + 4) & 0xFC) >> 2);
-        break;
-      case FIRST_BYTE_14B_LE:
-        nblks = ((buffer.get(position + 4) & 0x07) << 4) | ((buffer.get(position + 7) & 0x3C) >> 2);
-        break;
-      case FIRST_BYTE_14B_BE:
-        nblks = ((buffer.get(position + 5) & 0x07) << 4) | ((buffer.get(position + 6) & 0x3C) >> 2);
-        break;
-      default:
-        // We blindly assume FIRST_BYTE_BE if none of the others match.
-        nblks = ((buffer.get(position + 4) & 0x01) << 6) | ((buffer.get(position + 5) & 0xFC) >> 2);
+  @JvmStatic
+  fun parseDtsAudioSampleCount(buffer: ByteBuffer): Int {
+    val position = buffer.position()
+    val nblks = when (buffer.get(position)) {
+      FIRST_BYTE_LE -> ((buffer.get(position + 5).toInt() and 0x01) shl 6) or ((buffer.get(position + 4).toInt() and 0xFC) shr 2)
+      FIRST_BYTE_14B_LE -> ((buffer.get(position + 4).toInt() and 0x07) shl 4) or ((buffer.get(position + 7).toInt() and 0x3C) shr 2)
+      FIRST_BYTE_14B_BE -> ((buffer.get(position + 5).toInt() and 0x07) shl 4) or ((buffer.get(position + 6).toInt() and 0x3C) shr 2)
+      else -> ((buffer.get(position + 4).toInt() and 0x01) shl 6) or ((buffer.get(position + 5).toInt() and 0xFC) shr 2)
     }
-    return (nblks + 1) * 32;
+    return (nblks + 1) * 32
   }
 
   /**
    * Returns the size in bytes of the given DTS frame.
-   *
-   * @param data The frame to parse.
-   * @return The frame's size in bytes.
    */
-  public static int getDtsFrameSize(byte[] data) {
-    int fsize;
-    boolean uses14BitPerWord = false;
-    switch (data[0]) {
-      case FIRST_BYTE_14B_BE:
-        fsize = (((data[6] & 0x03) << 12) | ((data[7] & 0xFF) << 4) | ((data[8] & 0x3C) >> 2)) + 1;
-        uses14BitPerWord = true;
-        break;
-      case FIRST_BYTE_LE:
-        fsize = (((data[4] & 0x03) << 12) | ((data[7] & 0xFF) << 4) | ((data[6] & 0xF0) >> 4)) + 1;
-        break;
-      case FIRST_BYTE_14B_LE:
-        fsize = (((data[7] & 0x03) << 12) | ((data[6] & 0xFF) << 4) | ((data[9] & 0x3C) >> 2)) + 1;
-        uses14BitPerWord = true;
-        break;
-      default:
-        // We blindly assume FIRST_BYTE_BE if none of the others match.
-        fsize = (((data[5] & 0x03) << 12) | ((data[6] & 0xFF) << 4) | ((data[7] & 0xF0) >> 4)) + 1;
-    }
-
-    // If the frame is stored in 14-bit mode, adjust the frame size to reflect the actual byte size.
-    return uses14BitPerWord ? fsize * 16 / 14 : fsize;
-  }
-
-  private static ParsableBitArray getNormalizedFrameHeader(byte[] frameHeader) {
-    if (frameHeader[0] == FIRST_BYTE_BE) {
-      // The frame is already 16-bit mode, big endian.
-      return new ParsableBitArray(frameHeader);
-    }
-    // Data is not normalized, but we don't want to modify frameHeader.
-    frameHeader = Arrays.copyOf(frameHeader, frameHeader.length);
-    if (isLittleEndianFrameHeader(frameHeader)) {
-      // Change endianness.
-      for (int i = 0; i < frameHeader.length - 1; i += 2) {
-        byte temp = frameHeader[i];
-        frameHeader[i] = frameHeader[i + 1];
-        frameHeader[i + 1] = temp;
+  @JvmStatic
+  fun getDtsFrameSize(data: ByteArray): Int {
+    var fsize: Int
+    var uses14BitPerWord = false
+    when (data[0]) {
+      FIRST_BYTE_14B_BE -> {
+        fsize = (((data[6].toInt() and 0x03) shl 12) or ((data[7].toInt() and 0xFF) shl 4) or ((data[8].toInt() and 0x3C) shr 2)) + 1
+        uses14BitPerWord = true
+      }
+      FIRST_BYTE_LE -> {
+        fsize = (((data[4].toInt() and 0x03) shl 12) or ((data[7].toInt() and 0xFF) shl 4) or ((data[6].toInt() and 0xF0) shr 4)) + 1
+      }
+      FIRST_BYTE_14B_LE -> {
+        fsize = (((data[7].toInt() and 0x03) shl 12) or ((data[6].toInt() and 0xFF) shl 4) or ((data[9].toInt() and 0x3C) shr 2)) + 1
+        uses14BitPerWord = true
+      }
+      else -> {
+        fsize = (((data[5].toInt() and 0x03) shl 12) or ((data[6].toInt() and 0xFF) shl 4) or ((data[7].toInt() and 0xF0) shr 4)) + 1
       }
     }
-    ParsableBitArray frameBits = new ParsableBitArray(frameHeader);
-    if (frameHeader[0] == (byte) (SYNC_VALUE_14B_BE >> 24)) {
-      // Discard the 2 most significant bits of each 16 bit word.
-      ParsableBitArray scratchBits = new ParsableBitArray(frameHeader);
+    return if (uses14BitPerWord) fsize * 16 / 14 else fsize
+  }
+
+  private fun getNormalizedFrameHeader(frameHeader: ByteArray): ParsableBitArray {
+    var header = frameHeader
+    if (header[0] == FIRST_BYTE_BE) {
+      return ParsableBitArray(header)
+    }
+    header = Arrays.copyOf(header, header.size)
+    if (isLittleEndianFrameHeader(header)) {
+      for (i in 0 until header.size - 1 step 2) {
+        val temp = header[i]
+        header[i] = header[i + 1]
+        header[i + 1] = temp
+      }
+    }
+    val frameBits = ParsableBitArray(header)
+    if (header[0] == (SYNC_VALUE_14B_BE shr 24).toByte()) {
+      val scratchBits = ParsableBitArray(header)
       while (scratchBits.bitsLeft() >= 16) {
-        scratchBits.skipBits(2);
-        frameBits.putInt(scratchBits.readBits(14), 14);
+        scratchBits.skipBits(2)
+        frameBits.putInt(scratchBits.readBits(14), 14)
       }
     }
-    frameBits.reset(frameHeader);
-    return frameBits;
+    frameBits.reset(header)
+    return frameBits
   }
 
-  private static boolean isLittleEndianFrameHeader(byte[] frameHeader) {
-    return frameHeader[0] == FIRST_BYTE_LE || frameHeader[0] == FIRST_BYTE_14B_LE;
+  private fun isLittleEndianFrameHeader(frameHeader: ByteArray): Boolean {
+    return frameHeader[0] == FIRST_BYTE_LE || frameHeader[0] == FIRST_BYTE_14B_LE
   }
-
-  private DtsUtil() {}
 }

@@ -12,74 +12,53 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
- *
  */
-package com.google.android.exoplayer2.text.ssa;
+package com.google.android.exoplayer2.text.ssa
 
-import static com.google.android.exoplayer2.text.ssa.SsaDecoder.FORMAT_LINE_PREFIX;
-
-import android.text.TextUtils;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.util.Assertions;
-import com.google.common.base.Ascii;
+import android.text.TextUtils
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.util.Assertions.checkArgument
+import com.google.common.base.Ascii
 
 /**
- * Represents a {@code Format:} line from the {@code [Events]} section
- *
- * <p>The indices are used to determine the location of particular properties in each {@code
- * Dialogue:} line.
+ * Represents a Format: line from the [Events] section.
  */
-/* package */ final class SsaDialogueFormat {
+internal class SsaDialogueFormat private constructor(
+    @JvmField val startTimeIndex: Int,
+    @JvmField val endTimeIndex: Int,
+    @JvmField val styleIndex: Int,
+    @JvmField val textIndex: Int,
+    @JvmField val length: Int
+) {
 
-  public final int startTimeIndex;
-  public final int endTimeIndex;
-  public final int styleIndex;
-  public final int textIndex;
-  public final int length;
+  companion object {
 
-  private SsaDialogueFormat(
-      int startTimeIndex, int endTimeIndex, int styleIndex, int textIndex, int length) {
-    this.startTimeIndex = startTimeIndex;
-    this.endTimeIndex = endTimeIndex;
-    this.styleIndex = styleIndex;
-    this.textIndex = textIndex;
-    this.length = length;
-  }
-
-  /**
-   * Parses the format info from a 'Format:' line in the [Events] section.
-   *
-   * @return the parsed info, or null if {@code formatLine} doesn't contain both 'start' and 'end'.
-   */
-  @Nullable
-  public static SsaDialogueFormat fromFormatLine(String formatLine) {
-    int startTimeIndex = C.INDEX_UNSET;
-    int endTimeIndex = C.INDEX_UNSET;
-    int styleIndex = C.INDEX_UNSET;
-    int textIndex = C.INDEX_UNSET;
-    Assertions.checkArgument(formatLine.startsWith(FORMAT_LINE_PREFIX));
-    String[] keys = TextUtils.split(formatLine.substring(FORMAT_LINE_PREFIX.length()), ",");
-    for (int i = 0; i < keys.length; i++) {
-      switch (Ascii.toLowerCase(keys[i].trim())) {
-        case "start":
-          startTimeIndex = i;
-          break;
-        case "end":
-          endTimeIndex = i;
-          break;
-        case "style":
-          styleIndex = i;
-          break;
-        case "text":
-          textIndex = i;
-          break;
+    /**
+     * Parses the format info from a 'Format:' line in the [Events] section.
+     */
+    @JvmStatic
+    fun fromFormatLine(formatLine: String): SsaDialogueFormat? {
+      var startTimeIndex = C.INDEX_UNSET
+      var endTimeIndex = C.INDEX_UNSET
+      var styleIndex = C.INDEX_UNSET
+      var textIndex = C.INDEX_UNSET
+      checkArgument(formatLine.startsWith(SsaDecoder.FORMAT_LINE_PREFIX))
+      val keys = TextUtils.split(formatLine.substring(SsaDecoder.FORMAT_LINE_PREFIX.length), ",")
+      for (i in keys.indices) {
+        when (Ascii.toLowerCase(keys[i].trim())) {
+          "start" -> startTimeIndex = i
+          "end" -> endTimeIndex = i
+          "style" -> styleIndex = i
+          "text" -> textIndex = i
+        }
+      }
+      return if (startTimeIndex != C.INDEX_UNSET &&
+          endTimeIndex != C.INDEX_UNSET &&
+          textIndex != C.INDEX_UNSET) {
+        SsaDialogueFormat(startTimeIndex, endTimeIndex, styleIndex, textIndex, keys.size)
+      } else {
+        null
       }
     }
-    return (startTimeIndex != C.INDEX_UNSET
-            && endTimeIndex != C.INDEX_UNSET
-            && textIndex != C.INDEX_UNSET)
-        ? new SsaDialogueFormat(startTimeIndex, endTimeIndex, styleIndex, textIndex, keys.length)
-        : null;
   }
 }

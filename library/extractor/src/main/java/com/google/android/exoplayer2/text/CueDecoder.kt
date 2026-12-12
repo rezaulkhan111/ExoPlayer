@@ -13,36 +13,40 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.text;
+package com.google.android.exoplayer2.text
 
-import android.os.Bundle;
-import android.os.Parcel;
-import com.google.android.exoplayer2.util.Assertions;
-import com.google.android.exoplayer2.util.BundleableUtil;
-import com.google.common.collect.ImmutableList;
-import java.util.ArrayList;
+import android.os.Bundle
+import android.os.Parcel
+import com.google.android.exoplayer2.util.Assertions.checkNotNull
+import com.google.common.collect.ImmutableList
 
-/** Decodes data encoded by {@link CueEncoder}. */
-public final class CueDecoder {
-
-  // key under which list of cues is saved in the bundle
-  static final String BUNDLED_CUES = "c";
+/** Decodes data encoded by [CueEncoder]. */
+class CueDecoder {
 
   /**
-   * Decodes byte array into list of {@link Cue} objects.
+   * Decodes byte array into list of [Cue] objects.
    *
-   * @param bytes byte array produced by {@link CueEncoder}
-   * @return decoded list of {@link Cue} objects.
+   * @param bytes byte array produced by [CueEncoder]
+   * @return decoded list of [Cue] objects.
    */
-  public ImmutableList<Cue> decode(byte[] bytes) {
-    Parcel parcel = Parcel.obtain();
-    parcel.unmarshall(bytes, 0, bytes.length);
-    parcel.setDataPosition(0);
-    Bundle bundle = parcel.readBundle(Bundle.class.getClassLoader());
-    parcel.recycle();
-    ArrayList<Bundle> bundledCues =
-        Assertions.checkNotNull(bundle.getParcelableArrayList(BUNDLED_CUES));
+  @Suppress("UNCHECKED_CAST", "DEPRECATION")
+  fun decode(bytes: ByteArray): ImmutableList<Cue> {
+    val parcel = Parcel.obtain()
+    parcel.unmarshall(bytes, 0, bytes.size)
+    parcel.setDataPosition(0)
+    val bundle = parcel.readBundle(Bundle::class.java.classLoader)
+    parcel.recycle()
+    val bundledCues: ArrayList<Bundle> =
+        checkNotNull(bundle!!.getParcelableArrayList(BUNDLED_CUES))!!
+    val builder = ImmutableList.builder<Cue>()
+    for (i in bundledCues.indices) {
+      builder.add(Cue.CREATOR.fromBundle(bundledCues[i]))
+    }
+    return builder.build()
+  }
 
-    return BundleableUtil.fromBundleList(Cue.CREATOR, bundledCues);
+  companion object {
+    // key under which list of cues is saved in the bundle
+    internal const val BUNDLED_CUES = "c"
   }
 }

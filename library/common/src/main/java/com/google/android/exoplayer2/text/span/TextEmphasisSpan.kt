@@ -13,9 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.text.spanimport
+package com.google.android.exoplayer2.text.span
 
-com.google.android.exoplayer2.text.span.TextAnnotationimport com.google.android.exoplayer2.text.span.TextEmphasisSpanimport com.google.android.exoplayer2.text.span.TextEmphasisSpan.MarkFill java.lang.annotation .Retentionimport java.lang.annotation .RetentionPolicy androidx.annotation .IntDef
+import androidx.annotation.IntDef
 import com.google.android.exoplayer2.text.span.LanguageFeatureSpan
 
 /**
@@ -49,28 +49,35 @@ class TextEmphasisSpan(
      *  * [.MARK_SHAPE_SESAME]
      *
      */
-    @Documented
-    @Retention(RetentionPolicy.SOURCE)
-    @Target(TYPE_USE)
-    @IntDef([TextEmphasisSpan.Companion.MARK_SHAPE_NONE, TextEmphasisSpan.Companion.MARK_SHAPE_CIRCLE, TextEmphasisSpan.Companion.MARK_SHAPE_DOT, TextEmphasisSpan.Companion.MARK_SHAPE_SESAME])
+    @MustBeDocumented
+    @Retention(AnnotationRetention.SOURCE)
+    @Target(
+        AnnotationTarget.FIELD,
+        AnnotationTarget.FUNCTION,
+        AnnotationTarget.PROPERTY_GETTER,
+        AnnotationTarget.PROPERTY_SETTER,
+        AnnotationTarget.VALUE_PARAMETER,
+        AnnotationTarget.LOCAL_VARIABLE,
+        AnnotationTarget.TYPE
+    )
+    @IntDef(MARK_SHAPE_NONE, MARK_SHAPE_CIRCLE, MARK_SHAPE_DOT, MARK_SHAPE_SESAME)
     annotation class MarkShape
 
     /**
      * The possible mark fills that can be used.
-     *
-     *
-     * One of:
-     *
-     *
-     *  * [.MARK_FILL_UNKNOWN]
-     *  * [.MARK_FILL_FILLED]
-     *  * [.MARK_FILL_OPEN]
-     *
      */
-    @Documented
-    @Retention(RetentionPolicy.SOURCE)
-    @Target(TYPE_USE)
-    @IntDef([TextEmphasisSpan.Companion.MARK_FILL_UNKNOWN, TextEmphasisSpan.Companion.MARK_FILL_FILLED, TextEmphasisSpan.Companion.MARK_FILL_OPEN])
+    @MustBeDocumented
+    @Retention(AnnotationRetention.SOURCE)
+    @Target(
+        AnnotationTarget.FIELD,
+        AnnotationTarget.FUNCTION,
+        AnnotationTarget.PROPERTY_GETTER,
+        AnnotationTarget.PROPERTY_SETTER,
+        AnnotationTarget.VALUE_PARAMETER,
+        AnnotationTarget.LOCAL_VARIABLE,
+        AnnotationTarget.TYPE
+    )
+    @IntDef(MARK_FILL_UNKNOWN, MARK_FILL_FILLED, MARK_FILL_OPEN)
     annotation class MarkFill
     companion object {
         const val MARK_SHAPE_NONE = 0

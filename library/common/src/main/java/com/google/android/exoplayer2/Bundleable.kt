@@ -36,7 +36,7 @@ interface Bundleable {
     fun toBundle(): Bundle
 
     /** Interface for the static `CREATOR` field of [Bundleable] classes.  */
-    interface Creator<T : Bundleable?> {
+    fun interface Creator<T : Bundleable> {
         /**
          * Restores a [Bundleable] instance from a [Bundle] produced by [ ][Bundleable.toBundle].
          *

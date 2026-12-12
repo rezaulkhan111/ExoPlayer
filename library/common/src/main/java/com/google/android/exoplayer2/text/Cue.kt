@@ -15,9 +15,13 @@
  */
 package com.google.android.exoplayer2.text
 
-import android.graphics.Bitmapimport
-
-android.os.Bundleimport androidx.annotation .ColorIntimport androidx.annotation .IntDefimport com.google.android.exoplayer2.Bundleableimport com.google.android.exoplayer2.util.Assertionsimport org.checkerframework.dataflow.qual.Pure android.graphics.Color
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.os.Bundle
+import androidx.annotation.ColorInt
+import androidx.annotation.IntDef
+import com.google.android.exoplayer2.Bundleable
+import com.google.android.exoplayer2.util.Assertions
 import com.google.android.exoplayer2.util.NotificationUtil
 import android.view.SurfaceView
 import com.google.android.exoplayer2.util.EGLSurfaceTexture.TextureImageListener
@@ -93,17 +97,12 @@ import android.view.accessibility.CaptioningManager
 import com.google.android.exoplayer2.DeviceInfo.PlaybackType
 import com.google.android.exoplayer2.MediaMetadata.PictureType
 import com.google.android.exoplayer2.MediaMetadata.FolderType
-import com.google.android.exoplayer2.ForwardingPlayer
-import com.google.android.exoplayer2.BasePlayer
-import org.checkerframework.checker.nullness.qual.MonotonicNonNull
-import org.checkerframework.checker.nullness.qual.RequiresNonNull
-import com.google.android.exoplayer2.SimpleBasePlayer
-import androidx.annotation.CallSuper
-import android.media.MediaPlayerimport
-
-android.text.*import com.google.common.base.Objectsimport
-
-com.google.errorprone.annotations.CanIgnoreReturnValueimport java.lang.annotation .Documentedimport java.lang.annotation .Retentionimport java.lang.annotation .RetentionPolicy
+import android.text.Layout
+import android.text.Spanned
+import android.text.SpannedString
+import android.text.TextUtils
+import com.google.common.base.Objects
+import com.google.errorprone.annotations.CanIgnoreReturnValue
 /** Contains information about a specific cue, including textual content and formatting data.  */ // This class shouldn't be sub-classed. If a subtitle format needs additional fields, either they
 // should be generic enough to be added here, or the format-specific decoder should pass the
 // information around in a sidecar object.
@@ -1007,7 +1006,8 @@ class Cue private constructor(
         private const val FIELD_WINDOW_COLOR_SET = 14
         private const val FIELD_VERTICAL_TYPE = 15
         private const val FIELD_SHEAR_DEGREES = 16
-        val CREATOR = Bundleable.Creator { bundle: Bundle -> fromBundle(bundle) }
+        @JvmField
+        val CREATOR: Bundleable.Creator<Cue> = Bundleable.Creator { bundle -> fromBundle(bundle!!) }
         private fun fromBundle(bundle: Bundle): Cue {
             val builder = Builder()
             val text = bundle.getCharSequence(keyForField(FIELD_TEXT))

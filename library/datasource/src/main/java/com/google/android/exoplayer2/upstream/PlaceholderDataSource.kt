@@ -5,7 +5,7 @@
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
  *
- *     http://www.apache.org/licenses/LICENSE-2.0
+ *      http://www.apache.org/licenses/LICENSE-2.0
  *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
@@ -13,45 +13,45 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream;
+package com.google.android.exoplayer2.upstream
 
-import android.net.Uri;
-import androidx.annotation.Nullable;
-import java.io.IOException;
+import android.net.Uri
+import java.io.IOException
 
-/** A DataSource which provides no data. {@link #open(DataSpec)} throws {@link IOException}. */
-public final class PlaceholderDataSource implements DataSource {
+/** A [DataSource] which provides no data. [open] throws [IOException]. */
+class PlaceholderDataSource private constructor() : DataSource {
 
-  public static final PlaceholderDataSource INSTANCE = new PlaceholderDataSource();
-
-  /** A factory that produces {@link PlaceholderDataSource}. */
-  public static final Factory FACTORY = PlaceholderDataSource::new;
-
-  private PlaceholderDataSource() {}
-
-  @Override
-  public void addTransferListener(TransferListener transferListener) {
+  override fun addTransferListener(transferListener: TransferListener?) {
     // Do nothing.
   }
 
-  @Override
-  public long open(DataSpec dataSpec) throws IOException {
-    throw new IOException("PlaceholderDataSource cannot be opened");
+  @Throws(IOException::class)
+  override fun open(dataSpec: DataSpec?): Long {
+    throw IOException("PlaceholderDataSource cannot be opened")
   }
 
-  @Override
-  public int read(byte[] buffer, int offset, int length) {
-    throw new UnsupportedOperationException();
+  override fun read(buffer: ByteArray?, offset: Int, length: Int): Int {
+    throw UnsupportedOperationException()
   }
 
-  @Override
-  @Nullable
-  public Uri getUri() {
-    return null;
+  override fun getUri(): Uri? {
+    return null
   }
 
-  @Override
-  public void close() {
-    // do nothing.
+  override fun close() {
+    // Do nothing.
+  }
+
+  companion object {
+    @JvmField
+    val INSTANCE = PlaceholderDataSource()
+
+    /** A factory that produces [PlaceholderDataSource]. */
+    @JvmField
+    val FACTORY = object : DataSource.Factory {
+      override fun createDataSource(): DataSource {
+        return PlaceholderDataSource()
+      }
+    }
   }
 }

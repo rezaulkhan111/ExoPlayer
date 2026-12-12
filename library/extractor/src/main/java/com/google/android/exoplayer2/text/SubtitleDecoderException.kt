@@ -13,33 +13,26 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.text;
+package com.google.android.exoplayer2.text
 
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.decoder.DecoderException;
+import com.google.android.exoplayer2.decoder.DecoderException
 
 /** Thrown when an error occurs decoding subtitle data. */
-public class SubtitleDecoderException extends DecoderException {
+open class SubtitleDecoderException : DecoderException {
 
   /**
    * @param message The detail message for this exception.
    */
-  public SubtitleDecoderException(String message) {
-    super(message);
-  }
+  constructor(message: String?) : super(message)
 
   /**
-   * @param cause The cause of this exception, or {@code null}.
+   * @param cause The cause of this exception, or `null`.
    */
-  public SubtitleDecoderException(@Nullable Throwable cause) {
-    super(cause);
-  }
+  constructor(cause: Throwable?) : super(cause)
 
   /**
    * @param message The detail message for this exception.
-   * @param cause The cause of this exception, or {@code null}.
+   * @param cause The cause of this exception, or `null`.
    */
-  public SubtitleDecoderException(String message, @Nullable Throwable cause) {
-    super(message, cause);
-  }
+  constructor(message: String?, cause: Throwable?) : super(message, cause)
 }

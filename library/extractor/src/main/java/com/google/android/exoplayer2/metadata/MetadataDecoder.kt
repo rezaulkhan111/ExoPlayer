@@ -27,5 +27,5 @@ interface MetadataDecoder {
      * @return The decoded metadata object, or `null` if the metadata could not be decoded or if
      * [MetadataInputBuffer.isDecodeOnly] was set on the input buffer.
      */
-    fun decode(inputBuffer: MetadataInputBuffer?): Metadata?
+    fun decode(inputBuffer: MetadataInputBuffer): Metadata?
 }

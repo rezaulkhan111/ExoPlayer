@@ -13,108 +13,89 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream.cache;
+package com.google.android.exoplayer2.upstream.cache
 
-import static com.google.android.exoplayer2.util.Assertions.checkArgument;
-import static com.google.android.exoplayer2.util.Assertions.checkNotNull;
-import static com.google.android.exoplayer2.util.Assertions.checkState;
-import static java.lang.Math.max;
-import static java.lang.Math.min;
-
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.util.Log;
-import java.io.File;
-import java.util.ArrayList;
-import java.util.TreeSet;
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.util.Assertions.checkArgument
+import com.google.android.exoplayer2.util.Assertions.checkNotNull
+import com.google.android.exoplayer2.util.Assertions.checkState
+import com.google.android.exoplayer2.util.Log
+import java.io.File
+import java.util.ArrayList
+import java.util.TreeSet
+import kotlin.math.max
+import kotlin.math.min
 
 /** Defines the cached content for a single resource. */
-/* package */ final class CachedContent {
+internal class CachedContent @JvmOverloads constructor(
+    /** The cache id that uniquely identifies the resource. */
+    @JvmField val id: Int,
+    /** The cache key that uniquely identifies the resource. */
+    @JvmField val key: String,
+    metadata: DefaultContentMetadata = DefaultContentMetadata.EMPTY
+) {
 
-  private static final String TAG = "CachedContent";
-
-  /** The cache id that uniquely identifies the resource. */
-  public final int id;
-  /** The cache key that uniquely identifies the resource. */
-  public final String key;
   /** The cached spans of this content. */
-  private final TreeSet<SimpleCacheSpan> cachedSpans;
+  private val cachedSpans: TreeSet<SimpleCacheSpan> = TreeSet()
+
   /** Currently locked ranges. */
-  private final ArrayList<Range> lockedRanges;
+  private val lockedRanges: ArrayList<Range> = ArrayList()
 
   /** Metadata values. */
-  private DefaultContentMetadata metadata;
-
-  /**
-   * Creates a CachedContent.
-   *
-   * @param id The cache id of the resource.
-   * @param key The cache key of the resource.
-   */
-  public CachedContent(int id, String key) {
-    this(id, key, DefaultContentMetadata.EMPTY);
-  }
-
-  public CachedContent(int id, String key, DefaultContentMetadata metadata) {
-    this.id = id;
-    this.key = key;
-    this.metadata = metadata;
-    cachedSpans = new TreeSet<>();
-    lockedRanges = new ArrayList<>();
-  }
-
   /** Returns the metadata. */
-  public DefaultContentMetadata getMetadata() {
-    return metadata;
-  }
-
-  /**
-   * Applies {@code mutations} to the metadata.
-   *
-   * @return Whether {@code mutations} changed any metadata.
-   */
-  public boolean applyMetadataMutations(ContentMetadataMutations mutations) {
-    DefaultContentMetadata oldMetadata = metadata;
-    metadata = metadata.copyWithMutationsApplied(mutations);
-    return !metadata.equals(oldMetadata);
-  }
+  var metadata: DefaultContentMetadata = metadata
+    private set
 
   /** Returns whether the entire resource is fully unlocked. */
-  public boolean isFullyUnlocked() {
-    return lockedRanges.isEmpty();
+  val isFullyUnlocked: Boolean
+    get() = lockedRanges.isEmpty()
+
+  /** Returns whether there are any spans cached. */
+  val isEmpty: Boolean
+    get() = cachedSpans.isEmpty()
+
+  /**
+   * Applies `mutations` to the metadata.
+   *
+   * @return Whether `mutations` changed any metadata.
+   */
+  fun applyMetadataMutations(mutations: ContentMetadataMutations): Boolean {
+    val oldMetadata = metadata
+    metadata = metadata.copyWithMutationsApplied(mutations)
+    return metadata != oldMetadata
   }
 
   /**
    * Returns whether the specified range of the resource is fully locked by a single lock.
    *
    * @param position The position of the range.
-   * @param length The length of the range, or {@link C#LENGTH_UNSET} if unbounded.
+   * @param length The length of the range, or [C.LENGTH_UNSET] if unbounded.
    * @return Whether the range is fully locked by a single lock.
    */
-  public boolean isFullyLocked(long position, long length) {
-    for (int i = 0; i < lockedRanges.size(); i++) {
-      if (lockedRanges.get(i).contains(position, length)) {
-        return true;
+  fun isFullyLocked(position: Long, length: Long): Boolean {
+    for (i in 0 until lockedRanges.size) {
+      if (lockedRanges[i].contains(position, length)) {
+        return true
       }
     }
-    return false;
+    return false
   }
 
   /**
    * Attempts to lock the specified range of the resource.
    *
    * @param position The position of the range.
-   * @param length The length of the range, or {@link C#LENGTH_UNSET} if unbounded.
+   * @param length The length of the range, or [C.LENGTH_UNSET] if unbounded.
    * @return Whether the range was successfully locked.
    */
-  public boolean lockRange(long position, long length) {
-    for (int i = 0; i < lockedRanges.size(); i++) {
-      if (lockedRanges.get(i).intersects(position, length)) {
-        return false;
+  fun lockRange(position: Long, length: Long): Boolean {
+    for (i in 0 until lockedRanges.size) {
+      if (lockedRanges[i].intersects(position, length)) {
+        return false
       }
     }
-    lockedRanges.add(new Range(position, length));
-    return true;
+    lockedRanges.add(Range(position, length))
+    return true
   }
 
   /**
@@ -123,89 +104,84 @@ import java.util.TreeSet;
    * @param position The starting position of the locked range.
    * @throws IllegalStateException If there was no locked range starting at the specified position.
    */
-  public void unlockRange(long position) {
-    for (int i = 0; i < lockedRanges.size(); i++) {
-      if (lockedRanges.get(i).position == position) {
-        lockedRanges.remove(i);
-        return;
+  fun unlockRange(position: Long) {
+    for (i in 0 until lockedRanges.size) {
+      if (lockedRanges[i].position == position) {
+        lockedRanges.removeAt(i)
+        return
       }
     }
-    throw new IllegalStateException();
+    throw IllegalStateException()
   }
 
-  /** Adds the given {@link SimpleCacheSpan} which contains a part of the content. */
-  public void addSpan(SimpleCacheSpan span) {
-    cachedSpans.add(span);
+  /** Adds the given [SimpleCacheSpan] which contains a part of the content. */
+  fun addSpan(span: SimpleCacheSpan) {
+    cachedSpans.add(span)
   }
 
-  /** Returns a set of all {@link SimpleCacheSpan}s. */
-  public TreeSet<SimpleCacheSpan> getSpans() {
-    return cachedSpans;
+  /** Returns a set of all [SimpleCacheSpan]s. */
+  fun getSpans(): TreeSet<SimpleCacheSpan> {
+    return cachedSpans
   }
 
   /**
-   * Returns the cache span corresponding to the provided range. See {@link
-   * Cache#startReadWrite(String, long, long)} for detailed descriptions of the returned spans.
+   * Returns the cache span corresponding to the provided range. See
+   * [Cache.startReadWrite] for detailed descriptions of the returned spans.
    *
    * @param position The position of the span being requested.
-   * @param length The length of the span, or {@link C#LENGTH_UNSET} if unbounded.
-   * @return The corresponding cache {@link SimpleCacheSpan}.
+   * @param length The length of the span, or [C.LENGTH_UNSET] if unbounded.
+   * @return The corresponding cache [SimpleCacheSpan].
    */
-  public SimpleCacheSpan getSpan(long position, long length) {
-    SimpleCacheSpan lookupSpan = SimpleCacheSpan.createLookup(key, position);
-    SimpleCacheSpan floorSpan = cachedSpans.floor(lookupSpan);
+  fun getSpan(position: Long, length: Long): SimpleCacheSpan {
+    var queryLength = length
+    val lookupSpan = SimpleCacheSpan.createLookup(key, position)
+    val floorSpan = cachedSpans.floor(lookupSpan)
     if (floorSpan != null && floorSpan.position + floorSpan.length > position) {
-      return floorSpan;
+      return floorSpan
     }
-    SimpleCacheSpan ceilSpan = cachedSpans.ceiling(lookupSpan);
+    val ceilSpan = cachedSpans.ceiling(lookupSpan)
     if (ceilSpan != null) {
-      long holeLength = ceilSpan.position - position;
-      length = length == C.LENGTH_UNSET ? holeLength : min(holeLength, length);
+      val holeLength = ceilSpan.position - position
+      queryLength = if (queryLength == C.LENGTH_UNSET.toLong()) holeLength else min(holeLength, queryLength)
     }
-    return SimpleCacheSpan.createHole(key, position, length);
+    return SimpleCacheSpan.createHole(key, position, queryLength)
   }
 
   /**
-   * Returns the length of continuously cached data starting from {@code position}, up to a maximum
-   * of {@code maxLength}. If {@code position} isn't cached, then {@code -holeLength} is returned,
-   * where {@code holeLength} is the length of continuously un-cached data starting from {@code
-   * position}, up to a maximum of {@code maxLength}.
+   * Returns the length of continuously cached data starting from `position`, up to a maximum
+   * of `maxLength`. If `position` isn't cached, then `-holeLength` is returned,
+   * where `holeLength` is the length of continuously un-cached data starting from
+   * `position`, up to a maximum of `maxLength`.
    *
    * @param position The starting position of the data.
    * @param length The maximum length of the data or hole to be returned.
-   * @return The length of continuously cached data, or {@code -holeLength} if {@code position}
+   * @return The length of continuously cached data, or `-holeLength` if `position`
    *     isn't cached.
    */
-  public long getCachedBytesLength(long position, long length) {
-    checkArgument(position >= 0);
-    checkArgument(length >= 0);
-    SimpleCacheSpan span = getSpan(position, length);
-    if (span.isHoleSpan()) {
-      // We don't have a span covering the start of the queried region.
-      return -min(span.isOpenEnded() ? Long.MAX_VALUE : span.length, length);
+  fun getCachedBytesLength(position: Long, length: Long): Long {
+    checkArgument(position >= 0)
+    checkArgument(length >= 0)
+    val span = getSpan(position, length)
+    if (span.isHoleSpan) {
+      return -min(if (span.isOpenEnded) Long.MAX_VALUE else span.length, length)
     }
-    long queryEndPosition = position + length;
+    var queryEndPosition = position + length
     if (queryEndPosition < 0) {
-      // The calculation rolled over (length is probably Long.MAX_VALUE).
-      queryEndPosition = Long.MAX_VALUE;
+      queryEndPosition = Long.MAX_VALUE
     }
-    long currentEndPosition = span.position + span.length;
+    var currentEndPosition = span.position + span.length
     if (currentEndPosition < queryEndPosition) {
-      for (SimpleCacheSpan next : cachedSpans.tailSet(span, false)) {
+      for (next in cachedSpans.tailSet(span, false)) {
         if (next.position > currentEndPosition) {
-          // There's a hole in the cache within the queried region.
-          break;
+          break
         }
-        // We expect currentEndPosition to always equal (next.position + next.length), but
-        // perform a max check anyway to guard against the existence of overlapping spans.
-        currentEndPosition = max(currentEndPosition, next.position + next.length);
+        currentEndPosition = max(currentEndPosition, next.position + next.length)
         if (currentEndPosition >= queryEndPosition) {
-          // We've found spans covering the queried region.
-          break;
+          break
         }
       }
     }
-    return min(currentEndPosition - position, length);
+    return min(currentEndPosition - position, length)
   }
 
   /**
@@ -217,109 +193,86 @@ import java.util.TreeSet;
    *     last touch time.
    * @return A span with the updated last touch timestamp.
    */
-  public SimpleCacheSpan setLastTouchTimestamp(
-      SimpleCacheSpan cacheSpan, long lastTouchTimestamp, boolean updateFile) {
-    checkState(cachedSpans.remove(cacheSpan));
-    File file = checkNotNull(cacheSpan.file);
+  fun setLastTouchTimestamp(
+      cacheSpan: SimpleCacheSpan,
+      lastTouchTimestamp: Long,
+      updateFile: Boolean
+  ): SimpleCacheSpan {
+    checkState(cachedSpans.remove(cacheSpan))
+    var file = checkNotNull(cacheSpan.file)!!
     if (updateFile) {
-      File directory = checkNotNull(file.getParentFile());
-      long position = cacheSpan.position;
-      File newFile = SimpleCacheSpan.getCacheFile(directory, id, position, lastTouchTimestamp);
+      val directory = checkNotNull(file.parentFile)!!
+      val position = cacheSpan.position
+      val newFile = SimpleCacheSpan.getCacheFile(directory, id, position, lastTouchTimestamp)
       if (file.renameTo(newFile)) {
-        file = newFile;
+        file = newFile
       } else {
-        Log.w(TAG, "Failed to rename " + file + " to " + newFile);
+        Log.w(TAG, "Failed to rename $file to $newFile")
       }
     }
-    SimpleCacheSpan newCacheSpan =
-        cacheSpan.copyWithFileAndLastTouchTimestamp(file, lastTouchTimestamp);
-    cachedSpans.add(newCacheSpan);
-    return newCacheSpan;
-  }
-
-  /** Returns whether there are any spans cached. */
-  public boolean isEmpty() {
-    return cachedSpans.isEmpty();
+    val newCacheSpan = cacheSpan.copyWithFileAndLastTouchTimestamp(file, lastTouchTimestamp)
+    cachedSpans.add(newCacheSpan)
+    return newCacheSpan
   }
 
   /** Removes the given span from cache. */
-  public boolean removeSpan(CacheSpan span) {
+  fun removeSpan(span: CacheSpan): Boolean {
     if (cachedSpans.remove(span)) {
-      if (span.file != null) {
-        span.file.delete();
+      val file = span.file
+      if (file != null) {
+        file.delete()
       }
-      return true;
+      return true
     }
-    return false;
+    return false
   }
 
-  @Override
-  public int hashCode() {
-    int result = id;
-    result = 31 * result + key.hashCode();
-    result = 31 * result + metadata.hashCode();
-    return result;
+  override fun hashCode(): Int {
+    var result = id
+    result = 31 * result + key.hashCode()
+    result = 31 * result + metadata.hashCode()
+    return result
   }
 
-  @Override
-  public boolean equals(@Nullable Object o) {
-    if (this == o) {
-      return true;
+  override fun equals(other: Any?): Boolean {
+    if (this === other) {
+      return true
     }
-    if (o == null || getClass() != o.getClass()) {
-      return false;
+    if (other == null || javaClass != other.javaClass) {
+      return false
     }
-    CachedContent that = (CachedContent) o;
-    return id == that.id
-        && key.equals(that.key)
-        && cachedSpans.equals(that.cachedSpans)
-        && metadata.equals(that.metadata);
+    val that = other as CachedContent
+    return id == that.id &&
+        key == that.key &&
+        cachedSpans == that.cachedSpans &&
+        metadata == that.metadata
   }
 
-  private static final class Range {
+  private class Range(
+      val position: Long,
+      val length: Long
+  ) {
 
-    /** The starting position of the range. */
-    public final long position;
-    /** The length of the range, or {@link C#LENGTH_UNSET} if unbounded. */
-    public final long length;
-
-    public Range(long position, long length) {
-      this.position = position;
-      this.length = length;
-    }
-
-    /**
-     * Returns whether this range fully contains the range specified by {@code otherPosition} and
-     * {@code otherLength}.
-     *
-     * @param otherPosition The position of the range to check.
-     * @param otherLength The length of the range to check, or {@link C#LENGTH_UNSET} if unbounded.
-     * @return Whether this range fully contains the specified range.
-     */
-    public boolean contains(long otherPosition, long otherLength) {
-      if (length == C.LENGTH_UNSET) {
-        return otherPosition >= position;
-      } else if (otherLength == C.LENGTH_UNSET) {
-        return false;
+    fun contains(otherPosition: Long, otherLength: Long): Boolean {
+      return if (length == C.LENGTH_UNSET.toLong()) {
+        otherPosition >= position
+      } else if (otherLength == C.LENGTH_UNSET.toLong()) {
+        false
       } else {
-        return position <= otherPosition && (otherPosition + otherLength) <= (position + length);
+        position <= otherPosition && (otherPosition + otherLength) <= (position + length)
       }
     }
 
-    /**
-     * Returns whether this range intersects with the range specified by {@code otherPosition} and
-     * {@code otherLength}.
-     *
-     * @param otherPosition The position of the range to check.
-     * @param otherLength The length of the range to check, or {@link C#LENGTH_UNSET} if unbounded.
-     * @return Whether this range intersects with the specified range.
-     */
-    public boolean intersects(long otherPosition, long otherLength) {
-      if (position <= otherPosition) {
-        return length == C.LENGTH_UNSET || position + length > otherPosition;
+    fun intersects(otherPosition: Long, otherLength: Long): Boolean {
+      return if (position <= otherPosition) {
+        length == C.LENGTH_UNSET.toLong() || position + length > otherPosition
       } else {
-        return otherLength == C.LENGTH_UNSET || otherPosition + otherLength > position;
+        otherLength == C.LENGTH_UNSET.toLong() || otherPosition + otherLength > position
       }
     }
+  }
+
+  companion object {
+    private const val TAG = "CachedContent"
   }
 }

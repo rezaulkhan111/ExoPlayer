@@ -13,16 +13,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream.cache;
+package com.google.android.exoplayer2.upstream.cache
 
 /** Metadata associated with a cache file. */
-/* package */ final class CacheFileMetadata {
-
-  public final long length;
-  public final long lastTouchTimestamp;
-
-  public CacheFileMetadata(long length, long lastTouchTimestamp) {
-    this.length = length;
-    this.lastTouchTimestamp = lastTouchTimestamp;
-  }
-}
+internal class CacheFileMetadata(
+    @JvmField val length: Long,
+    @JvmField val lastTouchTimestamp: Long
+)

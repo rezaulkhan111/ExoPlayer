@@ -13,155 +13,146 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.upstream;
+package com.google.android.exoplayer2.upstream
 
-import static com.google.android.exoplayer2.util.Util.castNonNull;
-import static java.lang.Math.min;
+import android.content.Context
+import android.content.res.AssetManager
+import android.net.Uri
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.PlaybackException
+import com.google.android.exoplayer2.util.Assertions
+import com.google.android.exoplayer2.util.Util.castNonNull
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.io.InputStream
+import kotlin.math.min
 
-import android.content.Context;
-import android.content.res.AssetManager;
-import android.net.Uri;
-import androidx.annotation.Nullable;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.PlaybackException;
-import com.google.android.exoplayer2.util.Assertions;
-import java.io.FileNotFoundException;
-import java.io.IOException;
-import java.io.InputStream;
+/** A [DataSource] for reading from a local asset. */
+class AssetDataSource(context: Context) : BaseDataSource(/* isNetwork= */ false) {
 
-/** A {@link DataSource} for reading from a local asset. */
-public final class AssetDataSource extends BaseDataSource {
-
-  /** Thrown when an {@link IOException} is encountered reading a local asset. */
-  public static final class AssetDataSourceException extends DataSourceException {
+  /** Thrown when an [IOException] is encountered reading a local asset. */
+  class AssetDataSourceException : DataSourceException {
 
     /**
-     * @deprecated Use {@link #AssetDataSourceException(Throwable, int)}.
+     * @deprecated Use [AssetDataSourceException].
      */
-    @Deprecated
-    public AssetDataSourceException(IOException cause) {
-      super(cause, PlaybackException.ERROR_CODE_IO_UNSPECIFIED);
-    }
+    @Deprecated("Use AssetDataSourceException(Throwable?, Int)")
+    constructor(cause: IOException) : super(cause, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
 
     /**
      * Creates a new instance.
      *
      * @param cause The error cause.
-     * @param errorCode See {@link PlaybackException.ErrorCode}.
+     * @param errorCode See [PlaybackException.ErrorCode].
      */
-    public AssetDataSourceException(
-        @Nullable Throwable cause, @PlaybackException.ErrorCode int errorCode) {
-      super(cause, errorCode);
-    }
+    constructor(
+        cause: Throwable?,
+        @PlaybackException.ErrorCode errorCode: Int
+    ) : super(cause, errorCode)
   }
 
-  private final AssetManager assetManager;
+  private val assetManager: AssetManager = context.assets
 
-  @Nullable private Uri uri;
-  @Nullable private InputStream inputStream;
-  private long bytesRemaining;
-  private boolean opened;
+  private var uri: Uri? = null
+  private var inputStream: InputStream? = null
+  private var bytesRemaining: Long = 0
+  private var opened: Boolean = false
 
-  /**
-   * @param context A context.
-   */
-  public AssetDataSource(Context context) {
-    super(/* isNetwork= */ false);
-    this.assetManager = context.getAssets();
-  }
-
-  @Override
-  public long open(DataSpec dataSpec) throws AssetDataSourceException {
+  @Throws(AssetDataSourceException::class)
+  override fun open(dataSpec: DataSpec?): Long {
+    val spec = dataSpec!!
     try {
-      uri = dataSpec.uri;
-      String path = Assertions.checkNotNull(uri.getPath());
+      val dataUri = spec.uri
+      uri = dataUri
+      var path = Assertions.checkNotNull(dataUri.path)!!
       if (path.startsWith("/android_asset/")) {
-        path = path.substring(15);
+        path = path.substring(15)
       } else if (path.startsWith("/")) {
-        path = path.substring(1);
+        path = path.substring(1)
       }
-      transferInitializing(dataSpec);
-      inputStream = assetManager.open(path, AssetManager.ACCESS_RANDOM);
-      long skipped = inputStream.skip(dataSpec.position);
-      if (skipped < dataSpec.position) {
+      transferInitializing(spec)
+      val stream = assetManager.open(path, AssetManager.ACCESS_RANDOM)
+      inputStream = stream
+      val skipped = stream.skip(spec.position)
+      if (skipped < spec.position) {
         // assetManager.open() returns an AssetInputStream, whose skip() implementation only skips
         // fewer bytes than requested if the skip is beyond the end of the asset's data.
-        throw new AssetDataSourceException(
-            /* cause= */ null, PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE);
+        throw AssetDataSourceException(
+            /* cause= */ null, PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
       }
-      if (dataSpec.length != C.LENGTH_UNSET) {
-        bytesRemaining = dataSpec.length;
+      if (spec.length != C.LENGTH_UNSET.toLong()) {
+        bytesRemaining = spec.length
       } else {
-        bytesRemaining = inputStream.available();
-        if (bytesRemaining == Integer.MAX_VALUE) {
+        bytesRemaining = stream.available().toLong()
+        if (bytesRemaining == Int.MAX_VALUE.toLong()) {
           // assetManager.open() returns an AssetInputStream, whose available() implementation
           // returns Integer.MAX_VALUE if the remaining length is greater than (or equal to)
           // Integer.MAX_VALUE. We don't know the true length in this case, so treat as unbounded.
-          bytesRemaining = C.LENGTH_UNSET;
+          bytesRemaining = C.LENGTH_UNSET.toLong()
         }
       }
-    } catch (AssetDataSourceException e) {
-      throw e;
-    } catch (IOException e) {
-      throw new AssetDataSourceException(
+    } catch (e: AssetDataSourceException) {
+      throw e
+    } catch (e: IOException) {
+      throw AssetDataSourceException(
           e,
-          e instanceof FileNotFoundException
-              ? PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND
-              : PlaybackException.ERROR_CODE_IO_UNSPECIFIED);
+          if (e is FileNotFoundException)
+            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND
+          else
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
     }
 
-    opened = true;
-    transferStarted(dataSpec);
-    return bytesRemaining;
+    opened = true
+    transferStarted(spec)
+    return bytesRemaining
   }
 
-  @Override
-  public int read(byte[] buffer, int offset, int length) throws AssetDataSourceException {
+  @Throws(AssetDataSourceException::class)
+  override fun read(buffer: ByteArray?, offset: Int, length: Int): Int {
     if (length == 0) {
-      return 0;
-    } else if (bytesRemaining == 0) {
-      return C.RESULT_END_OF_INPUT;
+      return 0
+    } else if (bytesRemaining == 0L) {
+      return C.RESULT_END_OF_INPUT
     }
 
-    int bytesRead;
+    val bytesRead: Int
     try {
-      int bytesToRead =
-          bytesRemaining == C.LENGTH_UNSET ? length : (int) min(bytesRemaining, length);
-      bytesRead = castNonNull(inputStream).read(buffer, offset, bytesToRead);
-    } catch (IOException e) {
-      throw new AssetDataSourceException(e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED);
+      val bytesToRead =
+          if (bytesRemaining == C.LENGTH_UNSET.toLong())
+            length
+          else
+            min(bytesRemaining, length.toLong()).toInt()
+      bytesRead = castNonNull(inputStream)!!.read(buffer!!, offset, bytesToRead)
+    } catch (e: IOException) {
+      throw AssetDataSourceException(e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
     }
 
     if (bytesRead == -1) {
-      return C.RESULT_END_OF_INPUT;
+      return C.RESULT_END_OF_INPUT
     }
-    if (bytesRemaining != C.LENGTH_UNSET) {
-      bytesRemaining -= bytesRead;
+    if (bytesRemaining != C.LENGTH_UNSET.toLong()) {
+      bytesRemaining -= bytesRead.toLong()
     }
-    bytesTransferred(bytesRead);
-    return bytesRead;
+    bytesTransferred(bytesRead)
+    return bytesRead
   }
 
-  @Override
-  @Nullable
-  public Uri getUri() {
-    return uri;
+  override fun getUri(): Uri? {
+    return uri
   }
 
-  @Override
-  public void close() throws AssetDataSourceException {
-    uri = null;
+  @Throws(AssetDataSourceException::class)
+  override fun close() {
+    uri = null
     try {
-      if (inputStream != null) {
-        inputStream.close();
-      }
-    } catch (IOException e) {
-      throw new AssetDataSourceException(e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED);
+      inputStream?.close()
+    } catch (e: IOException) {
+      throw AssetDataSourceException(e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
     } finally {
-      inputStream = null;
+      inputStream = null
       if (opened) {
-        opened = false;
-        transferEnded();
+        opened = false
+        transferEnded()
       }
     }
   }

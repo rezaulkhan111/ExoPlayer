@@ -16,9 +16,7 @@
 package com.google.android.exoplayer2.text.span
 
 import androidx.annotation.IntDef
-import java.lang.annotation.Documented
-import java.lang.annotation.Retention
-import java.lang.annotation.RetentionPolicy
+import com.google.android.exoplayer2.text.span.LanguageFeatureSpan
 
 /**
  * A styling span for text emphasis marks.
@@ -31,17 +29,13 @@ import java.lang.annotation.RetentionPolicy
 // NOTE: There's no Android layout support for text emphasis, so this span currently doesn't extend
 // any styling superclasses (e.g. MetricAffectingSpan). The only way to render this emphasis is to
 // extract the spans and do the layout manually.
-class TextEmphasisSpan : LanguageFeatureSpan {
-    companion object {
-        const val MARK_SHAPE_NONE = 0
-        const val MARK_SHAPE_CIRCLE = 1
-        const val MARK_SHAPE_DOT = 2
-        const val MARK_SHAPE_SESAME = 3
-        const val MARK_FILL_UNKNOWN = 0
-        const val MARK_FILL_FILLED = 1
-        const val MARK_FILL_OPEN = 2
-    }
-
+class TextEmphasisSpan(
+        /** The mark shape used for text emphasis.  */
+        var markShape: @TextEmphasisSpan.MarkShape Int,
+        /** The mark fill for the text emphasis mark.  */
+        var markFill: @MarkFill Int,
+        /** The position of the text emphasis relative to the base text.  */
+        val position: @TextAnnotation.Position Int) : LanguageFeatureSpan {
     /**
      * The possible mark shapes that can be used.
      *
@@ -55,27 +49,43 @@ class TextEmphasisSpan : LanguageFeatureSpan {
      *  * [.MARK_SHAPE_SESAME]
      *
      */
-    @Documented
-    @Retention(RetentionPolicy.SOURCE)
-    @Target(TYPE_USE)
-    @IntDef(value = [MARK_SHAPE_NONE, MARK_SHAPE_CIRCLE, MARK_SHAPE_DOT, MARK_SHAPE_SESAME])
-    annotation class MarkShape {}
+    @MustBeDocumented
+    @Retention(AnnotationRetention.SOURCE)
+    @Target(
+        AnnotationTarget.FIELD,
+        AnnotationTarget.FUNCTION,
+        AnnotationTarget.PROPERTY_GETTER,
+        AnnotationTarget.PROPERTY_SETTER,
+        AnnotationTarget.VALUE_PARAMETER,
+        AnnotationTarget.LOCAL_VARIABLE,
+        AnnotationTarget.TYPE
+    )
+    @IntDef(MARK_SHAPE_NONE, MARK_SHAPE_CIRCLE, MARK_SHAPE_DOT, MARK_SHAPE_SESAME)
+    annotation class MarkShape
 
     /**
      * The possible mark fills that can be used.
-     *
-     *
-     * One of:
-     *
-     *
-     *  * [.MARK_FILL_UNKNOWN]
-     *  * [.MARK_FILL_FILLED]
-     *  * [.MARK_FILL_OPEN]
-     *
      */
-    @Documented
-    @Retention(RetentionPolicy.SOURCE)
-    @Target(TYPE_USE)
-    @IntDef(value = [MARK_FILL_UNKNOWN, MARK_FILL_FILLED, MARK_FILL_OPEN])
-    annotation class MarkFill {}
+    @MustBeDocumented
+    @Retention(AnnotationRetention.SOURCE)
+    @Target(
+        AnnotationTarget.FIELD,
+        AnnotationTarget.FUNCTION,
+        AnnotationTarget.PROPERTY_GETTER,
+        AnnotationTarget.PROPERTY_SETTER,
+        AnnotationTarget.VALUE_PARAMETER,
+        AnnotationTarget.LOCAL_VARIABLE,
+        AnnotationTarget.TYPE
+    )
+    @IntDef(MARK_FILL_UNKNOWN, MARK_FILL_FILLED, MARK_FILL_OPEN)
+    annotation class MarkFill
+    companion object {
+        const val MARK_SHAPE_NONE = 0
+        const val MARK_SHAPE_CIRCLE = 1
+        const val MARK_SHAPE_DOT = 2
+        const val MARK_SHAPE_SESAME = 3
+        const val MARK_FILL_UNKNOWN = 0
+        const val MARK_FILL_FILLED = 1
+        const val MARK_FILL_OPEN = 2
+    }
 }

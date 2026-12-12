@@ -19,7 +19,7 @@ import com.google.android.exoplayer2.decoder.Decoder
 
 /** Decodes [Subtitle]s from [SubtitleInputBuffer]s.  */
 interface SubtitleDecoder :
-    Decoder<SubtitleInputBuffer?, SubtitleOutputBuffer?, SubtitleDecoderException?> {
+    Decoder<SubtitleInputBuffer, SubtitleOutputBuffer, SubtitleDecoderException> {
     /**
      * Informs the decoder of the current playback position.
      *

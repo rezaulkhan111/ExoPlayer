@@ -140,7 +140,7 @@ interface Cache {
     fun getCachedSpans(key: String?): NavigableSet<CacheSpan?>?
 
     /** Returns the cache keys of all of the resources that are at least partially cached.  */
-    fun getKeys(): Set<String?>?
+    fun getKeys(): Set<String>
 
     /** Returns the total disk space in bytes used by the cache.  */
     fun getCacheSpace(): Long

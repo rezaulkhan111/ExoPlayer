@@ -84,8 +84,8 @@ interface DataSource : DataReader {
      *
      * Key look-up in the returned map is case-insensitive.
      */
-    fun getResponseHeaders(): Map<String?, List<String?>?>? {
-        return emptyMap<String?, List<String?>>()
+    fun getResponseHeaders(): Map<String, List<String>> {
+        return emptyMap()
     }
 
     /**

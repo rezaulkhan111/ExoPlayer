@@ -16,49 +16,211 @@
 package com.google.android.exoplayer2.source.dash.manifest
 
 import android.net.Uri
-import androidx.annotation.Nullable
 import androidx.annotation.VisibleForTesting
 import com.google.android.exoplayer2.C
 import com.google.android.exoplayer2.Format
 import com.google.android.exoplayer2.source.dash.DashSegmentIndex
 import com.google.android.exoplayer2.source.dash.manifest.SegmentBase.MultiSegmentBase
 import com.google.android.exoplayer2.source.dash.manifest.SegmentBase.SingleSegmentBase
+import com.google.android.exoplayer2.util.Assertions.checkArgument
 import com.google.common.collect.ImmutableList
 import java.util.Collections
 
-/** A DASH representation.  */
-abstract class Representation {
-
-    /** A default value for [.revisionId].  */
-    val REVISION_ID_DEFAULT: Long = -1
-
+/** A DASH representation. */
+abstract class Representation private constructor(
     /**
      * Identifies the revision of the media contained within the representation. If the media can
      * change over time (e.g. as a result of it being re-encoded), then this identifier can be set to
      * uniquely identify the revision of the media. The timestamp at which the media was encoded is
      * often a suitable.
      */
-    val revisionId: Long = 0
+    @JvmField val revisionId: Long,
+    /** The format of the representation. */
+    @JvmField val format: Format,
+    baseUrls: List<BaseUrl>,
+    segmentBase: SegmentBase,
+    inbandEventStreams: List<Descriptor>?,
+    /** Essential properties in the representation. May be empty. */
+    @JvmField val essentialProperties: List<Descriptor>,
+    /** Supplemental properties in the adaptation set. May be empty. */
+    @JvmField val supplementalProperties: List<Descriptor>
+) {
 
-    /** The format of the representation.  */
-    val format: Format? = null
+  /** The base URLs of the representation. */
+  @JvmField val baseUrls: ImmutableList<BaseUrl> = ImmutableList.copyOf(baseUrls)
 
-    /** The base URLs of the representation.  */
-    val baseUrls: ImmutableList<BaseUrl>? = null
+  /** The in-band event streams in the representation. May be empty. */
+  @JvmField val inbandEventStreams: List<Descriptor> =
+      inbandEventStreams?.let { Collections.unmodifiableList(it) } ?: emptyList()
 
-    /** The offset of the presentation timestamps in the media stream relative to media time.  */
-    var presentationTimeOffsetUs: Long = 0
+  /** The offset of the presentation timestamps in the media stream relative to media time. */
+  @JvmField val presentationTimeOffsetUs: Long = segmentBase.presentationTimeOffsetUs
 
-    /** The in-band event streams in the representation. May be empty.  */
-    val inbandEventStreams: List<Descriptor>? = null
+  /**
+   * Returns a [RangedUri] defining the location of the representation's initialization data,
+   * or null if no initialization data exists.
+   */
+  @JvmField val initializationUri: RangedUri? = segmentBase.getInitialization(this)
 
-    /** Essential properties in the representation. May be empty.  */
-    val essentialProperties: List<Descriptor>? = null
+  init {
+    checkArgument(baseUrls.isNotEmpty())
+  }
 
-    /** Supplemental properties in the adaptation set. May be empty.  */
-    val supplementalProperties: List<Descriptor>? = null
+  /**
+   * Returns a [RangedUri] defining the location of the representation's segment index, or
+   * null if the representation provides an index directly.
+   */
+  abstract val indexUri: RangedUri?
 
-    private var initializationUri: RangedUri? = null
+  /** Returns an index if the representation provides one directly, or null otherwise. */
+  abstract val index: DashSegmentIndex?
+
+  /** Returns a cache key for the representation if set, or null. */
+  abstract val cacheKey: String?
+
+  /** A DASH representation consisting of a single segment. */
+  open class SingleSegmentRepresentation(
+      revisionId: Long,
+      format: Format,
+      baseUrls: List<BaseUrl>,
+      segmentBase: SingleSegmentBase,
+      inbandEventStreams: List<Descriptor>?,
+      essentialProperties: List<Descriptor>,
+      supplementalProperties: List<Descriptor>,
+      override val cacheKey: String?,
+      /** The content length, or [C.LENGTH_UNSET] if unknown. */
+      @JvmField val contentLength: Long
+  ) : Representation(
+      revisionId,
+      format,
+      baseUrls,
+      segmentBase,
+      inbandEventStreams,
+      essentialProperties,
+      supplementalProperties
+  ) {
+
+    /** The uri of the single segment. */
+    @JvmField val uri: Uri = Uri.parse(baseUrls[0].url)
+
+    override val indexUri: RangedUri? = segmentBase.getIndex()
+
+    private val segmentIndex: SingleSegmentIndex? =
+        if (indexUri != null) null else SingleSegmentIndex(RangedUri(null, 0, contentLength))
+
+    override val index: DashSegmentIndex?
+      get() = segmentIndex
+
+    companion object {
+      /**
+       * Creates a new single segment representation.
+       */
+      @JvmStatic
+      fun newInstance(
+          revisionId: Long,
+          format: Format,
+          uri: String,
+          initializationStart: Long,
+          initializationEnd: Long,
+          indexStart: Long,
+          indexEnd: Long,
+          inbandEventStreams: List<Descriptor>?,
+          cacheKey: String?,
+          contentLength: Long
+      ): SingleSegmentRepresentation {
+        val rangedUri =
+            RangedUri(null, initializationStart, initializationEnd - initializationStart + 1)
+        val segmentBase =
+            SingleSegmentBase(rangedUri, 1, 0, indexStart, indexEnd - indexStart + 1)
+        val baseUrls = ImmutableList.of(BaseUrl(uri))
+        return SingleSegmentRepresentation(
+            revisionId,
+            format,
+            baseUrls,
+            segmentBase,
+            inbandEventStreams,
+            /* essentialProperties= */ ImmutableList.of(),
+            /* supplementalProperties= */ ImmutableList.of(),
+            cacheKey,
+            contentLength)
+      }
+    }
+  }
+
+  /** A DASH representation consisting of multiple segments. */
+  open class MultiSegmentRepresentation(
+      revisionId: Long,
+      format: Format,
+      baseUrls: List<BaseUrl>,
+      @JvmField @VisibleForTesting val segmentBase: MultiSegmentBase,
+      inbandEventStreams: List<Descriptor>?,
+      essentialProperties: List<Descriptor>,
+      supplementalProperties: List<Descriptor>
+  ) : Representation(
+      revisionId,
+      format,
+      baseUrls,
+      segmentBase,
+      inbandEventStreams,
+      essentialProperties,
+      supplementalProperties
+  ), DashSegmentIndex {
+
+    override val indexUri: RangedUri?
+      get() = null
+
+    override val index: DashSegmentIndex
+      get() = this
+
+    override val cacheKey: String?
+      get() = null
+
+    // DashSegmentIndex implementation.
+
+    override fun getSegmentUrl(segmentNum: Long): RangedUri {
+      return segmentBase.getSegmentUrl(this, segmentNum)
+    }
+
+    override fun getSegmentNum(timeUs: Long, periodDurationUs: Long): Long {
+      return segmentBase.getSegmentNum(timeUs, periodDurationUs)
+    }
+
+    override fun getTimeUs(segmentNum: Long): Long {
+      return segmentBase.getSegmentTimeUs(segmentNum)
+    }
+
+    override fun getDurationUs(segmentNum: Long, periodDurationUs: Long): Long {
+      return segmentBase.getSegmentDurationUs(segmentNum, periodDurationUs)
+    }
+
+    override fun getFirstSegmentNum(): Long {
+      return segmentBase.getFirstSegmentNum()
+    }
+
+    override fun getFirstAvailableSegmentNum(periodDurationUs: Long, nowUnixTimeUs: Long): Long {
+      return segmentBase.getFirstAvailableSegmentNum(periodDurationUs, nowUnixTimeUs)
+    }
+
+    override fun getSegmentCount(periodDurationUs: Long): Long {
+      return segmentBase.getSegmentCount(periodDurationUs)
+    }
+
+    override fun getAvailableSegmentCount(periodDurationUs: Long, nowUnixTimeUs: Long): Long {
+      return segmentBase.getAvailableSegmentCount(periodDurationUs, nowUnixTimeUs)
+    }
+
+    override fun getNextSegmentAvailableTimeUs(periodDurationUs: Long, nowUnixTimeUs: Long): Long {
+      return segmentBase.getNextSegmentAvailableTimeUs(periodDurationUs, nowUnixTimeUs)
+    }
+
+    override fun isExplicit(): Boolean {
+      return segmentBase.isExplicit()
+    }
+  }
+
+  companion object {
+    /** A default value for [revisionId]. */
+    const val REVISION_ID_DEFAULT: Long = -1
 
     /**
      * Constructs a new instance.
@@ -69,14 +231,23 @@ abstract class Representation {
      * @param segmentBase A segment base element for the representation.
      * @return The constructed instance.
      */
-    open fun newInstance(revisionId: Long, format: Format?, baseUrls: List<BaseUrl?>?, segmentBase: SegmentBase?): Representation? {
-        return Representation.newInstance(revisionId, format, baseUrls, segmentBase,  /* inbandEventStreams= */
-                null,  /* essentialProperties= */
-                ImmutableList.of<Descriptor>(),  /* supplementalProperties= */
-                ImmutableList.of<Descriptor>(),  /* cacheKey= */
-                null)
+    @JvmStatic
+    fun newInstance(
+        revisionId: Long,
+        format: Format,
+        baseUrls: List<BaseUrl>,
+        segmentBase: SegmentBase
+    ): Representation {
+      return newInstance(
+          revisionId,
+          format,
+          baseUrls,
+          segmentBase,
+          /* inbandEventStreams= */ null,
+          /* essentialProperties= */ ImmutableList.of(),
+          /* supplementalProperties= */ ImmutableList.of(),
+          /* cacheKey= */ null)
     }
-
 
     /**
      * Constructs a new instance.
@@ -88,196 +259,49 @@ abstract class Representation {
      * @param inbandEventStreams The in-band event streams in the representation. May be null.
      * @param essentialProperties Essential properties in the representation. May be empty.
      * @param supplementalProperties Supplemental properties in the representation. May be empty.
-     * @param cacheKey An optional key to be returned from [.getCacheKey], or null. This
-     * parameter is ignored if `segmentBase` consists of multiple segments.
+     * @param cacheKey An optional key to be returned from [cacheKey], or null. This
+     *     parameter is ignored if `segmentBase` consists of multiple segments.
      * @return The constructed instance.
      */
-    open fun newInstance(revisionId: Long, format: Format?, baseUrls: List<BaseUrl?>?, segmentBase: SegmentBase?, inbandEventStreams: List<Descriptor?>?, essentialProperties: List<Descriptor?>?, supplementalProperties: List<Descriptor?>?, cacheKey: String?): Representation? {
-        return if (segmentBase is SingleSegmentBase) {
-            Representation.SingleSegmentRepresentation(revisionId, format, baseUrls, segmentBase as SingleSegmentBase?, inbandEventStreams, essentialProperties, supplementalProperties, cacheKey,  /* contentLength= */
-                    C.LENGTH_UNSET.toLong())
-        } else if (segmentBase is MultiSegmentBase) {
-            Representation.MultiSegmentRepresentation(revisionId, format, baseUrls, segmentBase as MultiSegmentBase?, inbandEventStreams, essentialProperties, supplementalProperties)
-        } else {
-            throw IllegalArgumentException("segmentBase must be of type SingleSegmentBase or " + "MultiSegmentBase")
+    @JvmStatic
+    fun newInstance(
+        revisionId: Long,
+        format: Format,
+        baseUrls: List<BaseUrl>,
+        segmentBase: SegmentBase,
+        inbandEventStreams: List<Descriptor>?,
+        essentialProperties: List<Descriptor>,
+        supplementalProperties: List<Descriptor>,
+        cacheKey: String?
+    ): Representation {
+      return when (segmentBase) {
+        is SingleSegmentBase -> {
+          SingleSegmentRepresentation(
+              revisionId,
+              format,
+              baseUrls,
+              segmentBase,
+              inbandEventStreams,
+              essentialProperties,
+              supplementalProperties,
+              cacheKey,
+              /* contentLength= */ C.LENGTH_UNSET.toLong())
         }
+        is MultiSegmentBase -> {
+          MultiSegmentRepresentation(
+              revisionId,
+              format,
+              baseUrls,
+              segmentBase,
+              inbandEventStreams,
+              essentialProperties,
+              supplementalProperties)
+        }
+        else -> {
+          throw IllegalArgumentException(
+              "segmentBase must be of type SingleSegmentBase or MultiSegmentBase")
+        }
+      }
     }
-
-    private open fun Representation(revisionId: Long, format: Format, baseUrls: List<BaseUrl>, segmentBase: SegmentBase, inbandEventStreams: List<Descriptor>?, essentialProperties: List<Descriptor>, supplementalProperties: List<Descriptor>) {
-        checkArgument(!baseUrls.isEmpty())
-        this.revisionId = revisionId
-        this.format = format
-        this.baseUrls = ImmutableList.copyOf(baseUrls)
-        this.inbandEventStreams = if (inbandEventStreams == null) emptyList() else Collections.unmodifiableList(inbandEventStreams)
-        this.essentialProperties = essentialProperties
-        this.supplementalProperties = supplementalProperties
-        initializationUri = segmentBase.getInitialization(this)
-        presentationTimeOffsetUs = segmentBase.presentationTimeOffsetUs
-    }
-
-    /**
-     * Returns a [RangedUri] defining the location of the representation's initialization data,
-     * or null if no initialization data exists.
-     */
-    open fun getInitializationUri(): RangedUri? {
-        return initializationUri
-    }
-
-    /**
-     * Returns a [RangedUri] defining the location of the representation's segment index, or
-     * null if the representation provides an index directly.
-     */
-    abstract fun getIndexUri(): RangedUri?
-
-    /** Returns an index if the representation provides one directly, or null otherwise.  */
-    abstract fun getIndex(): DashSegmentIndex?
-
-    /** Returns a cache key for the representation if set, or null.  */
-    abstract fun getCacheKey(): String?
-
-
-    /** A DASH representation consisting of a single segment.  */
-    class SingleSegmentRepresentation : Representation {
-
-        /** The uri of the single segment.  */
-        var uri: Uri? = null
-
-        /** The content length, or [C.LENGTH_UNSET] if unknown.  */
-        var contentLength: Long = 0
-
-        private var cacheKey: String? = null
-        private var indexUri: RangedUri? = null
-        private val segmentIndex: SingleSegmentIndex? = null
-
-        /**
-         * @param revisionId Identifies the revision of the content.
-         * @param format The format of the representation.
-         * @param uri The uri of the media.
-         * @param initializationStart The offset of the first byte of initialization data.
-         * @param initializationEnd The offset of the last byte of initialization data.
-         * @param indexStart The offset of the first byte of index data.
-         * @param indexEnd The offset of the last byte of index data.
-         * @param inbandEventStreams The in-band event streams in the representation. May be null.
-         * @param cacheKey An optional key to be returned from [.getCacheKey], or null.
-         * @param contentLength The content length, or [C.LENGTH_UNSET] if unknown.
-         */
-        fun newInstance(revisionId: Long, format: Format?, uri: String?, initializationStart: Long, initializationEnd: Long, indexStart: Long, indexEnd: Long, inbandEventStreams: List<Descriptor?>?, cacheKey: String?, contentLength: Long): SingleSegmentRepresentation? {
-            val rangedUri = RangedUri(null, initializationStart, initializationEnd - initializationStart + 1)
-            val segmentBase = SingleSegmentBase(rangedUri, 1, 0, indexStart, indexEnd - indexStart + 1)
-            val baseUrls = ImmutableList.of(BaseUrl(uri!!))
-            return SingleSegmentRepresentation(revisionId, format, baseUrls, segmentBase, inbandEventStreams,  /* essentialProperties= */
-                    ImmutableList.of<Descriptor>(),  /* supplementalProperties= */
-                    ImmutableList.of<Descriptor>(), cacheKey, contentLength)
-        }
-
-        /**
-         * @param revisionId Identifies the revision of the content.
-         * @param format The format of the representation.
-         * @param baseUrls The base urls of the representation.
-         * @param segmentBase The segment base underlying the representation.
-         * @param inbandEventStreams The in-band event streams in the representation. May be null.
-         * @param essentialProperties Essential properties in the representation. May be empty.
-         * @param supplementalProperties Supplemental properties in the representation. May be empty.
-         * @param cacheKey An optional key to be returned from {@link #getCacheKey()}, or null.
-         * @param contentLength The content length, or {@link C#LENGTH_UNSET} if unknown.
-         */
-        constructor(revisionId: Long, format: Format, baseUrls: List<BaseUrl>, segmentBase: SingleSegmentBase, @Nullable inbandEventStreams: List<Descriptor>, essentialProperties: List<Descriptor>, supplementalProperties: List<Descriptor>, @Nullable cacheKey: String, contentLength: Long) : super(revisionId, format, baseUrls, segmentBase, inbandEventStreams, essentialProperties, supplementalProperties) {
-
-            this.uri = Uri.parse(baseUrls.get(0).url);
-            this.indexUri = segmentBase.getIndex();
-            this.cacheKey = cacheKey;
-            this.contentLength = contentLength;
-            // If we have an index uri then the index is defined externally, and we shouldn't return one
-            // directly. If we don't, then we can't do better than an index defining a single segment.
-            segmentIndex = indexUri != null ? null : SingleSegmentIndex(new RangedUri(null, 0, contentLength));
-        }
-
-        override fun getIndexUri(): RangedUri? {
-            return indexUri
-        }
-
-        override fun getIndex(): DashSegmentIndex? {
-            return segmentIndex
-        }
-
-        override fun getCacheKey(): String? {
-            return cacheKey
-        }
-    }
-
-    class MultiSegmentRepresentation : Representation, DashSegmentIndex {
-
-        @VisibleForTesting /* package */
-        var segmentBase: MultiSegmentBase? = null
-
-        /**
-         * Creates the multi-segment Representation.
-         *
-         * @param revisionId Identifies the revision of the content.
-         * @param format The format of the representation.
-         * @param baseUrls The base URLs of the representation.
-         * @param segmentBase The segment base underlying the representation.
-         * @param inbandEventStreams The in-band event streams in the representation. May be null.
-         * @param essentialProperties Essential properties in the representation. May be empty.
-         * @param supplementalProperties Supplemental properties in the representation. May be empty.
-         */
-        constructor(revisionId: Long, format: Format?, baseUrls: List<BaseUrl?>?, segmentBase: MultiSegmentBase?, inbandEventStreams: List<Descriptor?>?, essentialProperties: List<Descriptor?>?, supplementalProperties: List<Descriptor?>?) : super(revisionId, format, baseUrls, segmentBase, inbandEventStreams, essentialProperties, supplementalProperties) {
-            this.segmentBase = segmentBase
-        }
-
-        override fun getIndexUri(): RangedUri? {
-            return null
-        }
-
-        override fun getIndex(): DashSegmentIndex? {
-            return this
-        }
-
-        override fun getCacheKey(): String? {
-            return null
-        }
-
-        // DashSegmentIndex implementation.
-
-        // DashSegmentIndex implementation.
-        override fun getSegmentUrl(segmentNum: Long): RangedUri? {
-            return segmentBase!!.getSegmentUrl(this, segmentNum)
-        }
-
-        override fun getSegmentNum(timeUs: Long, periodDurationUs: Long): Long {
-            return segmentBase!!.getSegmentNum(timeUs, periodDurationUs)
-        }
-
-        override fun getTimeUs(segmentNum: Long): Long {
-            return segmentBase!!.getSegmentTimeUs(segmentNum)
-        }
-
-        override fun getDurationUs(segmentNum: Long, periodDurationUs: Long): Long {
-            return segmentBase!!.getSegmentDurationUs(segmentNum, periodDurationUs)
-        }
-
-        override fun getFirstSegmentNum(): Long {
-            return segmentBase!!.firstSegmentNum
-        }
-
-        override fun getFirstAvailableSegmentNum(periodDurationUs: Long, nowUnixTimeUs: Long): Long {
-            return segmentBase!!.getFirstAvailableSegmentNum(periodDurationUs, nowUnixTimeUs)
-        }
-
-        override fun getSegmentCount(periodDurationUs: Long): Long {
-            return segmentBase!!.getSegmentCount(periodDurationUs)
-        }
-
-        override fun getAvailableSegmentCount(periodDurationUs: Long, nowUnixTimeUs: Long): Long {
-            return segmentBase!!.getAvailableSegmentCount(periodDurationUs, nowUnixTimeUs)
-        }
-
-        override fun getNextSegmentAvailableTimeUs(periodDurationUs: Long, nowUnixTimeUs: Long): Long {
-            return segmentBase!!.getNextSegmentAvailableTimeUs(periodDurationUs, nowUnixTimeUs)
-        }
-
-        override fun isExplicit(): Boolean {
-            return segmentBase!!.isExplicit
-        }
-    }
+  }
 }

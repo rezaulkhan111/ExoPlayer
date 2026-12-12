@@ -16,12 +16,9 @@
 package com.google.android.exoplayer2.upstream.cache
 
 import com.google.android.exoplayer2.upstream.DataSpec
-import com.google.android.exoplayer2.upstream.cache.CacheKeyFactory
-import kotlin.String
-import kotlin.invoke
 
 /** Factory for cache keys.  */
-interface CacheKeyFactory {
+fun interface CacheKeyFactory {
     /**
      * Returns the cache key of the resource containing the data defined by a [DataSpec].
      *
@@ -33,12 +30,11 @@ interface CacheKeyFactory {
      * @param dataSpec The [DataSpec].
      * @return The cache key of the resource.
      */
-    fun buildCacheKey(dataSpec: DataSpec?): String?
+    fun buildCacheKey(dataSpec: DataSpec): String
 
     companion object {
         /** Default [CacheKeyFactory].  */
         @JvmField
-        val DEFAULT: CacheKeyFactory =
-            CacheKeyFactory { dataSpec: DataSpec -> dataSpec.key ?: dataSpec.uri.toString() }
+        val DEFAULT: CacheKeyFactory = CacheKeyFactory { dataSpec -> dataSpec.key ?: dataSpec.uri.toString() }
     }
 }

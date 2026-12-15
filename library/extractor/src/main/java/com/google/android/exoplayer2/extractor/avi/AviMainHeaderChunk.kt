@@ -13,44 +13,39 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.google.android.exoplayer2.extractor.avi;
+package com.google.android.exoplayer2.extractor.avi
 
-import com.google.android.exoplayer2.util.ParsableByteArray;
+import com.google.android.exoplayer2.util.ParsableByteArray
 
 /** Wrapper around the AVIMAINHEADER structure */
-/* package */ final class AviMainHeaderChunk implements AviChunk {
+internal class AviMainHeaderChunk private constructor(
+  @JvmField val frameDurationUs: Int,
+  @JvmField val flags: Int,
+  @JvmField val totalFrames: Int,
+  @JvmField val streams: Int,
+) : AviChunk {
 
-  private static final int AVIF_HAS_INDEX = 0x10;
-
-  public static AviMainHeaderChunk parseFrom(ParsableByteArray body) {
-    int microSecPerFrame = body.readLittleEndianInt();
-    body.skipBytes(8); // Skip dwMaxBytesPerSec (4 bytes), dwPaddingGranularity (4 bytes).
-    int flags = body.readLittleEndianInt();
-    int totalFrames = body.readLittleEndianInt();
-    body.skipBytes(4); // dwInitialFrames (4 bytes).
-    int streams = body.readLittleEndianInt();
-    body.skipBytes(12); // dwSuggestedBufferSize (4 bytes), dwWidth (4 bytes), dwHeight (4 bytes).
-    return new AviMainHeaderChunk(microSecPerFrame, flags, totalFrames, streams);
+  override fun getType(): Int {
+    return AviExtractor.FOURCC_avih
   }
 
-  public final int frameDurationUs;
-  public final int flags;
-  public final int totalFrames;
-  public final int streams;
-
-  private AviMainHeaderChunk(int frameDurationUs, int flags, int totalFrames, int streams) {
-    this.frameDurationUs = frameDurationUs;
-    this.flags = flags;
-    this.totalFrames = totalFrames;
-    this.streams = streams;
+  fun hasIndex(): Boolean {
+    return (flags and AVIF_HAS_INDEX) == AVIF_HAS_INDEX
   }
 
-  @Override
-  public int getType() {
-    return AviExtractor.FOURCC_avih;
-  }
+  companion object {
+    private const val AVIF_HAS_INDEX = 0x10
 
-  public boolean hasIndex() {
-    return (flags & AVIF_HAS_INDEX) == AVIF_HAS_INDEX;
+    @JvmStatic
+    fun parseFrom(body: ParsableByteArray): AviMainHeaderChunk {
+      val microSecPerFrame = body.readLittleEndianInt()
+      body.skipBytes(8) // Skip dwMaxBytesPerSec (4 bytes), dwPaddingGranularity (4 bytes).
+      val flags = body.readLittleEndianInt()
+      val totalFrames = body.readLittleEndianInt()
+      body.skipBytes(4) // dwInitialFrames (4 bytes).
+      val streams = body.readLittleEndianInt()
+      body.skipBytes(12) // dwSuggestedBufferSize (4 bytes), dwWidth (4 bytes), dwHeight (4 bytes).
+      return AviMainHeaderChunk(microSecPerFrame, flags, totalFrames, streams)
+    }
   }
 }
